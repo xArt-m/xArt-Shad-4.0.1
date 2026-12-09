@@ -12,7 +12,5 @@ __pycache__/
 *.pyc
 .dart_tool/
 build/
-.dart-plugins
-.packages
 .flutter-plugins
 .flutter-plugins-dependencies
