@@ -240,7 +240,7 @@ class LoginPage extends StatefulWidget {
   State<LoginPage> createState() => _LoginPageState();
 }
 
-enum _Step { form, wait, code, pass, error }
+enum _Step { form, wait, code, pass, input, error }
 
 class _LoginPageState extends State<LoginPage> {
   final _name = TextEditingController();
@@ -257,6 +257,8 @@ class _LoginPageState extends State<LoginPage> {
   int left = 0;
   bool _submitting = false;
   String _acc = '';
+  String _otherPrompt = '';
+  final _other = TextEditingController();
 
   @override
   void initState() {
@@ -272,13 +274,14 @@ class _LoginPageState extends State<LoginPage> {
   void dispose() {
     _poll?.cancel();
     _tick?.cancel();
-    if (step == _Step.wait || step == _Step.code || step == _Step.pass) {
+    if (step == _Step.wait || step == _Step.code || step == _Step.pass || step == _Step.input) {
       Bridge.call('login_cancel', {'account': _acc}).catchError((_) {});
     }
     _name.dispose();
     _phone.dispose();
     _code.dispose();
     _pass.dispose();
+    _other.dispose();
     super.dispose();
   }
 
@@ -322,6 +325,7 @@ class _LoginPageState extends State<LoginPage> {
       _codeAt = null;
       _code.clear();
       _pass.clear();
+      _other.clear();
     });
     try {
       await Bridge.call('login_begin', {'account': _acc, 'phone': phone});
@@ -357,6 +361,9 @@ class _LoginPageState extends State<LoginPage> {
           step = _Step.code;
         } else if (st == 'need_password') {
           step = _Step.pass;
+        } else if (st == 'need_input') {
+          step = _Step.input;
+          _otherPrompt = (s['prompt'] ?? '').toString();
         } else if (st == 'error') {
           step = _Step.error;
           error = (s['error'] ?? '').toString();
@@ -418,7 +425,19 @@ class _LoginPageState extends State<LoginPage> {
             const SizedBox(height: 10),
             Center(child: ClipRRect(borderRadius: BorderRadius.circular(26), child: Image.asset('assets/icon/logo.png', width: 92, height: 92))),
             const SizedBox(height: 22),
-            Glass(child: _body()),
+            Glass(
+              child: AnimatedSize(
+                duration: const Duration(milliseconds: 380),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 380),
+                  switchInCurve: Curves.easeOutCubic,
+                  transitionBuilder: (w, anim) => FadeTransition(opacity: anim, child: SlideTransition(position: Tween<Offset>(begin: const Offset(0.08, 0), end: Offset.zero).animate(anim), child: w)),
+                  child: KeyedSubtree(key: ValueKey(step), child: _body()),
+                ),
+              ),
+            ),
             if (info.isNotEmpty) ...[
               const SizedBox(height: 14),
               GlassLite(
@@ -512,6 +531,21 @@ class _LoginPageState extends State<LoginPage> {
           ),
           const SizedBox(height: 14),
           GradientButton(label: 'submit_pass'.tr, icon: Icons.check_rounded, onPressed: () => _submit(_pass.text)),
+        ]);
+      case _Step.input:
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(_otherPrompt.isEmpty ? 'code_label'.tr : _otherPrompt, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _other,
+            enableSuggestions: false,
+            autocorrect: false,
+            textDirection: TextDirection.ltr,
+            decoration: const InputDecoration(prefixIcon: Icon(Icons.keyboard_alt_outlined)),
+            onSubmitted: _submit,
+          ),
+          const SizedBox(height: 14),
+          GradientButton(label: 'continue'.tr, icon: Icons.check_rounded, onPressed: () => _submit(_other.text)),
         ]);
       case _Step.error:
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

@@ -90,15 +90,36 @@ class _Tee:
         return getattr(self.real, k)
 
 
-def _xart_input(prompt=""):
+def _current_login():
+    """The login owning this thread; falls back to the one running login (darkob may read input from a helper thread)."""
     sess = getattr(_tls, "login", None)
+    if sess is not None:
+        return sess
+    for x in list(_logins.values()):
+        if x.status in ("starting", "need_code", "need_password", "need_input", "working"):
+            return x
+    return None
+
+
+def _xart_input(prompt=""):
+    sess = _current_login()
     if sess is None:
         # Never block the app on a hidden console prompt.
         raise EOFError("interactive input is not available")
     return sess.ask(str(prompt))
 
 
+def _xart_getpass(prompt="Password: ", stream=None):
+    sess = _current_login()
+    if sess is None:
+        raise EOFError("interactive input is not available")
+    return sess.ask(str(prompt), forced="password")
+
+
 def _install_io_hooks():
+    import getpass
+    getpass.getpass = _xart_getpass
+    getpass.unix_getpass = _xart_getpass
     builtins.input = _xart_input
     sys.stdout = _Tee(sys.stdout)
     sys.stderr = _Tee(sys.stderr)
@@ -197,26 +218,19 @@ class LoginSession:
         self.acc, self.phone = acc, normalize_phone(phone)
         self.status = "starting"     # starting|need_code|need_password|working|done|error
         self.prompt = ""
+        self.kind = ""
         self.info = []
         self.error = ""
         self.profile = None
         self.started = time.time()
         self.code_requested_at = None
-        self._confirm_pending = False
-        self._console_tail = ""
         self._q = queue.Queue()
         self._cancel = False
         self._lock = threading.Lock()
 
     # called from the login thread
     def feed(self, s):
-        raw = str(s)
-        combined = (self._console_tail + raw).lower()
-        if "y/n" in combined:
-            self._confirm_pending = True
-        self._console_tail = combined[-80:]
-
-        for line in raw.splitlines():
+        for line in str(s).splitlines():
             line = redact(line.strip(), 200)
             low = line.lower()
             # prompts echoed by input() are handled automatically; never show them
@@ -225,28 +239,30 @@ class LoginSession:
             if len(self.info) < 8 and line not in self.info:
                 self.info.append(line)
 
-    def ask(self, prompt):
+    @staticmethod
+    def classify(prompt, forced=None):
+        low = prompt.lower()
+        if forced:
+            return forced
+        if any(k in low for k in ("y/n", "(y", "[y", "yes/no", "yes or no", "correct?", "confirm")):
+            return "yesno"
+        if any(k in low for k in ("pass", "رمز", "2fa", "two-step", "two step", "twostep", "دومرحله", "دو مرحله", "pin")):
+            return "password"
+        if any(k in low for k in ("code", "کد", "otp", "sms")):
+            return "code"
+        return "other"
+
+    def ask(self, prompt, forced=None):
+        self.info = [l for l in self.info if l not in prompt and prompt.strip() not in l]
         if self._cancel:
             raise EOFError("cancelled")
-        if not str(prompt).strip() and self._confirm_pending:
-            self._confirm_pending = False
-            with self._lock:
-                self.status = "working"
-            return "y"
-
-        low = prompt.lower()
-        self.info = [l for l in self.info if l not in prompt and prompt.strip() not in l]
-        if "pass" in low or "رمز" in low:
-            kind = "password"
-        elif "code" in low or "کد" in low:
-            kind = "code"
-        elif "y/n" in low or "(y" in low or "confirm" in low or "number" in low or "phone" in low or "شماره" in low:
+        kind = self.classify(prompt, forced)
+        if kind == "yesno":
             return "y"                      # phone already confirmed in the UI
-        else:
-            kind = "code"                   # unknown prompt: treat as verification input
         with self._lock:
-            self.prompt = redact(prompt, 160)
-            self.status = "need_password" if kind == "password" else "need_code"
+            self.prompt = redact(prompt.strip(), 160)
+            self.kind = kind
+            self.status = {"password": "need_password", "code": "need_code"}.get(kind, "need_input")
             if kind == "code" and self.code_requested_at is None:
                 self.code_requested_at = time.time()
         try:
@@ -260,8 +276,10 @@ class LoginSession:
         return norm_digits(val) if kind == "code" else val
 
     def submit(self, value):
-        if self.status not in ("need_code", "need_password"):
-            raise RuntimeError("اکنون ورودی انتظار نمی‌رود.")
+        with self._lock:
+            if self.status not in ("need_code", "need_password", "need_input"):
+                raise RuntimeError("اکنون ورودی انتظار نمی‌رود.")
+            self.status = "working"          # immediately, so the UI never sees the stale prompt
         self._q.put(str(value))
 
     def cancel(self):
@@ -270,7 +288,7 @@ class LoginSession:
 
     def snapshot(self):
         with self._lock:
-            return {"status": self.status, "prompt": self.prompt, "info": list(self.info),
+            return {"status": self.status, "prompt": self.prompt, "kind": self.kind, "info": list(self.info),
                     "error": self.error, "profile": self.profile,
                     "code_requested_at": self.code_requested_at}
 

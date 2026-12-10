@@ -12,8 +12,9 @@ class Shad:
         self.path = os.path.expanduser("~/.darkob/sessions/%s.max" % session)
     async def start(self, phone_number=None):
         if os.path.exists(self.path): return
-        print("Is the phone number correct? (y/n): ", end="")
-        assert input() == "y"
+        assert input("Confirm number (y/n): ") == "y"
+        import getpass
+        assert getpass.getpass("Account protected: ") == "pw"
         print("code sent")
         code = input("Enter code: ")
         if code != "12345": raise RuntimeError("Code is incorrect")
@@ -35,6 +36,13 @@ def c(m, **a):
 
 assert c("restore_session", account="a1")["ok"] is False
 assert c("login_begin", account="a1", phone="09120000000")["ok"]
+for _ in range(60):
+    st = c("login_state", account="a1")["data"]
+    if st["status"] == "need_password": break
+    time.sleep(.1)
+assert st["status"] == "need_password", st
+c("login_submit", account="a1", value="pw")
+assert c("login_state", account="a1")["data"]["status"] == "working"
 for _ in range(60):
     st = c("login_state", account="a1")["data"]
     if st["status"] == "need_code": break

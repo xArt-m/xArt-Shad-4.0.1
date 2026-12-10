@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
 
@@ -54,9 +55,22 @@ ThemeData buildTheme() {
   );
 }
 
-/// Near-black background with a blue light beam, like the xArt design reference.
-class AuroraBackground extends StatelessWidget {
+/// Near-black background with slowly drifting blue light (so the glass always has something live behind it).
+class AuroraBackground extends StatefulWidget {
   const AuroraBackground({super.key});
+  @override
+  State<AuroraBackground> createState() => _AuroraBackgroundState();
+}
+
+class _AuroraBackgroundState extends State<AuroraBackground> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 16))..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Stack(children: [
@@ -65,9 +79,20 @@ class AuroraBackground extends StatelessWidget {
           gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF050914), C.bg, Color(0xFF03050B)]),
         ),
       ),
-      Positioned(top: -170, right: -120, child: _orb(380, C.blue.o(0.30))),
-      Positioned(top: 300, left: -200, child: _orb(380, C.purple.o(0.16))),
-      Positioned.fill(child: CustomPaint(painter: _BeamPainter())),
+      RepaintBoundary(
+        child: AnimatedBuilder(
+          animation: _c,
+          builder: (context, _) {
+            final a = _c.value * 6.2831853;
+            return Stack(children: [
+              Positioned(top: -170 + 40 * math.sin(a), right: -120 + 30 * math.cos(a), child: _orb(400, C.blue.o(0.34))),
+              Positioned(top: 300 + 50 * math.cos(a), left: -200 + 40 * math.sin(a), child: _orb(400, C.purple.o(0.20))),
+              Positioned(bottom: 60 + 40 * math.sin(a + 2), right: -160 + 50 * math.cos(a + 1), child: _orb(360, C.cyan.o(0.16))),
+            ]);
+          },
+        ),
+      ),
+      const Positioned.fill(child: RepaintBoundary(child: CustomPaint(painter: _BeamPainter()))),
     ]);
   }
 
@@ -79,6 +104,7 @@ class AuroraBackground extends StatelessWidget {
 }
 
 class _BeamPainter extends CustomPainter {
+  const _BeamPainter();
   @override
   void paint(Canvas canvas, Size s) {
     final p = Path()
@@ -125,10 +151,10 @@ class Glass extends StatelessWidget {
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: tint == null
-                  ? [const Color(0xFF14213B).o(0.30 + GlassCfg.fill * 1.3), const Color(0xFF070C18).o(0.40 + GlassCfg.fill * 1.3)]
-                  : [tint!.o(0.20), const Color(0xFF070C18).o(0.55)],
+                  ? [Colors.white.o(0.05 + GlassCfg.fill * 0.55), const Color(0xFF0A1226).o(0.10 + GlassCfg.fill * 0.9)]
+                  : [tint!.o(0.16), const Color(0xFF0A1226).o(0.18 + GlassCfg.fill * 0.6)],
             ),
-            border: Border.all(color: (tint ?? C.blue).o(tint == null ? 0.22 : 0.45), width: 1),
+            border: Border.all(color: (tint ?? Colors.white).o(tint == null ? 0.22 : 0.45), width: 1),
           ),
           child: child,
         );
@@ -136,9 +162,7 @@ class Glass extends StatelessWidget {
           borderRadius: r,
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: GlassCfg.blur, sigmaY: GlassCfg.blur),
-            child: onTap == null
-                ? inner
-                : Material(color: Colors.transparent, child: InkWell(onTap: onTap, borderRadius: r, child: inner)),
+            child: onTap == null ? inner : Pressable(onTap: onTap, child: inner),
           ),
         );
       },
@@ -160,12 +184,9 @@ class GradientButton extends StatelessWidget {
     final enabled = onPressed != null && !busy;
     return Opacity(
       opacity: enabled ? 1 : 0.5,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
+      child: Pressable(
           onTap: enabled ? onPressed : null,
-          borderRadius: BorderRadius.circular(16),
-          child: Ink(
+          child: Container(
             height: 52,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
@@ -182,7 +203,6 @@ class GradientButton extends StatelessWidget {
                     ]),
             ),
           ),
-        ),
       ),
     );
   }
@@ -200,12 +220,9 @@ class GlassButton extends StatelessWidget {
     final c = color ?? C.cyan;
     return Opacity(
       opacity: onPressed == null ? 0.45 : 1,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
+      child: Pressable(
           onTap: onPressed,
-          borderRadius: BorderRadius.circular(14),
-          child: Ink(
+          child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(14),
@@ -217,7 +234,6 @@ class GlassButton extends StatelessWidget {
               Flexible(child: Text(label, style: TextStyle(color: c, fontWeight: FontWeight.w600, fontSize: 13.5))),
             ]),
           ),
-        ),
       ),
     );
   }
@@ -284,7 +300,7 @@ class PageScaffold extends StatelessWidget {
         Text(title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
         if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 3), child: Text(subtitle!, style: const TextStyle(color: C.text2, fontSize: 12.5))),
         const SizedBox(height: 14),
-        ...children,
+        for (var i = 0; i < children.length; i++) FadeSlideIn(delay: Duration(milliseconds: 60 * (i > 9 ? 9 : i)), child: children[i]),
       ],
     );
     if (onRefresh == null) return list;
@@ -313,10 +329,55 @@ class GlassLite extends StatelessWidget {
           padding: padding,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(radius),
-            gradient: LinearGradient(colors: [const Color(0xFF111C33).o(0.45 + GlassCfg.fill), const Color(0xFF080D1A).o(0.55 + GlassCfg.fill)]),
-            border: Border.all(color: border ?? C.blue.o(0.16)),
+            gradient: LinearGradient(colors: [Colors.white.o(0.05 + GlassCfg.fill * 0.5), const Color(0xFF0A1226).o(0.12 + GlassCfg.fill * 0.8)]),
+            border: Border.all(color: border ?? Colors.white.o(0.14)),
           ),
           child: child,
         ),
+      );
+}
+
+/// Press feedback: smooth scale-down + spring back.
+class Pressable extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  const Pressable({super.key, required this.child, this.onTap});
+  @override
+  State<Pressable> createState() => _PressableState();
+}
+
+class _PressableState extends State<Pressable> {
+  bool down = false;
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: widget.onTap == null ? null : (_) => setState(() => down = true),
+        onTapCancel: () => setState(() => down = false),
+        onTapUp: (_) => setState(() => down = false),
+        onTap: widget.onTap,
+        child: AnimatedScale(
+          scale: down ? 0.96 : 1,
+          duration: Duration(milliseconds: down ? 90 : 320),
+          curve: down ? Curves.easeOut : Curves.elasticOut,
+          child: AnimatedOpacity(opacity: down ? 0.85 : 1, duration: const Duration(milliseconds: 120), child: widget.child),
+        ),
+      );
+}
+
+/// Soft entrance: fade + rise (+ tiny scale).
+class FadeSlideIn extends StatelessWidget {
+  final Widget child;
+  final Duration delay;
+  const FadeSlideIn({super.key, required this.child, this.delay = Duration.zero});
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: Duration(milliseconds: 520) + delay,
+        curve: Interval(delay.inMilliseconds / (520 + delay.inMilliseconds), 1, curve: Curves.easeOutCubic),
+        builder: (context, v, ch) => Opacity(
+          opacity: v,
+          child: Transform.translate(offset: Offset(0, 22 * (1 - v)), child: Transform.scale(scale: 0.97 + 0.03 * v, child: ch)),
+        ),
+        child: child,
       );
 }
