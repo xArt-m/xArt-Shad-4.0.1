@@ -21,8 +21,10 @@ class _MessagingPageState extends State<MessagingPage> {
       builder: (context, _) => PageScaffold(
         title: 'nav_msg'.tr,
         children: [
-          SegTabs(labels: ['tab_broadcast'.tr, 'tab_verify'.tr, 'tab_texts'.tr], index: tab, onChanged: (i) => setState(() => tab = i)),
-          const SizedBox(height: 14),
+          _mode(0, Icons.campaign_rounded, 'tab_broadcast'.tr, 'send_warn'.tr, C.blue),
+          _mode(1, Icons.verified_user_rounded, 'tab_verify'.tr, 'verify_help'.tr, C.cyan),
+          _mode(2, Icons.edit_note_rounded, 'tab_texts'.tr, 'msg_title'.tr, C.purple),
+          const SizedBox(height: 6),
           if (app.job != null && app.job!['status'] != 'idle') ...[const JobCard(), const SizedBox(height: 14)],
           if (tab == 0) const SendPanel(kind: 'announce', key: ValueKey('announce')),
           if (tab == 1) const SendPanel(kind: 'verify', key: ValueKey('verify')),
@@ -32,6 +34,52 @@ class _MessagingPageState extends State<MessagingPage> {
     );
   }
 }
+
+extension _ModeCards on _MessagingPageState {
+  Widget _mode(int i, IconData ic, String title, String sub, Color c) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Glass(
+          tint: tab == i ? c : null,
+          onTap: () => setState(() => tab = i),
+          padding: const EdgeInsets.all(12),
+          child: Row(children: [
+            Container(
+              width: 50,
+              height: 50,
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), gradient: LinearGradient(colors: [c, c.o(0.5)])),
+              child: Icon(ic, color: Colors.white, size: 26),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
+                const SizedBox(height: 2),
+                Text(sub, style: const TextStyle(color: C.text2, fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis),
+              ]),
+            ),
+            Icon(tab == i ? Icons.keyboard_arrow_down_rounded : (L10n.rtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded), color: C.text2),
+          ]),
+        ),
+      );
+}
+
+Widget chatBubble(String text) => Align(
+      alignment: AlignmentDirectional.centerEnd,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 300),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          gradient: const LinearGradient(colors: [Color(0xFF0E2A5C), Color(0xFF123D86)]),
+          border: Border.all(color: C.blue.o(0.35)),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
+          Text(text, style: const TextStyle(height: 1.55)),
+          const SizedBox(height: 4),
+          const Icon(Icons.done_all_rounded, size: 15, color: C.cyan),
+        ]),
+      ),
+    );
 
 class JobCard extends StatelessWidget {
   const JobCard({super.key});
@@ -359,7 +407,7 @@ class _TextsPanelState extends State<TextsPanel> {
           const SizedBox(height: 10),
           Text('preview'.tr, style: const TextStyle(color: C.cyan, fontSize: 12, fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
-          GlassLite(child: SizedBox(width: double.infinity, child: Text(_msg.text, style: const TextStyle(height: 1.6)))),
+          chatBubble(_msg.text),
           const SizedBox(height: 12),
           Row(children: [
             Expanded(child: GradientButton(label: 'save'.tr, icon: Icons.save_rounded, onPressed: () => _do('save_message', {'text': _msg.text}))),
@@ -381,7 +429,7 @@ class _TextsPanelState extends State<TextsPanel> {
           const SizedBox(height: 10),
           TextField(controller: _tpl, minLines: 3, maxLines: 8, keyboardType: TextInputType.multiline, onChanged: (_) => setState(() {})),
           const SizedBox(height: 10),
-          GlassLite(child: SizedBox(width: double.infinity, child: Text(_tpl.text.replaceAll('{phone}', '09123456789'), style: const TextStyle(height: 1.6)))),
+          chatBubble(_tpl.text.replaceAll('{phone}', '09123456789')),
           const SizedBox(height: 12),
           Row(children: [
             Expanded(child: GradientButton(label: 'save'.tr, icon: Icons.save_rounded, onPressed: () => _do('save_template', {'text': _tpl.text}))),

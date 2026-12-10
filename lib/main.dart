@@ -10,6 +10,7 @@ import 'pages/contacts.dart';
 import 'pages/home.dart';
 import 'pages/messaging.dart';
 import 'pages/settings.dart';
+import 'widgets/island.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -76,6 +77,12 @@ class _ShellState extends State<Shell> {
           const MessagingPage(),
           const SettingsPage(),
         ]),
+        Positioned(
+          top: MediaQuery.of(context).padding.top + 6,
+          left: 0,
+          right: 0,
+          child: const Center(child: HyperIsland()),
+        ),
       ]),
       bottomNavigationBar: GlassNavBar(index: tab, onTap: go),
     );
@@ -116,9 +123,9 @@ class GlassNavBar extends StatelessWidget {
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [Colors.white.o(GlassCfg.fill + 0.05), Colors.white.o(GlassCfg.fill * 0.35)],
+                  colors: [const Color(0xFF0B1630).o(0.28 + GlassCfg.fill), const Color(0xFF04060C).o(0.20 + GlassCfg.fill * 0.6)],
                 ),
-                border: Border.all(color: Colors.white.o(0.26), width: 1),
+                border: Border.all(color: C.blue.o(0.35), width: 1),
                 boxShadow: [BoxShadow(color: Colors.black.o(0.25), blurRadius: 24, offset: const Offset(0, 8))],
               ),
               child: LayoutBuilder(builder: (context, c) {
@@ -135,9 +142,9 @@ class GlassNavBar extends StatelessWidget {
                     child: Container(
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(22),
-                        gradient: LinearGradient(colors: [C.blue.o(0.50), C.purple.o(0.42)]),
-                        border: Border.all(color: Colors.white.o(0.30)),
-                        boxShadow: [BoxShadow(color: C.blue.o(0.35), blurRadius: 16)],
+                        gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [C.blue.o(0.95), const Color(0xFF0B5FD0).o(0.95)]),
+                        border: Border.all(color: Colors.white.o(0.28)),
+                        boxShadow: [BoxShadow(color: C.blue.o(0.45), blurRadius: 18)],
                       ),
                     ),
                   ),

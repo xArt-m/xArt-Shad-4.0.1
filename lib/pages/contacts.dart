@@ -104,7 +104,7 @@ class _ContactsPageState extends State<ContactsPage> {
                   padding: const EdgeInsets.fromLTRB(18, 0, 18, 130),
                   sliver: SliverList.builder(
                     itemCount: rows.length,
-                    itemBuilder: (context, i) => Padding(padding: const EdgeInsets.only(bottom: 8), child: _tile(rows[i])),
+                    itemBuilder: (context, i) => _tile(rows[i]),
                   ),
                 ),
             ],
@@ -115,27 +115,43 @@ class _ContactsPageState extends State<ContactsPage> {
   }
 
   Widget _tile(Contact c) {
-    return GlassLite(
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final online = c.lastOnline > 0 && now - c.lastOnline < 300;
+    final today = now ~/ 86400 * 86400;
+    String when = 'unknown'.tr;
+    if (c.lastOnline > 0) {
+      final d = DateTime.fromMillisecondsSinceEpoch(c.lastOnline * 1000);
+      when = c.lastOnline >= today ? '${two(d.hour)}:${two(d.minute)}' : '${d.year}-${two(d.month)}-${two(d.day)}';
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Colors.white.o(0.07)))),
       child: Row(children: [
-        Avatar(name: c.name, data: c.avatar, size: 44),
+        Stack(children: [
+          Avatar(name: c.name, data: c.avatar, size: 50),
+          if (online)
+            Positioned(
+              right: 0,
+              bottom: 0,
+              child: Container(width: 13, height: 13, decoration: BoxDecoration(color: C.ok, shape: BoxShape.circle, border: Border.all(color: C.bg, width: 2))),
+            ),
+        ]),
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              Flexible(child: Text(c.name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15), maxLines: 1, overflow: TextOverflow.ellipsis)),
-              if (c.verified) const Padding(padding: EdgeInsetsDirectional.only(start: 5), child: Icon(Icons.verified_rounded, size: 16, color: C.cyan)),
+              Flexible(child: Text(c.name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5), maxLines: 1, overflow: TextOverflow.ellipsis)),
+              if (c.verified) const Padding(padding: EdgeInsetsDirectional.only(start: 5), child: Icon(Icons.verified_rounded, size: 16, color: C.blue)),
             ]),
+            const SizedBox(height: 2),
             Directionality(
               textDirection: TextDirection.ltr,
               child: Text([if (c.username.isNotEmpty) '@${c.username}', if (c.phone.isNotEmpty) c.phone].join('  •  '),
-                  style: const TextStyle(color: C.text2, fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  style: const TextStyle(color: C.text2, fontSize: 12.5), maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
           ]),
         ),
-        Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Text('last_seen'.tr, style: const TextStyle(color: C.text2, fontSize: 10)),
-          Text(c.lastOnline == 0 ? 'unknown'.tr : fmtTs(c.lastOnline), style: const TextStyle(fontSize: 11.5, color: C.text2)),
-        ]),
+        Text(online ? 'isl_ok'.tr : when, style: TextStyle(fontSize: 11.5, color: online ? C.ok : C.text2)),
       ]),
     );
   }

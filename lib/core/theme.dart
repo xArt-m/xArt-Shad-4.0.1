@@ -2,8 +2,8 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 
 class C {
-  static const bg = Color(0xFF080B14);
-  static const bg2 = Color(0xFF101827);
+  static const bg = Color(0xFF04060C);
+  static const bg2 = Color(0xFF0B1220);
   static const blue = Color(0xFF168CFF);
   static const cyan = Color(0xFF55DFFF);
   static const purple = Color(0xFF866BFF);
@@ -54,7 +54,7 @@ ThemeData buildTheme() {
   );
 }
 
-/// Animated dark background with blue/cyan/purple light that shows through the glass.
+/// Near-black background with a blue light beam, like the xArt design reference.
 class AuroraBackground extends StatelessWidget {
   const AuroraBackground({super.key});
   @override
@@ -62,13 +62,12 @@ class AuroraBackground extends StatelessWidget {
     return Stack(children: [
       Container(
         decoration: const BoxDecoration(
-          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF0A1330), C.bg, Color(0xFF140F2E)]),
+          gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF050914), C.bg, Color(0xFF03050B)]),
         ),
       ),
-      Positioned(top: -140, right: -90, child: _orb(340, C.blue.o(0.38))),
-      Positioned(top: 260, left: -150, child: _orb(320, C.purple.o(0.34))),
-      Positioned(bottom: -120, right: -60, child: _orb(340, C.cyan.o(0.26))),
-      Positioned(bottom: 140, left: 40, child: _orb(200, C.blue.o(0.20))),
+      Positioned(top: -170, right: -120, child: _orb(380, C.blue.o(0.30))),
+      Positioned(top: 300, left: -200, child: _orb(380, C.purple.o(0.16))),
+      Positioned.fill(child: CustomPaint(painter: _BeamPainter())),
     ]);
   }
 
@@ -77,6 +76,30 @@ class AuroraBackground extends StatelessWidget {
         height: s,
         decoration: BoxDecoration(shape: BoxShape.circle, gradient: RadialGradient(colors: [c, c.o(0)])),
       );
+}
+
+class _BeamPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size s) {
+    final p = Path()
+      ..moveTo(s.width * 0.20, s.height * 1.02)
+      ..cubicTo(s.width * 0.55, s.height * 0.86, s.width * 0.75, s.height * 0.70, s.width * 1.05, s.height * 0.56);
+    final glow = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 34
+      ..color = C.blue.o(0.20)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 30);
+    final core = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.2
+      ..color = C.cyan.o(0.55)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5);
+    canvas.drawPath(p, glow);
+    canvas.drawPath(p, core);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 /// A real frosted-glass panel: blurs whatever is behind it.
@@ -101,9 +124,11 @@ class Glass extends StatelessWidget {
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [(tint ?? Colors.white).o(GlassCfg.fill + 0.05), (tint ?? Colors.white).o(GlassCfg.fill * 0.5)],
+              colors: tint == null
+                  ? [const Color(0xFF14213B).o(0.30 + GlassCfg.fill * 1.3), const Color(0xFF070C18).o(0.40 + GlassCfg.fill * 1.3)]
+                  : [tint!.o(0.20), const Color(0xFF070C18).o(0.55)],
             ),
-            border: Border.all(color: Colors.white.o(0.20), width: 1),
+            border: Border.all(color: (tint ?? C.blue).o(tint == null ? 0.22 : 0.45), width: 1),
           ),
           child: child,
         );
@@ -228,6 +253,18 @@ class Pill extends StatelessWidget {
       );
 }
 
+class BrandMark extends StatelessWidget {
+  const BrandMark({super.key});
+  @override
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
+        ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.asset('assets/icon/logo.png', width: 34, height: 34)),
+        const SizedBox(width: 8),
+        const Text('xArt', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        const SizedBox(width: 4),
+        const Icon(Icons.verified_rounded, size: 16, color: C.blue),
+      ]);
+}
+
 class PageScaffold extends StatelessWidget {
   final String title;
   final String? subtitle;
@@ -240,18 +277,13 @@ class PageScaffold extends StatelessWidget {
   Widget build(BuildContext context) {
     final list = ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(18, MediaQuery.of(context).padding.top + 14, 18, 130),
+      padding: EdgeInsets.fromLTRB(18, MediaQuery.of(context).padding.top + 6, 18, 130),
       children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(title, style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w900)),
-              if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(subtitle!, style: const TextStyle(color: C.text2, fontSize: 13))),
-            ]),
-          ),
-          if (action != null) action!,
-        ]),
-        const SizedBox(height: 16),
+        SizedBox(height: 40, child: Row(children: [const BrandMark(), const Spacer(), if (action != null) action!])),
+        const SizedBox(height: 14),
+        Text(title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
+        if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 3), child: Text(subtitle!, style: const TextStyle(color: C.text2, fontSize: 12.5))),
+        const SizedBox(height: 14),
         ...children,
       ],
     );
@@ -281,8 +313,8 @@ class GlassLite extends StatelessWidget {
           padding: padding,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(radius),
-            gradient: LinearGradient(colors: [Colors.white.o(GlassCfg.fill + 0.04), Colors.white.o(GlassCfg.fill * 0.6)]),
-            border: Border.all(color: border ?? Colors.white.o(0.16)),
+            gradient: LinearGradient(colors: [const Color(0xFF111C33).o(0.45 + GlassCfg.fill), const Color(0xFF080D1A).o(0.55 + GlassCfg.fill)]),
+            border: Border.all(color: border ?? C.blue.o(0.16)),
           ),
           child: child,
         ),

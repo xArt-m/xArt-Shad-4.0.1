@@ -14,6 +14,7 @@ class L10n {
   static const Map<String, Map<String, String>> _m = {
     'fa': {
       'app': 'xArt Shad',
+      'isl_title': 'سرورهای شاد', 'isl_connecting': 'در حال اتصال…', 'isl_ok': 'متصل', 'isl_fail': 'قطع', 'isl_sync': 'همگام‌سازی مخاطبین', 'isl_accounts': 'حساب‌ها', 'isl_support': 'پشتیبانی xArt', 'isl_support_sub': 'گزارش مشکل و راهنمایی در تلگرام', 'explore_sub': 'مخاطبین و ارسال شما در یک نگاه',
       'nav_home': 'خانه', 'nav_accounts': 'حساب‌ها', 'nav_contacts': 'مخاطبین', 'nav_msg': 'پیام‌رسانی', 'nav_settings': 'تنظیمات',
       'welcome': 'خوش آمدید', 'welcome_sub': 'مدیریت حساب‌ها و ارسال پیام در شاد',
       'active_account': 'حساب فعال', 'no_account': 'هنوز حسابی وارد نشده', 'connected_accounts': 'حساب‌های ذخیره‌شده',
@@ -70,6 +71,7 @@ class L10n {
     },
     'en': {
       'app': 'xArt Shad',
+      'isl_title': 'Shad servers', 'isl_connecting': 'Connecting…', 'isl_ok': 'Connected', 'isl_fail': 'Offline', 'isl_sync': 'Sync contacts', 'isl_accounts': 'Accounts', 'isl_support': 'xArt Support', 'isl_support_sub': 'Report issues and get help on Telegram', 'explore_sub': 'Your contacts and sending at a glance',
       'nav_home': 'Home', 'nav_accounts': 'Accounts', 'nav_contacts': 'Contacts', 'nav_msg': 'Messaging', 'nav_settings': 'Settings',
       'welcome': 'Welcome', 'welcome_sub': 'Manage Shad accounts and messaging',
       'active_account': 'Active account', 'no_account': 'No account signed in yet', 'connected_accounts': 'Saved accounts',
@@ -126,6 +128,7 @@ class L10n {
     },
     'ar': {
       'app': 'xArt Shad',
+      'isl_title': 'خوادم شاد', 'isl_connecting': 'جارٍ الاتصال…', 'isl_ok': 'متصل', 'isl_fail': 'غير متصل', 'isl_sync': 'مزامنة جهات الاتصال', 'isl_accounts': 'الحسابات', 'isl_support': 'دعم xArt', 'isl_support_sub': 'أبلغ عن المشاكل واحصل على مساعدة في تيليجرام', 'explore_sub': 'جهات اتصالك وإرسالك بنظرة واحدة',
       'nav_home': 'الرئيسية', 'nav_accounts': 'الحسابات', 'nav_contacts': 'جهات الاتصال', 'nav_msg': 'المراسلة', 'nav_settings': 'الإعدادات',
       'welcome': 'مرحباً', 'welcome_sub': 'إدارة حسابات شاد وإرسال الرسائل',
       'active_account': 'الحساب النشط', 'no_account': 'لم يتم تسجيل أي حساب بعد', 'connected_accounts': 'الحسابات المحفوظة',
