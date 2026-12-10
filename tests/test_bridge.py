@@ -12,7 +12,8 @@ class Shad:
         self.path = os.path.expanduser("~/.darkob/sessions/%s.max" % session)
     async def start(self, phone_number=None):
         if os.path.exists(self.path): return
-        assert input("Confirm number (y/n): ") == "y"
+        print("Is the phone number correct? (y/n): ", end="")
+        assert input() == "y"
         print("code sent")
         code = input("Enter code: ")
         if code != "12345": raise RuntimeError("Code is incorrect")

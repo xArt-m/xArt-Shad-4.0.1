@@ -202,13 +202,21 @@ class LoginSession:
         self.profile = None
         self.started = time.time()
         self.code_requested_at = None
+        self._confirm_pending = False
+        self._console_tail = ""
         self._q = queue.Queue()
         self._cancel = False
         self._lock = threading.Lock()
 
     # called from the login thread
     def feed(self, s):
-        for line in str(s).splitlines():
+        raw = str(s)
+        combined = (self._console_tail + raw).lower()
+        if "y/n" in combined:
+            self._confirm_pending = True
+        self._console_tail = combined[-80:]
+
+        for line in raw.splitlines():
             line = redact(line.strip(), 200)
             low = line.lower()
             # prompts echoed by input() are handled automatically; never show them
@@ -218,10 +226,16 @@ class LoginSession:
                 self.info.append(line)
 
     def ask(self, prompt):
-        low = prompt.lower()
-        self.info = [l for l in self.info if l not in prompt and prompt.strip() not in l]
         if self._cancel:
             raise EOFError("cancelled")
+        if not str(prompt).strip() and self._confirm_pending:
+            self._confirm_pending = False
+            with self._lock:
+                self.status = "working"
+            return "y"
+
+        low = prompt.lower()
+        self.info = [l for l in self.info if l not in prompt and prompt.strip() not in l]
         if "pass" in low or "رمز" in low:
             kind = "password"
         elif "code" in low or "کد" in low:
