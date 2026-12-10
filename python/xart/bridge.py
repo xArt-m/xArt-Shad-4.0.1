@@ -1,0 +1,1009 @@
+"""
+xArt Shad bridge: the only module Kotlin/Flutter talks to.
+Entry point:  call(method: str, args_json: str) -> str (JSON)
+Every result is  {"ok": true, "data": ...}  or  {"ok": false, "error": "...", "code": "..."}.
+No secret (code / password / auth / private key) is stored in logs or returned.
+"""
+import asyncio, builtins, json, os, queue, random, sys, threading, time, traceback, zipfile, glob
+
+from . import store, VERSION
+from .util import *
+
+PLATFORM = "shad_android"
+API_VERSION = 6
+DCS_URL = "https://shgetdcmess.iranlms.ir/"
+
+_state = {"home": None, "data": None, "ready": False}
+LOOP = None
+_clients = {}          # acc -> client
+_locks = {}            # acc -> asyncio.Lock (created in LOOP)
+_logins = {}           # acc -> LoginSession
+_job = None            # current JobState
+_init_lock = threading.Lock()
+
+
+# ------------------------------------------------------------------ init
+def init(home_dir, data_dir):
+    with _init_lock:
+        if _state["ready"]:
+            return
+        os.makedirs(home_dir, exist_ok=True)
+        os.environ["HOME"] = home_dir
+        os.environ["USERPROFILE"] = home_dir
+        _state.update(home=home_dir, data=data_dir)
+        store.init(data_dir)
+        _install_io_hooks()
+        _start_loop()
+        _state["ready"] = True
+
+
+def _start_loop():
+    global LOOP
+    ready = threading.Event()
+
+    def runner():
+        global LOOP
+        LOOP = asyncio.new_event_loop()
+        asyncio.set_event_loop(LOOP)
+        ready.set()
+        LOOP.run_forever()
+
+    threading.Thread(target=runner, name="xart-loop", daemon=True).start()
+    ready.wait(5)
+
+
+def sessions_dir():
+    return os.path.join(_state["home"], ".darkob", "sessions")
+
+
+def run_async(coro, timeout=180):
+    fut = asyncio.run_coroutine_threadsafe(coro, LOOP)
+    return fut.result(timeout)
+
+
+# ------------------------------------------------------------------ io hooks (login thread only)
+_tls = threading.local()
+_real_input = builtins.input
+
+
+class _Tee:
+    def __init__(self, real):
+        self.real = real
+
+    def write(self, s):
+        sess = getattr(_tls, "login", None)
+        if sess is not None:
+            sess.feed(s)
+            return len(s)
+        try:
+            return self.real.write(s)
+        except Exception:
+            return len(s)
+
+    def flush(self):
+        try:
+            self.real.flush()
+        except Exception:
+            pass
+
+    def __getattr__(self, k):
+        return getattr(self.real, k)
+
+
+def _xart_input(prompt=""):
+    sess = getattr(_tls, "login", None)
+    if sess is None:
+        # Never block the app on a hidden console prompt.
+        raise EOFError("interactive input is not available")
+    return sess.ask(str(prompt))
+
+
+def _install_io_hooks():
+    builtins.input = _xart_input
+    sys.stdout = _Tee(sys.stdout)
+    sys.stderr = _Tee(sys.stderr)
+
+
+# ------------------------------------------------------------------ client helpers
+def _new_client(acc):
+    from darkob.TheShad import Shad
+    return Shad(session=acc, platform=PLATFORM, api_version=API_VERSION,
+                timeout=30, max_retries=5, show_welcome=False)
+
+
+def _has_session(acc):
+    return os.path.exists(os.path.join(sessions_dir(), acc + ".max"))
+
+
+def _check_acc(acc):
+    import re
+    if not isinstance(acc, str) or not re.fullmatch(r"[A-Za-z0-9_\-]{1,32}", acc):
+        raise ValueError("نام حساب فقط می‌تواند شامل حرف انگلیسی، عدد، _ و - باشد (حداکثر ۳۲ حرف).")
+    return acc
+
+
+async def _close(client):
+    try:
+        r = client.disconnect()
+        if asyncio.iscoroutine(r):
+            await r
+    except Exception:
+        pass
+
+
+async def _get_client(acc):
+    _check_acc(acc)
+    c = _clients.get(acc)
+    if c is not None:
+        return c
+    if not _has_session(acc):
+        raise RuntimeError("NO_SESSION")
+    client = _new_client(acc)
+    await client.start()          # existing session -> no prompts
+    _clients[acc] = client
+    return client
+
+
+async def _drop_client(acc):
+    c = _clients.pop(acc, None)
+    if c is not None:
+        await _close(c)
+
+
+def _lock(acc):
+    if acc not in _locks:
+        _locks[acc] = asyncio.Lock()
+    return _locks[acc]
+
+
+async def _me(client):
+    me = await client.get_me()
+    u = g(me, "user", {})
+    return {
+        "guid": g(u, "user_guid", ""),
+        "first_name": g(u, "first_name", ""),
+        "last_name": g(u, "last_name", ""),
+        "username": g(u, "username", ""),
+        "phone": fmt_phone(g(u, "phone", "")),
+        "bio": g(u, "bio", ""),
+    }
+
+
+def _mask_phone(p):
+    return ("****" + p[-4:]) if p and len(p) >= 4 else ""
+
+
+def _slim_user(u):
+    av = g(u, "avatar_thumbnail", None)
+    avatar = av if isinstance(av, str) and 0 < len(av) < 8000 else ""
+    return {
+        "guid": g(u, "user_guid", ""),
+        "first_name": str(g(u, "first_name", "") or ""),
+        "last_name": str(g(u, "last_name", "") or ""),
+        "username": str(g(u, "username", "") or ""),
+        "phone": fmt_phone(g(u, "phone", "")),
+        "verified": bool(g(u, "is_verified", False)),
+        "deleted": bool(g(u, "is_deleted", False)),
+        "last_online": last_ts(u),
+        "avatar": avatar,
+    }
+
+
+# ------------------------------------------------------------------ login (thread + own loop)
+class LoginSession:
+    """Runs darkob's interactive start() in its own thread; prompts are routed to the UI."""
+
+    def __init__(self, acc, phone):
+        self.acc, self.phone = acc, normalize_phone(phone)
+        self.status = "starting"     # starting|need_code|need_password|working|done|error
+        self.prompt = ""
+        self.info = []
+        self.error = ""
+        self.profile = None
+        self.started = time.time()
+        self.code_requested_at = None
+        self._q = queue.Queue()
+        self._cancel = False
+        self._lock = threading.Lock()
+
+    # called from the login thread
+    def feed(self, s):
+        for line in str(s).splitlines():
+            line = redact(line.strip(), 200)
+            if line and len(self.info) < 8 and line not in self.info:
+                self.info.append(line)
+
+    def ask(self, prompt):
+        low = prompt.lower()
+        if self._cancel:
+            raise EOFError("cancelled")
+        if "pass" in low or "رمز" in low:
+            kind = "password"
+        elif "code" in low or "کد" in low:
+            kind = "code"
+        elif "y/n" in low or "(y" in low or "confirm" in low or "number" in low or "phone" in low or "شماره" in low:
+            return "y"                      # phone already confirmed in the UI
+        else:
+            kind = "code"                   # unknown prompt: treat as verification input
+        with self._lock:
+            self.prompt = redact(prompt, 160)
+            self.status = "need_password" if kind == "password" else "need_code"
+            if kind == "code" and self.code_requested_at is None:
+                self.code_requested_at = time.time()
+        try:
+            val = self._q.get(timeout=300)
+        except queue.Empty:
+            raise TimeoutError("login input timeout")
+        if val is None or self._cancel:
+            raise EOFError("cancelled")
+        with self._lock:
+            self.status = "working"
+        return norm_digits(val) if kind == "code" else val
+
+    def submit(self, value):
+        if self.status not in ("need_code", "need_password"):
+            raise RuntimeError("اکنون ورودی انتظار نمی‌رود.")
+        self._q.put(str(value))
+
+    def cancel(self):
+        self._cancel = True
+        self._q.put(None)
+
+    def snapshot(self):
+        with self._lock:
+            return {"status": self.status, "prompt": self.prompt, "info": list(self.info),
+                    "error": self.error, "profile": self.profile,
+                    "code_requested_at": self.code_requested_at}
+
+    def run(self):
+        _tls.login = self
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(self._flow())
+        except BaseException as e:      # noqa
+            if not self._cancel:
+                self.error = friendly_error(e)
+                self.status = "error"
+            else:
+                self.status = "error"
+                self.error = "ورود لغو شد."
+        finally:
+            _tls.login = None
+            try:
+                loop.close()
+            except Exception:
+                pass
+
+    async def _flow(self):
+        client = _new_client(self.acc)
+        try:
+            self.status = "starting"
+            await client.start(phone_number=self.phone)
+            self.status = "working"
+            prof = await _me(client)
+            store.acc_set(self.acc, guid=prof["guid"], name=(prof["first_name"] + " " + prof["last_name"]).strip(),
+                          username=prof["username"], phone_mask=_mask_phone(prof["phone"]),
+                          added=store.jload("accounts.json", {}).get(self.acc, {}).get("added", now_s()))
+            store.history_add("login acc=%s ok" % self.acc)
+            self.profile = {k: prof[k] for k in ("first_name", "last_name", "username")}
+            self.status = "done"
+        finally:
+            await _close(client)
+
+
+def m_login_begin(a):
+    acc = _check_acc(a["account"])
+    if not valid_phone(a["phone"]):
+        raise ValueError("شماره موبایل نامعتبر است (مثل 989123456789 یا 09123456789).")
+    old = _logins.get(acc)
+    if old and old.status in ("starting", "need_code", "need_password", "working"):
+        old.cancel()
+        time.sleep(0.3)
+    sess = LoginSession(acc, a["phone"])
+    _logins[acc] = sess
+    threading.Thread(target=sess.run, name="xart-login-" + acc, daemon=True).start()
+    return {"started": True}
+
+
+def m_login_state(a):
+    s = _logins.get(a["account"])
+    if not s:
+        return {"status": "idle"}
+    return s.snapshot()
+
+
+def m_login_submit(a):
+    s = _logins.get(a["account"])
+    if not s:
+        raise RuntimeError("ورودی فعال وجود ندارد.")
+    s.submit(a["value"])
+    return {"submitted": True}
+
+
+def m_login_cancel(a):
+    s = _logins.pop(a["account"], None)
+    if s:
+        s.cancel()
+    return {}
+
+
+# ------------------------------------------------------------------ accounts
+def m_list_accounts(a):
+    reg = store.acc_registry()
+    names = set()
+    d = sessions_dir()
+    if os.path.isdir(d):
+        names |= {f[:-4] for f in os.listdir(d) if f.endswith(".max")}
+    out = []
+    for n in sorted(names):
+        r = reg.get(n, {})
+        out.append({"account": n, "name": r.get("name", ""), "username": r.get("username", ""),
+                    "phone_mask": r.get("phone_mask", ""), "guid": r.get("guid", ""),
+                    "connected": n in _clients, "campaigns": len(store.sent_files(n)),
+                    "contacts": r.get("contacts", 0), "synced_at": r.get("synced_at", "")})
+    return {"accounts": out, "last": store.get_state("last_account", "")}
+
+
+async def _restore(acc):
+    async with _lock(acc):
+        client = await _get_client(acc)
+        prof = await _me(client)
+        store.acc_set(acc, guid=prof["guid"], name=(prof["first_name"] + " " + prof["last_name"]).strip(),
+                      username=prof["username"], phone_mask=_mask_phone(prof["phone"]))
+        store.set_state("last_account", acc)
+        return prof
+
+
+def m_restore_session(a):
+    acc = _check_acc(a["account"])
+    try:
+        prof = run_async(_restore(acc), 90)
+    except RuntimeError as e:
+        if str(e) == "NO_SESSION":
+            raise RuntimeError("برای این حساب نشست ذخیره‌شده‌ای وجود ندارد؛ دوباره وارد شوید.")
+        raise
+    prof = dict(prof); prof["phone"] = _mask_phone(prof["phone"])
+    return prof
+
+
+def m_set_active(a):
+    store.set_state("last_account", _check_acc(a["account"]))
+    return {}
+
+
+def m_get_profile(a):
+    return m_restore_session(a)
+
+
+def m_logout(a):
+    acc = _check_acc(a["account"])
+
+    async def go():
+        remote = None
+        if a.get("terminate_remote") and _has_session(acc):
+            try:
+                c = await _get_client(acc)
+                r = c.terminate_session()
+                if asyncio.iscoroutine(r):
+                    await r
+                remote = True
+            except Exception as e:
+                remote = False
+        await _drop_client(acc)
+        return remote
+
+    remote = run_async(go(), 60)
+    n = 0
+    for ext in (".max", ".session"):
+        pth = os.path.join(sessions_dir(), acc + ext)
+        if os.path.exists(pth):
+            os.remove(pth); n += 1
+    for _, f in store.sent_files(acc) + store.ver_files(acc):
+        try: os.remove(store.p(f))
+        except OSError: pass
+    store.acc_del(acc)
+    for f in glob.glob(store.p("contacts_%s.json" % acc)):
+        try: os.remove(f)
+        except OSError: pass
+    store.history_add("logout acc=%s removed=%d remote=%s" % (acc, n, remote))
+    return {"removed": n, "remote": remote}
+
+
+def m_get_sessions(a):
+    acc = _check_acc(a["account"])
+
+    async def go():
+        async with _lock(acc):
+            c = await _get_client(acc)
+            return to_plain(await c.get_my_sessions())
+
+    return {"sessions": run_async(go(), 60)}
+
+
+def m_get_chats(a):
+    acc = _check_acc(a["account"])
+
+    async def go():
+        async with _lock(acc):
+            c = await _get_client(acc)
+            return to_plain(await c.get_chats())
+
+    return {"chats": run_async(go(), 120)}
+
+
+# ------------------------------------------------------------------ contacts
+async def _fetch_users(acc, my_guid_hint=None):
+    client = await _get_client(acc)
+    if not my_guid_hint:
+        my_guid_hint = (await _me(client))["guid"]
+    res = await client.get_contacts()
+    users = []
+    for u in g(res, "users", []):
+        guid = g(u, "user_guid")
+        if not guid or guid == my_guid_hint:
+            continue
+        users.append(u)
+    users.sort(key=last_ts, reverse=True)
+    return users, my_guid_hint, g(res, "total", len(users))
+
+
+def _cache_contacts(acc, slim):
+    store.jsave("contacts_%s.json" % acc, {"at": now_s(), "ts": int(time.time()), "users": slim})
+    store.acc_set(acc, contacts=len([u for u in slim if not u["deleted"]]), synced_at=now_s())
+
+
+def _stats(users):
+    today = int(time.time()) // 86400 * 86400
+    act = [u for u in users if not u["deleted"]]
+    return {"total": len(act),
+            "today": sum(1 for u in act if u["last_online"] >= today),
+            "d30": sum(1 for u in act if today - 30 * 86400 <= u["last_online"] < today),
+            "old": sum(1 for u in act if 0 < u["last_online"] < today - 30 * 86400),
+            "unknown": sum(1 for u in act if u["last_online"] == 0),
+            "no_phone": sum(1 for u in act if not u["phone"])}
+
+
+def m_get_contacts(a):
+    acc = _check_acc(a["account"])
+    if not a.get("refresh"):
+        c = store.jload("contacts_%s.json" % acc, None)
+        if c:
+            return {"users": c["users"], "synced_at": c["at"], "stats": _stats(c["users"]), "cached": True}
+
+    async def go():
+        async with _lock(acc):
+            users, _, total = await _fetch_users(acc)
+            return users
+
+    users = run_async(go(), 600)
+    slim = [_slim_user(u) for u in users]
+    _cache_contacts(acc, slim)
+    store.history_add("sync acc=%s contacts=%d" % (acc, len(slim)))
+    return {"users": slim, "synced_at": now_s(), "stats": _stats(slim), "cached": False}
+
+
+# ------------------------------------------------------------------ messaging
+def _own_guid(acc):
+    r = store.acc_registry().get(acc, {})
+    return r.get("guid", "")
+
+
+def _record(acc, kind, ok, text="", err=""):
+    rec = {"t": now_s(), "acc": acc, "kind": kind, "ok": bool(ok), "err": redact(err, 160)}
+    store.append_line("ops.jsonl", json.dumps(rec, ensure_ascii=False))
+
+
+def m_send_test(a):
+    acc = _check_acc(a["account"])
+    text = a.get("text") or store.load_msg()
+    if not text.strip():
+        raise ValueError("متن پیام خالی است.")
+
+    async def go():
+        async with _lock(acc):
+            c = await _get_client(acc)
+            guid = (await _me(c))["guid"]
+            await c.send_message(guid, text)
+
+    try:
+        run_async(go(), 60)
+        _record(acc, "test", True)
+        store.history_add("test acc=%s ok" % acc)
+    except Exception as e:
+        _record(acc, "test", False, err=friendly_error(e))
+        raise
+    return {"sent": True}
+
+
+def m_send_verify_test(a):
+    acc = _check_acc(a["account"])
+    s = store.load_settings()
+    tpl = store.load_tpl()
+
+    async def go():
+        async with _lock(acc):
+            c = await _get_client(acc)
+            me = await c.get_me()
+            u = g(me, "user", {})
+            text, ph = fill(tpl, u, s["phone_fmt"])
+            if not ph:
+                text = tpl
+                for tok in PHONE_TOKENS:
+                    text = text.replace(tok, fmt_phone("09123456789", s["phone_fmt"]))
+            await c.send_message(g(u, "user_guid"), text)
+            return text
+
+    text = run_async(go(), 60)
+    _record(acc, "verify_test", True)
+    return {"sent": True, "text": text}
+
+
+# ------------------------------------------------------------------ broadcast jobs
+class JobState:
+    def __init__(self, plan):
+        self.plan = plan                      # list of {acc, kind, items:[(guid,text)], done_file, tag}
+        self.status = "running"               # running|stopping|finished|stopped|error
+        self.acc_index = 0
+        self.cur_acc = ""
+        self.cur_tag = ""
+        self.total = sum(len(p["items"]) for p in plan)
+        self.ok = self.fail = self.processed = 0
+        self.reason = ""
+        self.t0 = time.time()
+        self.stop = False
+        self.log = []
+        self.profile = ""
+        self.last_error = ""
+
+    def add_log(self, s):
+        self.log.append("%s %s" % (time.strftime("%H:%M:%S"), redact(s, 200)))
+        self.log = self.log[-80:]
+
+    def snapshot(self):
+        el = max(time.time() - self.t0, 0.1)
+        rate = self.processed / el
+        left = self.total - self.processed
+        eta = int(left / rate / 60) + 1 if rate > 0 and left > 0 and self.status == "running" else 0
+        return {"status": self.status, "total": self.total, "ok": self.ok, "fail": self.fail,
+                "processed": self.processed, "left": max(left, 0), "rate": round(rate, 2), "eta_min": eta,
+                "acc": self.cur_acc, "acc_index": self.acc_index, "acc_count": len(self.plan),
+                "tag": self.cur_tag, "reason": self.reason, "profile": self.profile,
+                "log": self.log[-25:], "last_error": self.last_error}
+
+
+def _select_targets(users, s, use_filter=True):
+    out = list(users)
+    days = int(s.get("only_days", 0) or 0)
+    if use_filter and days > 0:
+        lim = int(time.time()) - days * 86400
+        out = [u for u in out if u["last_online"] >= lim]
+    if s["order"] == "new":
+        out.sort(key=lambda u: u["last_online"], reverse=True)
+    else:
+        out.sort(key=lambda u: (u["last_online"] == 0, u["last_online"]))
+    return out
+
+
+def _fill_slim(text, u, style):
+    ph = fmt_phone(u.get("phone"), style)
+    out = text
+    for tok in PHONE_TOKENS:
+        out = out.replace(tok, ph)
+    out = out.replace("{name}", (u.get("first_name") or "").strip())
+    return out, ph
+
+
+def _build_plan_for(acc, kind, limit, audience_hashes, users):
+    s = store.load_settings()
+    ex = store.load_exclude()
+    style = s["phone_fmt"]
+    active = [u for u in users if not u["deleted"]]
+    targets = _select_targets(active, s, use_filter=(kind == "announce"))
+    kept = [u for u in targets if not store.is_excluded(u, ex)]
+    n_ex = len(targets) - len(kept)
+    cap = int(s.get("max_per_run", 0) or 0)
+    info = {"acc": acc, "contacts": len(active), "excluded": n_ex}
+
+    if kind == "announce":
+        msg = store.load_msg()
+        h = store.campaign_register(msg)
+        done_file = store.sent_name(acc, msg)
+        done = store.read_set(done_file)
+        todo = [u for u in kept if u["guid"] not in done]
+        info.update(already=len(kept) - len(todo), remaining=len(todo), tag="matn=%s" % h, hash=h)
+        text_for = lambda u: _fill_slim(msg, u, style)[0]
+    else:
+        tpl = store.load_tpl()
+        done_file = store.ver_name(acc, tpl)
+        done = store.read_set(done_file)
+        got = None
+        if audience_hashes:
+            got = set()
+            for h, f in store.sent_files(acc):
+                if h in audience_hashes or "all" in audience_hashes:
+                    got |= store.read_set(f)
+        targets_v = [u for u in kept if (got is None or u["guid"] in got)]
+        todo, nophone, asked = [], 0, 0
+        for u in targets_v:
+            if u["guid"] in done:
+                asked += 1; continue
+            if not fmt_phone(u.get("phone")):
+                nophone += 1; continue
+            todo.append(u)
+        info.update(already=asked, remaining=len(todo), nophone=nophone, tag="tayid=%s" % md5_8(tpl))
+        text_for = lambda u: _fill_slim(tpl, u, style)[0]
+
+    k = len(todo)
+    if limit and int(limit) > 0:
+        k = min(k, int(limit))
+    if cap > 0:
+        k = min(k, cap)
+    todo = todo[:k]
+    items = [(u["guid"], text_for(u)) for u in todo]
+    info["this_run"] = len(items)
+    return {"acc": acc, "kind": kind, "items": items, "done_file": done_file,
+            "tag": info.get("tag", ""), "names": [uname_slim(u) for u in todo], "info": info,
+            "hash": info.get("hash")}
+
+
+def uname_slim(u):
+    n = ("%s %s" % (u.get("first_name", ""), u.get("last_name", ""))).strip()
+    return n or "(بدون نام)"
+
+
+_prepared = {}
+
+
+def m_job_prepare(a):
+    """Builds the plan from the CACHED contacts of each account (refresh them first in the UI)."""
+    kind = a.get("kind", "announce")
+    if kind not in ("announce", "verify"):
+        raise ValueError("نوع عملیات نامعتبر")
+    accounts = [_check_acc(x) for x in a["accounts"]]
+    if not accounts:
+        raise ValueError("حداقل یک حساب انتخاب کنید.")
+    plans, infos = [], []
+    for acc in accounts:
+        c = store.jload("contacts_%s.json" % acc, None)
+        if not c:
+            raise RuntimeError("مخاطبین حساب %s هنوز همگام‌سازی نشده‌اند؛ ابتدا از صفحه مخاطبین بروزرسانی کنید." % acc)
+        plan = _build_plan_for(acc, kind, a.get("limit", 0), set(a.get("audience", [])), c["users"])
+        plans.append(plan); infos.append(plan["info"])
+    token = "p%d" % int(time.time() * 1000)
+    _prepared.clear()
+    _prepared[token] = plans
+    s = store.load_settings()
+    first = plans[0]
+    sample = [{"name": nm, "text": t} for nm, (gd, t) in list(zip(first["names"], first["items"]))[:5]]
+    return {"token": token, "infos": infos, "total": sum(len(p["items"]) for p in plans),
+            "profile": PROFILES[s["profile"]][0], "profile_id": s["profile"],
+            "sample": sample, "message": store.load_msg() if kind == "announce" else store.load_tpl()}
+
+
+def m_job_start(a):
+    global _job
+    if _job is not None and _job.status in ("running", "stopping"):
+        raise RuntimeError("یک عملیات ارسال در حال اجراست.")
+    plans = _prepared.pop(a["token"], None)
+    if plans is None:
+        raise RuntimeError("پیش‌نمایش منقضی شده؛ دوباره آماده‌سازی کنید.")
+    plans = [p for p in plans if p["items"]]
+    if not plans:
+        raise RuntimeError("چیزی برای ارسال نیست.")
+    _job = JobState(plans)
+    job = _job
+    job.profile = PROFILES[store.load_settings()["profile"]][0]
+    asyncio.run_coroutine_threadsafe(_run_job(job), LOOP)
+    return {"started": True}
+
+
+def m_job_status(a):
+    if _job is None:
+        return {"status": "idle"}
+    return _job.snapshot()
+
+
+def m_job_cancel(a):
+    if _job is not None and _job.status == "running":
+        _job.stop = True
+        _job.status = "stopping"
+        _job.reason = "لغو توسط شما"
+        _job.add_log("لغو شد؛ پیام‌های در حال ارسال کامل می‌شوند…")
+    return {}
+
+
+async def _run_job(job):
+    s = store.load_settings()
+    try:
+        for i, plan in enumerate(job.plan):
+            if job.stop:
+                break
+            job.acc_index = i + 1
+            job.cur_acc, job.cur_tag = plan["acc"], plan["tag"]
+            job.add_log("حساب %s: %d پیام" % (plan["acc"], len(plan["items"])))
+            async with _lock(plan["acc"]):
+                try:
+                    client = await _get_client(plan["acc"])
+                except Exception as e:
+                    job.last_error = friendly_error(e)
+                    job.reason = job.last_error
+                    job.add_log("خطا در اتصال: " + job.last_error)
+                    job.stop = True
+                    break
+                await _run_send(job, client, plan, s)
+            if i < len(job.plan) - 1 and not job.stop:
+                job.add_log("۱۵ ثانیه تا حساب بعدی…")
+                for _ in range(15):
+                    if job.stop: break
+                    await asyncio.sleep(1)
+        job.status = "stopped" if job.stop else "finished"
+    except Exception as e:
+        job.status = "error"
+        job.reason = friendly_error(e)
+        job.add_log("خطای غیرمنتظره: " + job.reason)
+    finally:
+        left = job.total - job.processed
+        store.history_add("send ver=%s %s ok=%d fail=%d baghi=%d %s" %
+                          (VERSION, ",".join(p["acc"] for p in job.plan), job.ok, job.fail, left, job.reason))
+        for p in job.plan:
+            if p.get("hash"):
+                store.set_last_run(p["acc"], p["hash"], int(job.t0))
+
+
+async def _run_send(job, client, plan, s):
+    pname, conc, delay = PROFILES[s["profile"]]
+    streak_max = max(1, int(s["fail_streak"]))
+    auto_slow = bool(s["auto_slow"])
+    q = asyncio.Queue()
+    for it in plan["items"]:
+        q.put_nowait(it)
+    st = {"streak": 0, "slow": 1.0}
+    sf = open(store.p(plan["done_file"]), "a", encoding="utf-8")
+
+    async def worker():
+        while not job.stop:
+            try:
+                guid, text = q.get_nowait()
+            except asyncio.QueueEmpty:
+                return
+            try:
+                await client.send_message(guid, text)
+                job.ok += 1
+                st["streak"] = 0
+                st["slow"] = max(1.0, st["slow"] * 0.97)
+                sf.write(guid + "\n"); sf.flush()
+                _record(plan["acc"], plan["kind"], True)
+            except Exception as e:
+                job.fail += 1
+                st["streak"] += 1
+                job.last_error = friendly_error(e)
+                _record(plan["acc"], plan["kind"], False, err=job.last_error)
+                job.add_log("خطا: " + job.last_error)
+                if is_restriction(e):
+                    job.stop = True
+                    job.reason = "محدودیت یا مشکل احراز هویت: " + job.last_error
+                    job.processed += 1
+                    return
+                if auto_slow:
+                    st["slow"] = min(4.0, st["slow"] * 1.5)
+                if st["streak"] >= streak_max:
+                    job.stop = True
+                    job.reason = "خطاهای پشت‌سرهم"
+                    job.processed += 1
+                    return
+                await asyncio.sleep(10)
+            job.processed += 1
+            await asyncio.sleep(random.uniform(*delay) * st["slow"])
+
+    try:
+        await asyncio.gather(*[worker() for _ in range(conc)])
+    finally:
+        sf.close()
+        job.add_log("حساب %s تمام شد" % plan["acc"])
+
+
+# ------------------------------------------------------------------ texts / settings / reports / tools
+def m_get_texts(a):
+    return {"message": store.load_msg(), "message_hash": md5_8(store.load_msg()),
+            "template": store.load_tpl(), "template_hash": md5_8(store.load_tpl()),
+            "has_previous": bool(store.jload("message_versions.json", [])),
+            "default_message": DEFAULT_MSG, "default_template": DEFAULT_TPL}
+
+
+def m_save_message(a):
+    t = (a.get("text") or "").strip()
+    if not t:
+        raise ValueError("متن خالی است.")
+    store.save_msg(t)
+    return m_get_texts({})
+
+
+def m_save_template(a):
+    t = (a.get("text") or "").strip()
+    if not any(tok in t for tok in PHONE_TOKENS):
+        raise ValueError("در متن تأیید حتماً {phone} بنویسید.")
+    store.write_text("verify_template.txt", t)
+    return m_get_texts({})
+
+
+def m_reset_template(a):
+    store.write_text("verify_template.txt", DEFAULT_TPL)
+    return m_get_texts({})
+
+
+def m_restore_message(a):
+    if store.restore_prev_msg() is None:
+        raise RuntimeError("نسخه قبلی وجود ندارد.")
+    return m_get_texts({})
+
+
+def m_get_settings(a):
+    s = store.load_settings()
+    s["profiles"] = {k: {"name": v[0], "concurrency": v[1], "delay": list(v[2])} for k, v in PROFILES.items()}
+    return s
+
+
+def m_set_settings(a):
+    s = store.load_settings()
+    for k, v in a["values"].items():
+        if k in DEFAULTS:
+            s[k] = v
+    store.save_settings(s)
+    return m_get_settings({})
+
+
+def m_exclude(a):
+    op = a.get("op", "list")
+    if op == "add":
+        import re
+        items = [x for x in re.split(r"[,\s]+", a.get("value", "")) if x]
+        for x in items:
+            store.append_line("exclude.txt", x)
+    elif op == "clear":
+        try: os.remove(store.p("exclude.txt"))
+        except OSError: pass
+    return {"items": [x for x in store.read_text("exclude.txt", "").splitlines() if x.strip()]}
+
+
+def m_campaigns(a):
+    acc = _check_acc(a["account"])
+    op = a.get("op", "list")
+    if op == "delete_sent":
+        for h, f in store.sent_files(acc):
+            if h == a["hash"]:
+                os.remove(store.p(f))
+    elif op == "delete_ver":
+        for h, f in store.ver_files(acc):
+            os.remove(store.p(f))
+    return {"campaigns": store.account_campaigns(acc),
+            "verify": [{"hash": h, "count": store.count_lines(f)} for h, f in store.ver_files(acc)]}
+
+
+def m_report(a):
+    ops = []
+    try:
+        with open(store.p("ops.jsonl"), encoding="utf-8") as f:
+            ops = [json.loads(x) for x in f if x.strip()]
+    except Exception:
+        pass
+    accs = {}
+    for r in ops:
+        d = accs.setdefault(r["acc"], {"ok": 0, "fail": 0})
+        d["ok" if r["ok"] else "fail"] += 1
+    msg = store.load_msg()
+    per = []
+    for acc in sorted(set(list(accs) + [x["account"] for x in m_list_accounts({})["accounts"]])):
+        per.append({"account": acc, "sent_current": store.count_lines(store.sent_name(acc, msg)),
+                    "campaigns": len(store.sent_files(acc)), **accs.get(acc, {"ok": 0, "fail": 0})})
+    pending = 0
+    if _job is not None and _job.status in ("running", "stopping"):
+        pending = max(_job.total - _job.processed, 0)
+    errors = [r for r in ops if not r["ok"]][-20:]
+    return {"ok": sum(1 for r in ops if r["ok"]), "fail": sum(1 for r in ops if not r["ok"]),
+            "pending": pending, "per_account": per, "errors": errors[::-1],
+            "history": store.history_tail(60)[::-1], "recent": ops[-30:][::-1],
+            "message_hash": md5_8(msg), "version": VERSION}
+
+
+def m_clear_history(a):
+    for n in ("history.txt", "ops.jsonl"):
+        try: os.remove(store.p(n))
+        except OSError: pass
+    return {}
+
+
+_BACKUP = ("message.txt", "verify_template.txt", "settings.json", "history.txt", "campaigns.json",
+           "state.json", "exclude.txt", "ops.jsonl", "message_versions.json", "accounts.json")
+
+
+def m_backup_create(a):
+    dest = a["dest"]
+    n = 0
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(os.listdir(store.ROOT)):
+            import re
+            if f in _BACKUP or re.match(r"^(sent|ver)_.+\.txt$", f):
+                z.write(store.p(f), f); n += 1
+    return {"files": n, "path": dest, "note": "نشست‌های ورود در بکاپ نیستند."}
+
+
+def m_backup_restore(a):
+    import re
+    n = 0
+    with zipfile.ZipFile(a["src"]) as z:
+        for name in z.namelist():
+            if "/" in name or "\\" in name or ".." in name:
+                continue
+            if name in _BACKUP or re.match(r"^(sent|ver)_.+\.txt$", name):
+                with z.open(name) as src, open(store.p(name), "wb") as out:
+                    out.write(src.read()); n += 1
+    return {"files": n}
+
+
+async def _dcs_probe():
+    import aiohttp
+    t0 = time.time()
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as s:
+        async with s.get(DCS_URL) as r:
+            body = await r.read()
+            return {"status": r.status, "ms": int((time.time() - t0) * 1000), "bytes": len(body)}
+
+
+def m_diagnostics(a):
+    out = {"app": VERSION, "python": sys.version.split()[0], "platform": PLATFORM, "api": API_VERSION,
+           "sessions": len([f for f in os.listdir(sessions_dir())]) if os.path.isdir(sessions_dir()) else 0}
+    try:
+        import darkob
+        out["darkob"] = str(getattr(darkob, "__version__", "?"))
+        from darkob.TheShad import Shad  # noqa
+        out["darkob_import"] = "OK"
+    except Exception as e:
+        out["darkob_import"] = "ERROR: " + redact(e, 160)
+    try:
+        import Crypto  # noqa
+        out["crypto"] = "OK"
+    except Exception as e:
+        out["crypto"] = "ERROR: " + redact(e, 100)
+    try:
+        out["dcs"] = run_async(_dcs_probe(), 20)
+    except Exception as e:
+        out["dcs"] = {"error": friendly_error(e)}
+    return out
+
+
+def m_methods(a):
+    import inspect
+    from darkob.TheShad import Shad
+    keys = ("send", "contact", "sign", "code", "start", "connect", "get_me", "chat", "session", "online", "info")
+    res = []
+    for n in sorted(dir(Shad)):
+        if n.startswith("_") or not callable(getattr(Shad, n)):
+            continue
+        if any(k in n.lower() for k in keys):
+            try: sig = str(inspect.signature(getattr(Shad, n)))
+            except Exception: sig = "(?)"
+            res.append(n + sig)
+    return {"methods": res}
+
+
+def m_shutdown(a):
+    async def go():
+        for acc in list(_clients):
+            await _drop_client(acc)
+    run_async(go(), 20)
+    return {}
+
+
+# ------------------------------------------------------------------ dispatcher
+def call(method, args_json="{}"):
+    try:
+        a = json.loads(args_json or "{}")
+        fn = globals().get("m_" + method)
+        if fn is None or not callable(fn):
+            return json.dumps({"ok": False, "error": "متد ناشناخته: " + method, "code": "NO_METHOD"})
+        data = fn(a)
+        return json.dumps({"ok": True, "data": to_plain(data)}, ensure_ascii=False)
+    except Exception as e:
+        code = type(e).__name__
+        return json.dumps({"ok": False, "error": friendly_error(e), "code": code}, ensure_ascii=False)

@@ -1,0 +1,22 @@
+name: xart_shad
+description: xArt Shad - Shad client with real darkob integration
+publish_to: 'none'
+version: 4.0.1+401
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  shared_preferences: ^2.3.2
+
+dev_dependencies:
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon/logo.png

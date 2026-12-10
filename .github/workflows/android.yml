@@ -1,0 +1,76 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Chaquopy needs a Python on the build machine to resolve pip packages.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.35.x'
+          cache: true
+
+      - name: Python layer self-test (fake darkob)
+        run: python tests/test_bridge.py
+
+      - name: Inspect darkob requirements (info only)
+        continue-on-error: true
+        run: |
+          python -m pip download darkob==1.20.0 --no-deps -d /tmp/dk -q
+          python - <<'PY'
+          import glob, zipfile
+          for w in glob.glob('/tmp/dk/*.whl'):
+              z = zipfile.ZipFile(w)
+              meta = [n for n in z.namelist() if n.endswith('METADATA')][0]
+              print([l for l in z.read(meta).decode().splitlines() if l.startswith(('Requires-Dist','Requires-Python'))])
+          PY
+
+      - name: Generate Android project
+        run: flutter create --platforms=android --org com.xart --project-name xart_shad .
+
+      - name: Remove template test (references MyApp)
+        run: rm -rf test
+
+      - name: Patch Android project (package, Chaquopy, Kotlin, icons)
+        run: python tools/patch_android.py
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Build APK
+        run: flutter build apk --release --target-platform android-arm64,android-x64
+
+      - name: Verify package id and label
+        run: |
+          AAPT=$(ls $ANDROID_HOME/build-tools/*/aapt | sort | tail -1)
+          $AAPT dump badging build/app/outputs/flutter-apk/app-release.apk > /tmp/badging.txt
+          grep -E "^package: name|^application-label:" /tmp/badging.txt
+          grep -q "package: name='com.xart.shad'" /tmp/badging.txt
+          grep -q "application-label:'xArt Shad'" /tmp/badging.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xArt-Shad-4.0.1
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error

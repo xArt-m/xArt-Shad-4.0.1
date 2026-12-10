@@ -1,0 +1,23 @@
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+build/
+android/
+ios/
+.idea/
+*.iml
+local.properties
+# never commit credentials or sessions
+*.max
+*.session
+*.db
+*.sqlite*
+.env
+secrets/
+sessions/
+vault/
+*.jks
+*.keystore
+key.properties
+__pycache__/
