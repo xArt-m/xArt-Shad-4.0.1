@@ -39,6 +39,7 @@ for _ in range(60):
     if st["status"] == "need_code": break
     time.sleep(.1)
 assert st["status"] == "need_code", st
+assert not any("y/n" in l.lower() or l.endswith(":") for l in st["info"]), st
 c("login_submit", account="a1", value="۱۲۳۴۵")
 for _ in range(60):
     st = c("login_state", account="a1")["data"]

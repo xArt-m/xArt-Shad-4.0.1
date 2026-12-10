@@ -210,11 +210,16 @@ class LoginSession:
     def feed(self, s):
         for line in str(s).splitlines():
             line = redact(line.strip(), 200)
-            if line and len(self.info) < 8 and line not in self.info:
+            low = line.lower()
+            # prompts echoed by input() are handled automatically; never show them
+            if not line or "y/n" in low or low.endswith(":") or low.endswith("?") or low.endswith("): "):
+                continue
+            if len(self.info) < 8 and line not in self.info:
                 self.info.append(line)
 
     def ask(self, prompt):
         low = prompt.lower()
+        self.info = [l for l in self.info if l not in prompt and prompt.strip() not in l]
         if self._cancel:
             raise EOFError("cancelled")
         if "pass" in low or "رمز" in low:
