@@ -235,7 +235,6 @@ class LoginSession:
         raw = str(s)
         clean = re.sub(r"\\x1b\\[[0-?]*[ -/]*[@-~]", "", raw)
         self._prompt_tail = (self._prompt_tail + clean)[-1000:]
-
         for line in clean.splitlines():
             line = redact(line.strip(), 200)
             low = line.lower()
@@ -277,7 +276,6 @@ class LoginSession:
                 "password": "need_password",
                 "code": "need_code"
             }.get(kind, "need_input")
-
             if kind == "code" and self.code_requested_at is None:
                 self.code_requested_at = time.time()
 
@@ -732,7 +730,9 @@ def m_job_prepare(a):
     s = store.load_settings()
     first = plans[0]
     sample = [{"name": nm, "text": t} for nm, (gd, t) in list(zip(first["names"], first["items"]))[:5]]
-    return {"token": token, "infos": infos, "total": sum(len(p["items"]) for p in plans),
+    _, conc, dl = PROFILES[s["profile"]]
+    est = int(sum(len(p["items"]) for p in plans) * ((dl[0] + dl[1]) / 2.0) / conc / 60) + 1
+    return {"token": token, "infos": infos, "total": sum(len(p["items"]) for p in plans), "est_min": est,
             "profile": PROFILES[s["profile"]][0], "profile_id": s["profile"],
             "sample": sample, "message": store.load_msg() if kind == "announce" else store.load_tpl()}
 

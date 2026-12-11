@@ -4,6 +4,7 @@ import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
 import '../widgets/common.dart';
+import '../widgets/insights.dart';
 import 'reports.dart';
 
 class HomePage extends StatelessWidget {
@@ -68,11 +69,11 @@ class HomePage extends StatelessWidget {
                   Text('explore_sub'.tr, style: const TextStyle(color: C.text2, fontSize: 13)),
                   const SizedBox(height: 16),
                   Row(children: [
-                    _num('$total', 'contacts'.tr),
+                    _num(int.tryParse('$total') ?? 0, 'contacts'.tr),
                     const SizedBox(width: 22),
-                    _num('${app.accounts.length}', 'isl_accounts'.tr),
+                    _num(app.accounts.length, 'isl_accounts'.tr),
                     const SizedBox(width: 22),
-                    _num(app.job == null ? '0' : '${app.job!['ok'] ?? 0}', 'sent_ok'.tr),
+                    _num(app.job == null ? 0 : (app.job!['ok'] ?? 0) as int, 'sent_ok'.tr),
                   ]),
                   const SizedBox(height: 18),
                   Align(
@@ -93,6 +94,8 @@ class HomePage extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 12),
+            const InsightsCard(),
+            const SizedBox(height: 12),
             GridView.count(
               crossAxisCount: 2,
               shrinkWrap: true,
@@ -109,7 +112,7 @@ class HomePage extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             Glass(
-              onTap: () => Bridge.openUrl('https://t.me/ArtShopz'),
+              onTap: openSupport,
               padding: const EdgeInsets.all(14),
               child: Row(children: [
                 const Icon(Icons.workspace_premium_rounded, color: Color(0xFFFFC83D), size: 34),
@@ -148,8 +151,8 @@ class HomePage extends StatelessWidget {
     );
   }
 
-  Widget _num(String v, String l) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(v, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
+  Widget _num(int v, String l) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        CountUp(v, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
         Text(l, style: const TextStyle(color: C.text2, fontSize: 11.5)),
       ]);
 

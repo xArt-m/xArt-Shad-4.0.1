@@ -102,7 +102,7 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
           top: top > 14 ? top - 12 : 2,
           left: 0,
           right: 0,
-          child: const Center(child: HyperIsland()),
+          child: Center(child: IslandBar(onAddAccount: () => go(1))),
         ),
       ]),
       bottomNavigationBar: GlassNavBar(index: tab, onTap: go),
@@ -133,10 +133,7 @@ class GlassNavBar extends StatelessWidget {
               ? [C.blue.o(0.85), const Color(0xFF3A5BFF).o(0.75)]
               : [Colors.white.o(0.14 + GlassCfg.fill * 0.3), Colors.white.o(0.02 + GlassCfg.fill * 0.15)],
         ),
-        border: Border.all(color: Colors.white.o(active ? 0.5 : 0.30), width: 1.1),
-        boxShadow: [
-          BoxShadow(color: (active ? C.blue : Colors.black).o(active ? 0.55 : 0.30), blurRadius: active ? 26 : 22, offset: const Offset(0, 8)),
-        ],
+        boxShadow: active ? [BoxShadow(color: C.blue.o(0.55), blurRadius: 26, offset: const Offset(0, 6))] : null,
       );
 
   Widget _shine(double radius) => Positioned(
@@ -167,7 +164,9 @@ class GlassNavBar extends StatelessWidget {
               borderRadius: BorderRadius.circular(36),
               child: BackdropFilter(
                 filter: ImageFilter.blur(sigmaX: GlassCfg.blur, sigmaY: GlassCfg.blur),
-                child: Container(
+                child: CustomPaint(
+                  foregroundPainter: const GlassRimPainter(36),
+                  child: Container(
                   height: h,
                   decoration: _glass(36),
                   child: LayoutBuilder(builder: (context, c) {
@@ -228,6 +227,7 @@ class GlassNavBar extends StatelessWidget {
                     ]);
                   }),
                 ),
+                ),
               ),
             ),
           ),
@@ -239,7 +239,9 @@ class GlassNavBar extends StatelessWidget {
               borderRadius: BorderRadius.circular(36),
               child: BackdropFilter(
                 filter: ImageFilter.blur(sigmaX: GlassCfg.blur, sigmaY: GlassCfg.blur),
-                child: AnimatedContainer(
+                child: CustomPaint(
+                  foregroundPainter: const GlassRimPainter(36),
+                  child: AnimatedContainer(
                   duration: const Duration(milliseconds: 420),
                   curve: Curves.easeOutCubic,
                   width: h,
@@ -258,6 +260,7 @@ class GlassNavBar extends StatelessWidget {
                       Text('nav_settings'.tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, fontWeight: settingsOn ? FontWeight.w800 : FontWeight.w500, color: settingsOn ? Colors.white : Colors.white.o(0.66))),
                     ]),
                   ]),
+                ),
                 ),
               ),
             ),

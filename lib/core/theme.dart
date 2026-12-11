@@ -128,7 +128,55 @@ class _BeamPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-/// A real frosted-glass panel: blurs whatever is behind it.
+/// Liquid-glass edge: bright specular rim (top-left / bottom-right), soft inner glow and a top sheen.
+class GlassRimPainter extends CustomPainter {
+  final double radius;
+  final Color accent;
+  final double strength;
+  const GlassRimPainter(this.radius, {this.accent = C.cyan, this.strength = 1});
+
+  @override
+  void paint(Canvas canvas, Size s) {
+    if (s.isEmpty) return;
+    final rect = Offset.zero & s;
+    final rr = RRect.fromRectAndRadius(rect, Radius.circular(radius));
+    // top sheen
+    canvas.save();
+    canvas.clipRRect(rr);
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, s.width, s.height * 0.55),
+      Paint()..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.white.o(0.17 * strength), Colors.white.o(0)]).createShader(Rect.fromLTWH(0, 0, s.width, s.height * 0.55)),
+    );
+    // inner glow along the edge (gives the "thick glass" feel)
+    canvas.drawRRect(
+      rr.deflate(1.5),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 7
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5)
+        ..shader = LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Colors.white.o(0.20 * strength), Colors.white.o(0.0), accent.o(0.16 * strength)], stops: const [0, 0.55, 1]).createShader(rect),
+    );
+    canvas.restore();
+    // crisp specular rim
+    canvas.drawRRect(
+      rr.deflate(0.7),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.3
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Colors.white.o(0.85 * strength), Colors.white.o(0.12), Colors.white.o(0.06), accent.o(0.55 * strength)],
+          stops: const [0, 0.38, 0.66, 1],
+        ).createShader(rect),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant GlassRimPainter o) => o.radius != radius || o.accent != accent || o.strength != strength;
+}
+
+/// A real frosted liquid-glass panel: blurs whatever is behind it, then adds light on top.
 class Glass extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -143,20 +191,22 @@ class Glass extends StatelessWidget {
       valueListenable: GlassCfg.level,
       builder: (context, _, __) {
         final r = BorderRadius.circular(radius);
-        final inner = Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            borderRadius: r,
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: tint == null
-                  ? [Colors.white.o(0.05 + GlassCfg.fill * 0.55), const Color(0xFF0A1226).o(0.10 + GlassCfg.fill * 0.9)]
-                  : [tint!.o(0.16), const Color(0xFF0A1226).o(0.18 + GlassCfg.fill * 0.6)],
+        final inner = CustomPaint(
+          foregroundPainter: GlassRimPainter(radius, accent: tint ?? C.cyan),
+          child: Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              borderRadius: r,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: tint == null
+                    ? [Colors.white.o(0.07 + GlassCfg.fill * 0.5), const Color(0xFF0A1226).o(0.08 + GlassCfg.fill * 0.8)]
+                    : [tint!.o(0.18), const Color(0xFF0A1226).o(0.14 + GlassCfg.fill * 0.6)],
+              ),
             ),
-            border: Border.all(color: (tint ?? Colors.white).o(tint == null ? 0.22 : 0.45), width: 1),
+            child: child,
           ),
-          child: child,
         );
         return ClipRRect(
           borderRadius: r,
@@ -293,7 +343,7 @@ class PageScaffold extends StatelessWidget {
   Widget build(BuildContext context) {
     final list = ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(18, MediaQuery.of(context).padding.top + 6, 18, 130),
+      padding: EdgeInsets.fromLTRB(18, MediaQuery.of(context).padding.top + 34, 18, 130),
       children: [
         SizedBox(height: 40, child: Row(children: [const BrandMark(), const Spacer(), if (action != null) action!])),
         const SizedBox(height: 14),
@@ -325,14 +375,16 @@ class GlassLite extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<double>(
         valueListenable: GlassCfg.level,
-        builder: (context, _, __) => Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(radius),
-            gradient: LinearGradient(colors: [Colors.white.o(0.05 + GlassCfg.fill * 0.5), const Color(0xFF0A1226).o(0.12 + GlassCfg.fill * 0.8)]),
-            border: Border.all(color: border ?? Colors.white.o(0.14)),
+        builder: (context, _, __) => CustomPaint(
+          foregroundPainter: GlassRimPainter(radius, accent: border ?? C.cyan, strength: 0.7),
+          child: Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(radius),
+              gradient: LinearGradient(colors: [Colors.white.o(0.05 + GlassCfg.fill * 0.5), const Color(0xFF0A1226).o(0.10 + GlassCfg.fill * 0.8)]),
+            ),
+            child: child,
           ),
-          child: child,
         ),
       );
 }

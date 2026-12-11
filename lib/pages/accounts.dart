@@ -558,6 +558,10 @@ class _LoginPageState extends State<LoginPage> {
           Text(error, style: const TextStyle(color: C.text2, height: 1.5)),
           const SizedBox(height: 16),
           GradientButton(label: 'try_again'.tr, icon: Icons.refresh_rounded, onPressed: () => setState(() => step = _Step.form)),
+          const SizedBox(height: 10),
+          Text('support_hint'.tr, textAlign: TextAlign.center, style: const TextStyle(color: C.text2, fontSize: 12)),
+          const SizedBox(height: 6),
+          const Center(child: SupportButton()),
         ]);
     }
   }

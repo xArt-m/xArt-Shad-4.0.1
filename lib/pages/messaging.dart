@@ -113,7 +113,11 @@ class JobCard extends StatelessWidget {
           const SizedBox(height: 8),
           Text('${'reason'.tr}: ${j['reason']}', style: const TextStyle(color: C.warn, fontSize: 12.5)),
         ],
-        if (!running && st != 'finished') Padding(padding: const EdgeInsets.only(top: 6), child: Text('resume_hint'.tr, style: const TextStyle(color: C.text2, fontSize: 12))),
+        if (!running && st != 'finished') ...[
+          Padding(padding: const EdgeInsets.only(top: 6), child: Text('resume_hint'.tr, style: const TextStyle(color: C.text2, fontSize: 12))),
+          const SizedBox(height: 8),
+          const SupportButton(),
+        ],
         if (log.isNotEmpty) ...[
           const SizedBox(height: 10),
           Directionality(textDirection: TextDirection.ltr, child: Text(log.reversed.take(4).join('\n'), style: const TextStyle(fontSize: 11, color: C.text2, height: 1.4))),
@@ -247,7 +251,7 @@ class _SendPanelState extends State<SendPanel> {
     final ok = await confirmDialog(
       context,
       'confirm_send'.tr,
-      '${'will_send'.trf([total])}\n${'speed'.tr}: ${p['profile']}\n\n${'send_warn'.tr}${fast ? '\n${'fast_warn'.tr}' : ''}',
+      '${'will_send'.trf([total])}\n${'speed'.tr}: ${p['profile']}  •  ${'est_time'.tr}: ~${p['est_min']} ${'min'.tr}\n\n${'send_warn'.tr}${fast ? '\n${'fast_warn'.tr}' : ''}',
       yes: 'start_send'.tr,
       color: fast ? C.err : C.cyan,
       extra: GlassLite(child: Text(p['message'].toString(), style: const TextStyle(fontSize: 13, height: 1.5))),

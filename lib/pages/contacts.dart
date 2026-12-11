@@ -68,7 +68,7 @@ class _ContactsPageState extends State<ContactsPage> {
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverPadding(
-                padding: EdgeInsets.fromLTRB(18, top + 14, 18, 8),
+                padding: EdgeInsets.fromLTRB(18, top + 40, 18, 8),
                 sliver: SliverToBoxAdapter(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [

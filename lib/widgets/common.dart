@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import '../core/bridge.dart';
 import '../core/i18n.dart';
 import '../core/theme.dart';
 
@@ -196,11 +197,43 @@ class ErrorBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Glass(
         tint: C.err,
-        child: Row(children: [
-          const Icon(Icons.error_outline, color: C.err),
-          const SizedBox(width: 10),
-          Expanded(child: Text(text, style: const TextStyle(height: 1.4))),
-          if (onRetry != null) TextButton(onPressed: onRetry, child: Text('retry'.tr)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Icon(Icons.error_outline, color: C.err),
+            const SizedBox(width: 10),
+            Expanded(child: Text(text, style: const TextStyle(height: 1.4))),
+            if (onRetry != null) TextButton(onPressed: onRetry, child: Text('retry'.tr)),
+          ]),
+          const SizedBox(height: 8),
+          GestureDetector(
+            onTap: openSupport,
+            child: Text('support_hint'.tr, style: const TextStyle(color: C.cyan, fontSize: 12, decoration: TextDecoration.underline)),
+          ),
         ]),
+      );
+}
+
+const String supportUrl = 'https://t.me/idofss';
+Future<void> openSupport() => Bridge.openUrl(supportUrl);
+
+/// Small "Support @idofss" action used under errors and in help spots.
+class SupportButton extends StatelessWidget {
+  final bool compact;
+  const SupportButton({super.key, this.compact = false});
+  @override
+  Widget build(BuildContext context) => GlassButton(label: 'support_btn'.tr, icon: Icons.support_agent_rounded, color: C.blue, onPressed: openSupport);
+}
+
+/// Number that counts up smoothly.
+class CountUp extends StatelessWidget {
+  final int value;
+  final TextStyle? style;
+  const CountUp(this.value, {super.key, this.style});
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: value.toDouble()),
+        duration: const Duration(milliseconds: 900),
+        curve: Curves.easeOutCubic,
+        builder: (context, v, _) => Text('${v.round()}', style: style),
       );
 }

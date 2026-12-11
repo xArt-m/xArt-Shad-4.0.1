@@ -129,6 +129,35 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  String switchingTo = '';
+  String switchedFlash = '';
+
+  /// Used by the account island: switch + connect, with visible progress.
+  Future<void> switchAccount(String acc) async {
+    if (acc == active || switchingTo.isNotEmpty) return;
+    switchingTo = acc;
+    notifyListeners();
+    try {
+      await setActive(acc);
+      try {
+        await Bridge.call('restore_session', {'account': acc});
+      } on BridgeError {
+        // saved session only; the user can reconnect from Accounts
+      }
+      await refreshAccounts();
+      switchedFlash = acc;
+    } finally {
+      switchingTo = '';
+      notifyListeners();
+    }
+    Future<void>.delayed(const Duration(milliseconds: 1600), () {
+      if (switchedFlash == acc) {
+        switchedFlash = '';
+        notifyListeners();
+      }
+    });
+  }
+
   Future<void> setActive(String acc) async {
     active = acc;
     contacts = [];

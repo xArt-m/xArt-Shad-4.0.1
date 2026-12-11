@@ -53,6 +53,7 @@ class _ReportsPageState extends State<ReportsPage> {
               ]),
               const SizedBox(height: 10),
               if (err.isNotEmpty) ErrorBox(err, onRetry: _load),
+              const Align(alignment: AlignmentDirectional.centerEnd, child: SupportButton()),
               if (d == null && err.isEmpty) const Center(child: CircularProgressIndicator(color: C.cyan)),
               if (d != null) ...[
                 GridView.count(
