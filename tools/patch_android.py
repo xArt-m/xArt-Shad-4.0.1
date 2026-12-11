@@ -42,11 +42,16 @@ if "com.chaquo.python" not in s:
     ind = m.group(1)
     line = (ind + 'id("com.chaquo.python") version "%s" apply false' if kts else ind + 'id "com.chaquo.python" version "%s" apply false') % CHAQUOPY
     s = s[:m.end()] + "\n" + line + s[m.end():]
-    # chaquo maven for plugin + runtime artifacts (harmless if also on Maven Central)
+    # Repositories required for Android, Kotlin and Chaquopy plugin resolution.
     mm = re.search(r'pluginManagement\s*\{.*?repositories\s*\{', s, re.S)
     if not mm: die("cannot find pluginManagement.repositories in " + settings)
-    repo = ('        maven { url = uri("https://chaquo.com/maven") }' if kts else '        maven { url "https://chaquo.com/maven" }')
-    s = s[:mm.end()] + "\n" + repo + s[mm.end():]
+    repos = [
+        "        google()",
+        "        mavenCentral()",
+        ('        maven { url = uri("https://chaquo.com/maven") }'
+         if kts else '        maven { url "https://chaquo.com/maven" }'),
+    ]
+    s = s[:mm.end()] + "\n" + "\n".join(repos) + s[mm.end():]
     wr(settings, s)
     print("patched", os.path.basename(settings))
 
