@@ -225,16 +225,21 @@ class LoginSession:
         self.started = time.time()
         self.code_requested_at = None
         self._q = queue.Queue()
+        self._prompt_tail = ''
         self._cancel = False
         self._lock = threading.Lock()
 
     # called from the login thread
     def feed(self, s):
-        for line in str(s).splitlines():
+        import re
+        raw = str(s)
+        clean = re.sub(r"\\x1b\\[[0-?]*[ -/]*[@-~]", "", raw)
+        self._prompt_tail = (self._prompt_tail + clean)[-1000:]
+
+        for line in clean.splitlines():
             line = redact(line.strip(), 200)
             low = line.lower()
-            # prompts echoed by input() are handled automatically; never show them
-            if not line or "y/n" in low or low.endswith(":") or low.endswith("?") or low.endswith("): "):
+            if not line or "y/n" in low or line.endswith(":") or line.endswith("?"):
                 continue
             if len(self.info) < 8 and line not in self.info:
                 self.info.append(line)
@@ -253,26 +258,40 @@ class LoginSession:
         return "other"
 
     def ask(self, prompt, forced=None):
-        self.info = [l for l in self.info if l not in prompt and prompt.strip() not in l]
         if self._cancel:
             raise EOFError("cancelled")
-        kind = self.classify(prompt, forced)
+
+        actual_prompt = str(prompt or "").strip()
+        if not actual_prompt:
+            actual_prompt = self._prompt_tail.strip()
+        self._prompt_tail = ""
+
+        kind = self.classify(actual_prompt, forced)
         if kind == "yesno":
-            return "y"                      # phone already confirmed in the UI
+            return "y"
+
         with self._lock:
-            self.prompt = redact(prompt.strip(), 160)
+            self.prompt = redact(actual_prompt, 160)
             self.kind = kind
-            self.status = {"password": "need_password", "code": "need_code"}.get(kind, "need_input")
+            self.status = {
+                "password": "need_password",
+                "code": "need_code"
+            }.get(kind, "need_input")
+
             if kind == "code" and self.code_requested_at is None:
                 self.code_requested_at = time.time()
+
         try:
             val = self._q.get(timeout=300)
         except queue.Empty:
             raise TimeoutError("login input timeout")
+
         if val is None or self._cancel:
             raise EOFError("cancelled")
+
         with self._lock:
             self.status = "working"
+
         return norm_digits(val) if kind == "code" else val
 
     def submit(self, value):
