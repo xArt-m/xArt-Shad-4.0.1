@@ -127,6 +127,12 @@ def _install_io_hooks():
 
 # ------------------------------------------------------------------ client helpers
 def _new_client(acc):
+    import darkob
+    if not callable(getattr(darkob, "show_welcome_message", None)):
+        def _xart_safe_show_welcome_message(show_welcome=True):
+            return None
+        darkob.show_welcome_message = _xart_safe_show_welcome_message
+
     from darkob.TheShad import Shad
     return Shad(session=acc, platform=PLATFORM, api_version=API_VERSION,
                 timeout=30, max_retries=5, show_welcome=False)
