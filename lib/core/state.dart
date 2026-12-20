@@ -65,12 +65,23 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  bool get jobRunning => job != null && (job!['status'] == 'running' || job!['status'] == 'stopping');
-  int get jobSent => (job?['ok'] ?? 0) is int ? job!['ok'] as int : int.tryParse('${job?['ok'] ?? 0}') ?? 0;
-  int get jobFail => (job?['fail'] ?? 0) is int ? job!['fail'] as int : int.tryParse('${job?['fail'] ?? 0}') ?? 0;
-  int get jobSkip => (job?['skip'] ?? 0) is int ? job!['skip'] as int : int.tryParse('${job?['skip'] ?? 0}') ?? 0;
-  int get jobTotal => (job?['total'] ?? 0) is int ? job!['total'] as int : int.tryParse('${job?['total'] ?? 0}') ?? 0;
-  int get jobProcessed => (job?['processed'] ?? (jobSent + jobFail + jobSkip)) is int ? (job?['processed'] ?? (jobSent + jobFail + jobSkip)) as int : (jobSent + jobFail + jobSkip);
+  bool get jobRunning => job != null && (job?['status'] == 'running' || job?['status'] == 'stopping');
+  int _jobInt(String key) {
+    final v = job?[key];
+    if (v is int) return v;
+    if (v is num) return v.toInt();
+    return int.tryParse('${v ?? ''}') ?? 0;
+  }
+  int get jobSent => _jobInt('ok');
+  int get jobFail => _jobInt('fail');
+  int get jobSkip => _jobInt('skip');
+  int get jobTotal => _jobInt('total');
+  int get jobProcessed {
+    final p = job?['processed'];
+    if (p is int) return p;
+    if (p is num) return p.toInt();
+    return int.tryParse('${p ?? ''}') ?? (jobSent + jobFail + jobSkip);
+  }
 
   Future<void> boot() async {
     try {
