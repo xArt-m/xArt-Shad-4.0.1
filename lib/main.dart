@@ -27,18 +27,19 @@ void main() {
 
 class XArtShadApp extends StatelessWidget {
   const XArtShadApp({super.key});
-  static final ThemeData _theme = buildTheme();
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<String>(
-      valueListenable: app.langN,
-      builder: (context, lang, _) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([app.langN, GlassCfg.themeId]),
+      builder: (context, _) {
+        final lang = app.langN.value;
         final loc = Locale(lang);
+        final preset = GlassCfg.current;
         return MaterialApp(
-          key: ValueKey('app-$lang'),
+          key: ValueKey('app-$lang-${preset.id}'),
           title: 'xArt Shad',
           debugShowCheckedModeBanner: false,
-          theme: _theme,
+          theme: buildTheme(preset),
           locale: loc,
           supportedLocales: const [Locale('fa'), Locale('en'), Locale('ar')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -46,9 +47,78 @@ class XArtShadApp extends StatelessWidget {
             textDirection: L10n.rtl ? TextDirection.rtl : TextDirection.ltr,
             child: child ?? const SizedBox.shrink(),
           ),
-          home: const Shell(),
+          home: const _SplashGate(),
         );
       },
+    );
+  }
+}
+
+/// Sleek xArt S-logo splash animation on startup before entering the Shell.
+class _SplashGate extends StatefulWidget {
+  const _SplashGate();
+  @override
+  State<_SplashGate> createState() => _SplashGateState();
+}
+
+class _SplashGateState extends State<_SplashGate> with SingleTickerProviderStateMixin {
+  bool _done = false;
+  late final AnimationController _ac = AnimationController(vsync: this, duration: const Duration(milliseconds: 950));
+  late final Animation<double> _scale = Tween<double>(begin: 0.72, end: 1.0).animate(CurvedAnimation(parent: _ac, curve: Curves.easeOutBack));
+  late final Animation<double> _fade = CurvedAnimation(parent: _ac, curve: Curves.easeOutCubic);
+
+  @override
+  void initState() {
+    super.initState();
+    _ac.forward();
+    Future<void>.delayed(const Duration(milliseconds: 1150), () {
+      if (mounted) setState(() => _done = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _ac.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_done) return const Shell();
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Center(
+        child: FadeTransition(
+          opacity: _fade,
+          child: ScaleTransition(
+            scale: _scale,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Container(
+                width: 96,
+                height: 96,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(28),
+                  boxShadow: [BoxShadow(color: Colors.white.o(0.22), blurRadius: 36, spreadRadius: -4)],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(28),
+                  child: Image.asset('assets/icon/logo.png', fit: BoxFit.cover),
+                ),
+              ),
+              const SizedBox(height: 18),
+              const Text(
+                'xArt Shad',
+                style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 1.2),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'v4.1.3',
+                style: TextStyle(color: Colors.white.o(0.55), fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 1.5),
+              ),
+            ]),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -99,7 +169,7 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
           ),
         ),
         Positioned(
-          top: top > 14 ? top - 12 : 2,
+          top: top > 20 ? top - 28 : 4,
           left: 0,
           right: 0,
           child: Center(child: IslandBar(onAddAccount: () => go(1))),
@@ -152,10 +222,10 @@ class GlassNavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final bottom = MediaQuery.of(context).padding.bottom;
-    const h = 72.0;
+    const h = 58.0;
     final settingsOn = index == 4;
     return Padding(
-      padding: EdgeInsets.fromLTRB(14, 0, 14, 10 + bottom),
+      padding: EdgeInsets.fromLTRB(16, 0, 16, 8 + bottom),
       child: ValueListenableBuilder<double>(
         valueListenable: GlassCfg.level,
         builder: (context, _, __) => Row(children: [

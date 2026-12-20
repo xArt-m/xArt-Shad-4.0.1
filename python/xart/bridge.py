@@ -1049,6 +1049,101 @@ def m_methods(a):
     return {"methods": res}
 
 
+def m_analyze_interactions(a):
+    """Fast, safe classification of contacts by PV message interaction state.
+
+    Expects optional:
+      - account: str
+      - contacts: list of dicts/guids (if omitted, uses cached contacts)
+      - dialogs: dict mapping guid -> list of message texts (or dict with 'texts')
+      - main_text: str (optional override; falls back to saved message)
+      - verify_text: str (optional override; falls back to saved verify template)
+    """
+    acc = a.get("account") or ""
+    main_text = (a.get("main_text") or "").strip().lower()
+    verify_text = (a.get("verify_text") or "").strip().lower()
+    if not main_text:
+        try:
+            main_text = (store.load_message() or "").strip().lower()
+        except Exception:
+            main_text = ""
+    if not verify_text:
+        try:
+            verify_text = (store.load_template("verify") or "").strip().lower()
+        except Exception:
+            verify_text = ""
+
+    def _sig(txt):
+        if not txt:
+            return []
+        words = [w for w in txt.replace("\n", " ").split(" ") if len(w) >= 3]
+        return words[:6]
+
+    main_sig = _sig(main_text)
+    verify_sig = _sig(verify_text)
+
+    dialogs = a.get("dialogs") or {}
+    raw_contacts = a.get("contacts")
+    if raw_contacts is None:
+        raw_contacts = []
+        if acc:
+            try:
+                raw_contacts = store.load_contacts_cache(acc).get("users", [])
+            except Exception:
+                raw_contacts = []
+
+    buckets = {
+        "no_interaction": [],
+        "received_main": [],
+        "not_received_main": [],
+        "received_verify": [],
+        "not_received_verify": [],
+        "no_verify_with_interaction": [],
+        "no_verify_no_interaction": [],
+    }
+
+    for item in raw_contacts:
+        try:
+            if isinstance(item, dict):
+                guid = str(item.get("guid") or "")
+            else:
+                guid = str(item or "")
+            if not guid:
+                continue
+            entry = dialogs.get(guid)
+            if isinstance(entry, dict):
+                texts = entry.get("texts") or []
+            elif isinstance(entry, list):
+                texts = entry
+            else:
+                texts = []
+
+            joined = " ".join(str(t).lower() for t in texts if t is not None).strip()
+            has_interaction = bool(joined)
+            has_main = bool(main_sig) and all(tok in joined for tok in main_sig[:min(3, len(main_sig))])
+            has_verify = bool(verify_sig) and all(tok in joined for tok in verify_sig[:min(3, len(verify_sig))])
+
+            if not has_interaction:
+                buckets["no_interaction"].append(guid)
+            if has_main:
+                buckets["received_main"].append(guid)
+            else:
+                buckets["not_received_main"].append(guid)
+            if has_verify:
+                buckets["received_verify"].append(guid)
+            else:
+                buckets["not_received_verify"].append(guid)
+                if has_interaction:
+                    buckets["no_verify_with_interaction"].append(guid)
+                else:
+                    buckets["no_verify_no_interaction"].append(guid)
+        except Exception:
+            continue
+
+    counts = {k: len(v) for k, v in buckets.items()}
+    return {"counts": counts, "buckets": buckets, "total": sum(1 for x in raw_contacts if x)}
+
+
 def m_shutdown(a):
     async def go():
         for acc in list(_clients):

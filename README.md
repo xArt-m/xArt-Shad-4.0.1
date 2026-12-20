@@ -1,19 +1,19 @@
-# xArt Shad 4.1.1
+# xArt Shad 4.1.3
 
-اپ اندروید (Flutter + پایتون/darkob 1.20.0) با منطق دقیق ShadSender v4 و ظاهر Liquid Glass.
+اپ اندروید (Flutter + پایتون/darkob 1.20.0) با منطق دقیق ShadSender v4 و ظاهر Liquid Glass / Prism UI.
 Package: `com.xart.shad` — نام برنامه: `xArt Shad`
 
 ## ساختار
-- `lib/` رابط Flutter (۵ صفحه با **یک** نوار پایین شیشه‌ای؛ بدون منوی بالا)
-- `python/xart/` هسته پایتون: ورود واقعی (`Shad.start` با پل prompt)، مخاطبین، ارسال، کمپین‌ها، تنظیمات
+- `lib/` رابط Flutter (۵ صفحه با **یک** نوار پایین شیشه‌ای باریک و شناور؛ بدون منوی بالا)
+- `python/xart/` هسته پایتون: ورود واقعی (`Shad.start` با پل prompt)، مخاطبین، ارسال، کمپین‌ها، تنظیمات و تحلیل سریع تعاملات
 - `android_overlay/` کدهای Kotlin: پل Chaquopy، `SessionVault` (رمزنگاری نشست با Android Keystore)، سرویس پیش‌زمینه برای ارسال طولانی
 - `tools/patch_android.py` بعد از `flutter create` پروژه اندروید را به `com.xart.shad` + Chaquopy (Python 3.13) + darkob تبدیل می‌کند
-- `.github/workflows/android.yml` بیلد APK (artifact: `xArt-Shad-4.1.1`)
+- `.github/workflows/android.yml` بیلد APK (artifact: `xArt-Shad-4.1.3`)
 - `reference/shad_v4_original.py` فایل اصلی بدون تغییر
 
 ## بیلد
 ۱. محتویات این پوشه را در ریشهٔ ریپو `xArt-m/xArt-Shad-4.0.1` (شاخه main) push کنید.
-۲. Actions ← Android APK ← خروجی `xArt-Shad-4.1.1`.
+۲. Actions ← Android APK ← خروجی `xArt-Shad-4.1.3`.
 اگر بیلد خطا داد، **متن کامل لاگ مرحلهٔ خطا** را بفرستید.
 
 ## معادل منوهای ترموکس
