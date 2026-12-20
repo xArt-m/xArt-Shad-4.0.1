@@ -316,12 +316,7 @@ class Glass extends StatelessWidget {
         );
         return ClipRRect(
           borderRadius: r,
-          child: lite
-              ? (onTap == null ? inner : Pressable(onTap: onTap, child: inner))
-              : BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: GlassCfg.blur, sigmaY: GlassCfg.blur),
-                  child: onTap == null ? inner : Pressable(onTap: onTap, child: inner),
-                ),
+          child: onTap == null ? inner : Pressable(onTap: onTap, child: inner),
         );
       },
     );

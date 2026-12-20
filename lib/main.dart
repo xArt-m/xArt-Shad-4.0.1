@@ -168,7 +168,7 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
           ),
         ),
         Positioned(
-          top: top > 20 ? top - 28 : 4,
+          top: top > 0 ? top + 2 : 6,
           left: 0,
           right: 0,
           child: Center(child: IslandBar(onAddAccount: () => go(1))),
@@ -179,7 +179,8 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
   }
 }
 
-/// FlClash / Prism UI inspired unified 5-tab floating navigation bar.
+/// FlClash / Prism UI inspired unified 5-tab floating glass navigation bar
+/// with a smooth sliding spring pill indicator (zero GPU blur-bleed bugs).
 class GlassNavBar extends StatelessWidget {
   final int index;
   final ValueChanged<int> onTap;
@@ -197,85 +198,105 @@ class GlassNavBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bottom = MediaQuery.of(context).padding.bottom;
+    final rtl = Directionality.of(context) == TextDirection.rtl;
     return ListenableBuilder(
       listenable: Listenable.merge([GlassCfg.level, GlassCfg.themeId, GlassCfg.liteMode]),
       builder: (context, _) {
         final p = GlassCfg.current;
-        final lite = GlassCfg.liteMode.value;
-        final blur = lite ? 0.0 : 18.0;
-        final barBg = p.light
-            ? Colors.white.o(0.86)
-            : const Color(0xFF0E131F).o(lite ? 0.96 : 0.78);
-        final borderCol = (p.light ? Colors.black : Colors.white).o(0.10);
-        final activeBg = p.primary.o(p.light ? 0.14 : 0.22);
+        final barBgTop = p.light ? Colors.white.o(0.92) : const Color(0xFF141C2E).o(0.88);
+        final barBgBot = p.light ? const Color(0xFFF1F5F9).o(0.90) : const Color(0xFF0B101B).o(0.90);
+        final borderCol = (p.light ? Colors.black : Colors.white).o(0.14);
+        final activeBg = p.primary.o(p.light ? 0.16 : 0.28);
         final activeFg = p.light ? p.primary : Colors.white;
         final inactiveFg = p.light ? const Color(0xFF64748B) : Colors.white.o(0.62);
-
-        final bar = Container(
-          height: 60,
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-          decoration: BoxDecoration(
-            color: barBg,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: borderCol, width: 0.9),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.o(p.light ? 0.08 : 0.35),
-                blurRadius: 18,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Row(
-            children: [
-              for (var i = 0; i < 5; i++)
-                Expanded(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => onTap(i),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 220),
-                          curve: Curves.easeOutCubic,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: i == index ? activeBg : Colors.transparent,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Icon(
-                            _icons[i][i == index ? 1 : 0],
-                            size: 21,
-                            color: i == index ? activeFg : inactiveFg,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          _keys[i].tr,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 9.8,
-                            fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
-                            color: i == index ? activeFg : inactiveFg,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        );
+        final slot = rtl ? (4 - index) : index;
 
         return Padding(
           padding: EdgeInsets.fromLTRB(14, 0, 14, 10 + bottom),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(22),
-            child: blur > 0.1
-                ? BackdropFilter(filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur), child: bar)
-                : bar,
+          child: Container(
+            height: 60,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [barBgTop, barBgBot]),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: borderCol, width: 1.0),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.o(p.light ? 0.10 : 0.45),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: LayoutBuilder(builder: (context, c) {
+              final w = c.maxWidth / 5;
+              return Stack(children: [
+                // Subtle top specular glass sheen
+                Positioned(
+                  top: 0,
+                  left: 24,
+                  right: 24,
+                  height: 1.2,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(colors: [Colors.white.o(0), Colors.white.o(p.light ? 0.8 : 0.35), Colors.white.o(0)]),
+                    ),
+                  ),
+                ),
+                // Sliding spring bubble indicator behind the active tab
+                AnimatedPositioned(
+                  duration: Duration(milliseconds: GlassCfg.liteMode.value ? 180 : 380),
+                  curve: Curves.easeOutBack,
+                  left: slot * w + 5,
+                  top: 6,
+                  width: w - 10,
+                  height: 48,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: activeBg,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: p.accent.o(p.light ? 0.30 : 0.40), width: 0.9),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    for (var i = 0; i < 5; i++)
+                      Expanded(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => onTap(i),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              AnimatedScale(
+                                duration: const Duration(milliseconds: 260),
+                                curve: Curves.easeOutBack,
+                                scale: i == index ? 1.12 : 1.0,
+                                child: Icon(
+                                  _icons[i][i == index ? 1 : 0],
+                                  size: 21,
+                                  color: i == index ? activeFg : inactiveFg,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                _keys[i].tr,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 9.8,
+                                  fontWeight: i == index ? FontWeight.w800 : FontWeight.w500,
+                                  color: i == index ? activeFg : inactiveFg,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ]);
+            }),
           ),
         );
       },
