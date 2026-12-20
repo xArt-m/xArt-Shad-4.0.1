@@ -14,6 +14,19 @@ import 'widgets/island.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  ErrorWidget.builder = (FlutterErrorDetails details) => Material(
+        color: const Color(0xFF0B1220),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Center(
+            child: Text(
+              details.exceptionAsString(),
+              style: const TextStyle(color: Color(0xFFFF647C), fontSize: 12),
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      );
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     systemNavigationBarColor: Colors.transparent,
@@ -149,29 +162,29 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    final top = MediaQuery.of(context).padding.top;
     return Scaffold(
       extendBody: true,
+      backgroundColor: GlassCfg.current.bg,
       body: Stack(children: [
         const Positioned.fill(child: AuroraBackground()),
-        FadeTransition(
-          opacity: _fade,
-          child: SlideTransition(
-            position: _slide,
-            child: IndexedStack(index: tab, children: [
-              HomePage(onGo: go),
-              const AccountsPage(),
-              const ContactsPage(),
-              const MessagingPage(),
-              const SettingsPage(),
-            ]),
-          ),
+        Positioned.fill(
+          child: IndexedStack(index: tab, children: [
+            HomePage(onGo: go),
+            const AccountsPage(),
+            const ContactsPage(),
+            const MessagingPage(),
+            const SettingsPage(),
+          ]),
         ),
-        Positioned(
-          top: top > 0 ? top + 2 : 6,
-          left: 0,
-          right: 0,
-          child: Center(child: IslandBar(onAddAccount: () => go(1))),
+        SafeArea(
+          bottom: false,
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: IslandBar(onAddAccount: () => go(1)),
+            ),
+          ),
         ),
       ]),
       bottomNavigationBar: GlassNavBar(index: tab, onTap: go),
