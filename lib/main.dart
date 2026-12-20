@@ -36,7 +36,6 @@ class XArtShadApp extends StatelessWidget {
         final loc = Locale(lang);
         final preset = GlassCfg.current;
         return MaterialApp(
-          key: ValueKey('app-$lang-${preset.id}'),
           title: 'xArt Shad',
           debugShowCheckedModeBanner: false,
           theme: buildTheme(preset),
@@ -180,7 +179,7 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
   }
 }
 
-/// Floating liquid-glass dock: 4 main destinations in a pill + Settings as its own round glass button.
+/// FlClash / Prism UI inspired unified 5-tab floating navigation bar.
 class GlassNavBar extends StatelessWidget {
   final int index;
   final ValueChanged<int> onTap;
@@ -191,152 +190,95 @@ class GlassNavBar extends StatelessWidget {
     [Icons.manage_accounts_outlined, Icons.manage_accounts_rounded],
     [Icons.people_alt_outlined, Icons.people_alt_rounded],
     [Icons.forum_outlined, Icons.forum_rounded],
+    [Icons.settings_outlined, Icons.settings_rounded],
   ];
-  static const _keys = ['nav_home', 'nav_accounts', 'nav_contacts', 'nav_msg'];
-
-  BoxDecoration _glass(double radius, {bool active = false}) => BoxDecoration(
-        borderRadius: BorderRadius.circular(radius),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: active
-              ? [C.blue.o(0.85), const Color(0xFF3A5BFF).o(0.75)]
-              : [Colors.white.o(0.14 + GlassCfg.fill * 0.3), Colors.white.o(0.02 + GlassCfg.fill * 0.15)],
-        ),
-        boxShadow: active ? [BoxShadow(color: C.blue.o(0.55), blurRadius: 26, offset: const Offset(0, 6))] : null,
-      );
-
-  Widget _shine(double radius) => Positioned(
-        top: 1,
-        left: radius * 0.8,
-        right: radius * 0.8,
-        height: 1.6,
-        child: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(colors: [Colors.white.o(0), Colors.white.o(0.85), Colors.white.o(0)]),
-          ),
-        ),
-      );
+  static const _keys = ['nav_home', 'nav_accounts', 'nav_contacts', 'nav_msg', 'nav_settings'];
 
   @override
   Widget build(BuildContext context) {
-    final rtl = Directionality.of(context) == TextDirection.rtl;
     final bottom = MediaQuery.of(context).padding.bottom;
-    const h = 58.0;
-    final settingsOn = index == 4;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, 0, 16, 8 + bottom),
-      child: ValueListenableBuilder<double>(
-        valueListenable: GlassCfg.level,
-        builder: (context, _, __) => Row(children: [
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(36),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: GlassCfg.blur, sigmaY: GlassCfg.blur),
-                child: CustomPaint(
-                  foregroundPainter: const GlassRimPainter(36),
-                  child: Container(
-                  height: h,
-                  decoration: _glass(36),
-                  child: LayoutBuilder(builder: (context, c) {
-                    final w = c.maxWidth / 4;
-                    final slot = index > 3 ? -1 : (rtl ? (3 - index) : index);
-                    return Stack(children: [
-                      _shine(36),
-                      AnimatedPositioned(
-                        duration: const Duration(milliseconds: 520),
-                        curve: Curves.easeOutBack,
-                        left: (slot < 0 ? (rtl ? 3 : 0) : slot) * w + 6,
-                        top: 7,
-                        width: w - 12,
-                        height: h - 14,
-                        child: AnimatedOpacity(
-                          duration: const Duration(milliseconds: 300),
-                          opacity: slot < 0 ? 0 : 1,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(28),
-                              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [C.blue.o(0.95), const Color(0xFF0A58D6).o(0.95)]),
-                              border: Border.all(color: Colors.white.o(0.38)),
-                              boxShadow: [BoxShadow(color: C.blue.o(0.55), blurRadius: 22, spreadRadius: -2)],
-                            ),
+    return ListenableBuilder(
+      listenable: Listenable.merge([GlassCfg.level, GlassCfg.themeId, GlassCfg.liteMode]),
+      builder: (context, _) {
+        final p = GlassCfg.current;
+        final lite = GlassCfg.liteMode.value;
+        final blur = lite ? 0.0 : 18.0;
+        final barBg = p.light
+            ? Colors.white.o(0.86)
+            : const Color(0xFF0E131F).o(lite ? 0.96 : 0.78);
+        final borderCol = (p.light ? Colors.black : Colors.white).o(0.10);
+        final activeBg = p.primary.o(p.light ? 0.14 : 0.22);
+        final activeFg = p.light ? p.primary : Colors.white;
+        final inactiveFg = p.light ? const Color(0xFF64748B) : Colors.white.o(0.62);
+
+        final bar = Container(
+          height: 60,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          decoration: BoxDecoration(
+            color: barBg,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: borderCol, width: 0.9),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.o(p.light ? 0.08 : 0.35),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              for (var i = 0; i < 5; i++)
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => onTap(i),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOutCubic,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: i == index ? activeBg : Colors.transparent,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Icon(
+                            _icons[i][i == index ? 1 : 0],
+                            size: 21,
+                            color: i == index ? activeFg : inactiveFg,
                           ),
                         ),
-                      ),
-                      Row(children: [
-                        for (var i = 0; i < 4; i++)
-                          Expanded(
-                            child: Pressable(
-                              onTap: () => onTap(i),
-                              child: SizedBox(
-                                height: h,
-                                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                                  AnimatedSlide(
-                                    duration: const Duration(milliseconds: 380),
-                                    curve: Curves.easeOutBack,
-                                    offset: Offset(0, i == index ? -0.06 : 0),
-                                    child: AnimatedScale(
-                                      duration: const Duration(milliseconds: 420),
-                                      curve: Curves.easeOutBack,
-                                      scale: i == index ? 1.18 : 1,
-                                      child: Icon(_icons[i][i == index ? 1 : 0], size: 24, color: i == index ? Colors.white : Colors.white.o(0.72)),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  AnimatedDefaultTextStyle(
-                                    duration: const Duration(milliseconds: 250),
-                                    style: TextStyle(fontSize: 10.5, fontWeight: i == index ? FontWeight.w800 : FontWeight.w500, color: i == index ? Colors.white : Colors.white.o(0.66)),
-                                    child: Text(_keys[i].tr, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                  ),
-                                ]),
-                              ),
-                            ),
+                        const SizedBox(height: 2),
+                        Text(
+                          _keys[i].tr,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 9.8,
+                            fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
+                            color: i == index ? activeFg : inactiveFg,
                           ),
-                      ]),
-                    ]);
-                  }),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-                ),
-              ),
-            ),
+            ],
           ),
-          const SizedBox(width: 12),
-          // Settings: its own round glass button, separated from the other destinations
-          Pressable(
-            onTap: () => onTap(4),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(36),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: GlassCfg.blur, sigmaY: GlassCfg.blur),
-                child: CustomPaint(
-                  foregroundPainter: const GlassRimPainter(36),
-                  child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 420),
-                  curve: Curves.easeOutCubic,
-                  width: h,
-                  height: h,
-                  decoration: _glass(36, active: settingsOn),
-                  child: Stack(alignment: Alignment.center, children: [
-                    _shine(30),
-                    Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      AnimatedRotation(
-                        turns: settingsOn ? 0.5 : 0,
-                        duration: const Duration(milliseconds: 700),
-                        curve: Curves.easeOutBack,
-                        child: Icon(Icons.settings_rounded, size: 26, color: settingsOn ? Colors.white : Colors.white.o(0.78)),
-                      ),
-                      const SizedBox(height: 2),
-                      Text('nav_settings'.tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, fontWeight: settingsOn ? FontWeight.w800 : FontWeight.w500, color: settingsOn ? Colors.white : Colors.white.o(0.66))),
-                    ]),
-                  ]),
-                ),
-                ),
-              ),
-            ),
+        );
+
+        return Padding(
+          padding: EdgeInsets.fromLTRB(14, 0, 14, 10 + bottom),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(22),
+            child: blur > 0.1
+                ? BackdropFilter(filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur), child: bar)
+                : bar,
           ),
-        ]),
-      ),
+        );
+      },
     );
   }
 }
