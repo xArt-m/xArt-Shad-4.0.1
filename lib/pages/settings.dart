@@ -141,12 +141,11 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
               ]),
               const SizedBox(height: 14),
-              const Text('پوسته کلی رابط کاربری', style: TextStyle(fontWeight: FontWeight.w800)),
+              const Text('App Interface (iOS / Android)', style: TextStyle(fontWeight: FontWeight.w800)),
               const SizedBox(height: 8),
               Wrap(spacing: 8, children: [
-                ChipX(label: 'پریزم شیشه‌ای', selected: app.shellId == 'prism', onTap: () => app.setShell(ShellStyle.prism)),
-                ChipX(label: 'کلاسیک مایع', selected: app.shellId == 'classic', onTap: () => app.setShell(ShellStyle.classic)),
-                ChipX(label: 'سبک / مینیمال', selected: app.shellId == 'lite', onTap: () => app.setShell(ShellStyle.lite)),
+                ChipX(label: 'iOS (Liquid Glass)', selected: app.shellId != 'classic', onTap: () => app.setShell(ShellStyle.prism)),
+                ChipX(label: 'Android (Classic)', selected: app.shellId == 'classic', onTap: () => app.setShell(ShellStyle.classic)),
               ]),
               const SizedBox(height: 8),
               SwitchListTile(
