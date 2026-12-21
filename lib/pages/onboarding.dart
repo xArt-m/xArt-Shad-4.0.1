@@ -116,6 +116,40 @@ class _OnboardingPageState extends State<OnboardingPage> {
                   ),
               ]),
             ),
+            // Single persistent hero emblem that morphs smoothly as you swipe slides (Telegram-style)
+            const SizedBox(height: 18),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 420),
+              curve: Curves.easeOutBack,
+              width: 124,
+              height: 124,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(s.useLogo ? 34 : 62),
+                color: s.useLogo ? Colors.black : s.accent.o(0.14),
+                border: Border.all(color: s.accent.o(0.45), width: 1.3),
+                boxShadow: [BoxShadow(color: s.accent.o(0.28), blurRadius: 42, spreadRadius: -6)],
+              ),
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 360),
+                switchInCurve: Curves.easeOutBack,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, anim) => FadeTransition(
+                  opacity: anim,
+                  child: ScaleTransition(
+                    scale: Tween<double>(begin: 0.65, end: 1.0).animate(anim),
+                    child: RotationTransition(turns: Tween<double>(begin: -0.06, end: 0.0).animate(anim), child: child),
+                  ),
+                ),
+                child: s.useLogo
+                    ? ClipRRect(
+                        key: const ValueKey('logo'),
+                        borderRadius: BorderRadius.circular(32),
+                        child: Image.asset('assets/icon/logo.png', fit: BoxFit.cover),
+                      )
+                    : Icon(s.icon, key: ValueKey('icon-$_idx'), size: 54, color: s.accent),
+              ),
+            ),
+            const SizedBox(height: 18),
             Expanded(
               child: PageView.builder(
                 controller: _pc,
@@ -125,26 +159,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
                   final item = _slides[i];
                   return Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 28),
-                    child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      AnimatedContainer(
-                        duration: const Duration(milliseconds: 450),
-                        curve: Curves.easeOutBack,
-                        width: 128,
-                        height: 128,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(36),
-                          color: item.useLogo ? Colors.black : item.accent.o(0.14),
-                          border: Border.all(color: item.accent.o(0.45), width: 1.4),
-                          boxShadow: [BoxShadow(color: item.accent.o(0.28), blurRadius: 42, spreadRadius: -6)],
-                        ),
-                        child: item.useLogo
-                            ? ClipRRect(
-                                borderRadius: BorderRadius.circular(34),
-                                child: Image.asset('assets/icon/logo.png', fit: BoxFit.cover),
-                              )
-                            : Icon(item.icon, size: 58, color: item.accent),
-                      ),
-                      const SizedBox(height: 30),
+                    child: Column(mainAxisAlignment: MainAxisAlignment.start, children: [
+                      const SizedBox(height: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                         decoration: BoxDecoration(
