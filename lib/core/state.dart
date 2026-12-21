@@ -268,7 +268,7 @@ class AppState extends ChangeNotifier {
   // ---------------- job polling
   void watchJob() {
     _poll?.cancel();
-    _poll = Timer.periodic(const Duration(milliseconds: 1200), (_) => _tick());
+    _poll = Timer.periodic(const Duration(milliseconds: 2500), (_) => _tick());
     _tick();
   }
 
