@@ -12,6 +12,7 @@ import 'pages/license_gate.dart';
 import 'pages/messaging.dart';
 import 'pages/onboarding.dart';
 import 'pages/settings.dart';
+import 'pages/terms_page.dart';
 import 'shells/obsidian_shell.dart';
 import 'widgets/island.dart';
 
@@ -94,14 +95,22 @@ class _SplashGateState extends State<_SplashGate> with SingleTickerProviderState
 
   Future<void> _decideNext() async {
     bool onboarded = false;
+    bool termsOk = false;
     try {
       final p = await SharedPreferences.getInstance();
       onboarded = p.getBool('onboarding_done_v5') ?? false;
+      termsOk = p.getBool('terms_accepted_v5') ?? false;
     } catch (_) {}
     await Future<void>.delayed(const Duration(milliseconds: 1100));
     if (!mounted) return;
     setState(() {
-      _stage = onboarded ? 3 : 1;
+      if (!onboarded) {
+        _stage = 1;
+      } else if (!termsOk) {
+        _stage = 2;
+      } else {
+        _stage = 3;
+      }
     });
   }
 
@@ -114,7 +123,10 @@ class _SplashGateState extends State<_SplashGate> with SingleTickerProviderState
   @override
   Widget build(BuildContext context) {
     if (_stage == 1) {
-      return OnboardingPage(onDone: () => setState(() => _stage = 3));
+      return OnboardingPage(onDone: () => setState(() => _stage = 2));
+    }
+    if (_stage == 2) {
+      return TermsPage(onAccepted: () => setState(() => _stage = 3));
     }
     if (_stage == 3) {
       return ValueListenableBuilder<ShellStyle>(
