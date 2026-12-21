@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../core/bridge.dart';
+import '../widgets/common.dart';
 import '../core/theme.dart';
 
 /// Terms & Rules acceptance screen shown after the 5-slide onboarding.
@@ -96,7 +96,7 @@ class _TermsPageState extends State<TermsPage> {
                       border: Border.all(color: C.blue.o(0.35)),
                     ),
                     child: const Row(children: [
-                      Icon(Icons.telegram_rounded, color: C.cyan, size: 22),
+                      Icon(Icons.send_rounded, color: C.cyan, size: 22),
                       SizedBox(width: 10),
                       Expanded(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
