@@ -76,13 +76,13 @@ class _IslandBarState extends State<IslandBar> {
           final hasSend = app.jobRunning || app.jobTotal > 0;
           final effectiveMode = app.jobRunning && !_expanded ? 2 : (_mode >= (hasSend ? 3 : 2) ? 0 : _mode);
           final accent = _accentFor(effectiveMode);
-          final compactW = effectiveMode == 2 ? 156.0 : 148.0;
+          final compactW = effectiveMode == 2 ? 140.0 : 132.0;
           final accItems = app.accounts.length;
           final accH = (82.0 + 52.0 * accItems.clamp(0, 4) + 52.0).clamp(150.0, 340.0);
-          final expandedH = effectiveMode == 0 ? 128.0 : (effectiveMode == 1 ? accH : 138.0);
+          final expandedH = effectiveMode == 0 ? 124.0 : (effectiveMode == 1 ? accH : 134.0);
           final w = _expanded ? expandedW : compactW;
-          final h = _expanded ? expandedH : 32.0;
-          final radius = _expanded ? 28.0 : 18.0;
+          final h = _expanded ? expandedH : 28.0;
+          final radius = _expanded ? 26.0 : 16.0;
 
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -96,8 +96,8 @@ class _IslandBarState extends State<IslandBar> {
               _dragDx = 0;
             },
             child: AnimatedContainer(
-              duration: Duration(milliseconds: GlassCfg.liteMode.value ? 180 : 380),
-              curve: _expanded ? Curves.easeOutBack : Curves.easeOutCubic,
+              duration: Duration(milliseconds: GlassCfg.liteMode.value ? 160 : 280),
+              curve: Curves.easeOutCubic,
               width: w,
               height: h,
               decoration: BoxDecoration(
