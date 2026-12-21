@@ -13,6 +13,24 @@ class MessagingPage extends StatefulWidget {
 
 class _MessagingPageState extends State<MessagingPage> {
   int tab = 0;
+  String targetMode = 'all';
+  String sendOrder = 'newest';
+
+  static const _targetModes = [
+    ('all', 'All Contacts'),
+    ('no_interaction', 'No Interaction / No PV'),
+    ('not_received_main', 'Main Not Sent'),
+    ('not_received_verify', 'Verify Not Sent'),
+    ('no_verify_with_interaction', 'No Verify • With Chat'),
+    ('no_verify_no_interaction', 'No Verify • No Chat'),
+  ];
+
+  static const _orders = [
+    ('newest', 'Newest Online'),
+    ('oldest', 'Oldest Online'),
+    ('no_chat', 'No Interaction First'),
+    ('random', 'Random'),
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -25,7 +43,29 @@ class _MessagingPageState extends State<MessagingPage> {
           _mode(1, Icons.verified_user_rounded, 'tab_verify'.tr, 'verify_help'.tr, C.cyan),
           _mode(2, Icons.edit_note_rounded, 'tab_texts'.tr, 'msg_title'.tr, C.purple),
           const SizedBox(height: 6),
-          if (app.job != null && app.job!['status'] != 'idle') ...[const JobCard(), const SizedBox(height: 14)],
+          if (tab == 0 || tab == 1) ...[
+            Glass(
+              radius: 20,
+              padding: const EdgeInsets.all(14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('Target Audience Filter', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                const SizedBox(height: 8),
+                Wrap(spacing: 7, runSpacing: 7, children: [
+                  for (final m in _targetModes)
+                    ChipX(label: m.$2, selected: targetMode == m.$1, onTap: () => setState(() => targetMode = m.$1)),
+                ]),
+                const SizedBox(height: 12),
+                const Text('Send Order', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                const SizedBox(height: 8),
+                Wrap(spacing: 7, runSpacing: 7, children: [
+                  for (final o in _orders)
+                    ChipX(label: o.$2, selected: sendOrder == o.$1, onTap: () => setState(() => sendOrder = o.$1)),
+                ]),
+              ]),
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (app.job != null && app.job?['status'] != 'idle') ...[const JobCard(), const SizedBox(height: 14)],
           if (tab == 0) const SendPanel(kind: 'announce', key: ValueKey('announce')),
           if (tab == 1) const SendPanel(kind: 'verify', key: ValueKey('verify')),
           if (tab == 2) const TextsPanel(),
