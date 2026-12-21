@@ -19,37 +19,122 @@ extension Alpha on Color {
   Color o(double v) => withValues(alpha: v);
 }
 
+/// 10 built-in themes + 3 global UI shells + lightweight mode for low-end phones.
+class ThemePreset {
+  final String id;
+  final String nameFa;
+  final String nameEn;
+  final Color bg;
+  final Color bg2;
+  final Color primary;
+  final Color accent;
+  final Color tertiary;
+  final bool light;
+  const ThemePreset({
+    required this.id,
+    required this.nameFa,
+    required this.nameEn,
+    required this.bg,
+    required this.bg2,
+    required this.primary,
+    required this.accent,
+    required this.tertiary,
+    this.light = false,
+  });
+}
+
+enum ShellStyle { classic, prism, lite }
+
+class AppThemes {
+  static const List<ThemePreset> all = [
+    ThemePreset(id: 'obsidian', nameFa: '۱. مینیمال ابسیدین', nameEn: '1. Obsidian Minimal', bg: Color(0xFF09090B), bg2: Color(0xFF141418), primary: Color(0xFFE4E4E7), accent: Color(0xFF93C5FD), tertiary: Color(0xFF71717A)),
+    ThemePreset(id: 'ios_light', nameFa: '۲. روشن شیشه‌ای (iOS)', nameEn: '2. iOS Clean Light', bg: Color(0xFFF4F6FA), bg2: Color(0xFFFFFFFF), primary: Color(0xFF007AFF), accent: Color(0xFF34C759), tertiary: Color(0xFF5856D6), light: true),
+    ThemePreset(id: 'bento', nameFa: '۳. Bento Grid مدرن', nameEn: '3. Bento Grid Pro', bg: Color(0xFF0E1015), bg2: Color(0xFF171B22), primary: Color(0xFF34D399), accent: Color(0xFF6EE7B7), tertiary: Color(0xFFE5E7EB)),
+    ThemePreset(id: 'nothing', nameFa: '۴. مونوکروم کاربنی', nameEn: '4. Monochrome Carbon', bg: Color(0xFF000000), bg2: Color(0xFF0D0D0D), primary: Color(0xFFFFFFFF), accent: Color(0xFFFF3B30), tertiary: Color(0xFF8E8E93)),
+    ThemePreset(id: 'sunset_warm', nameFa: '۵. نئون گرم (Arc)', nameEn: '5. Warm Arc Sunset', bg: Color(0xFF120F14), bg2: Color(0xFF1E1922), primary: Color(0xFFF59E0B), accent: Color(0xFFFDBA74), tertiary: Color(0xFFFDE68A)),
+    ThemePreset(id: 'midnight', nameFa: 'نیمه‌شب مایع (کلاسیک)', nameEn: 'Liquid Midnight', bg: Color(0xFF04060C), bg2: Color(0xFF0B1220), primary: Color(0xFF168CFF), accent: Color(0xFF55DFFF), tertiary: Color(0xFF866BFF)),
+    ThemePreset(id: 'ocean', nameFa: 'اقیانوس شیشه‌ای', nameEn: 'Ocean Glass', bg: Color(0xFF03131E), bg2: Color(0xFF082334), primary: Color(0xFF0EA5E9), accent: Color(0xFF2DD4BF), tertiary: Color(0xFF38BDF8)),
+    ThemePreset(id: 'emerald', nameFa: 'زمرد پالس', nameEn: 'Emerald Pulse', bg: Color(0xFF03140E), bg2: Color(0xFF08241A), primary: Color(0xFF10B981), accent: Color(0xFF34D399), tertiary: Color(0xFF22D3EE)),
+    ThemePreset(id: 'violet', nameFa: 'بنفش رویال', nameEn: 'Royal Violet', bg: Color(0xFF0B0618), bg2: Color(0xFF160D2C), primary: Color(0xFF8B5CF6), accent: Color(0xFFC084FC), tertiary: Color(0xFF38BDF8)),
+    ThemePreset(id: 'rose', nameFa: 'رز کوارتز', nameEn: 'Rose Quartz', bg: Color(0xFF14060E), bg2: Color(0xFF250D1A), primary: Color(0xFFEC4899), accent: Color(0xFFF472B6), tertiary: Color(0xFFA78BFA)),
+  ];
+
+  static ThemePreset byId(String id) {
+    for (final t in all) {
+      if (t.id == id) return t;
+    }
+    return all.first;
+  }
+}
+
 /// Global glass tuning, changed from Settings.
 class GlassCfg {
   static final ValueNotifier<double> level = ValueNotifier<double>(0.10); // surface opacity
-  static double get fill => level.value;
-  static double get blur => 18 + level.value * 40;
+  static final ValueNotifier<String> themeId = ValueNotifier<String>('midnight');
+  static final ValueNotifier<ShellStyle> shell = ValueNotifier<ShellStyle>(ShellStyle.prism);
+  static final ValueNotifier<bool> liteMode = ValueNotifier<bool>(false);
+  static double get fill => liteMode.value ? 0.14 : level.value;
+  static double get blur => liteMode.value ? 0 : (16 + level.value * 36);
+  static ThemePreset get current => AppThemes.byId(themeId.value);
 }
 
-ThemeData buildTheme() {
-  final base = ThemeData.dark(useMaterial3: true);
+/// Smooth spring bubble popup dialog inspired by Prism UI / FlClash.
+Future<T?> showBubbleDialog<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool barrierDismissible = true,
+}) {
+  return showGeneralDialog<T>(
+    context: context,
+    barrierDismissible: barrierDismissible,
+    barrierLabel: 'Dismiss',
+    barrierColor: Colors.black.withValues(alpha: 0.45),
+    transitionDuration: const Duration(milliseconds: 280),
+    pageBuilder: (ctx, a1, a2) => Center(
+      child: Material(type: MaterialType.transparency, child: builder(ctx)),
+    ),
+    transitionBuilder: (ctx, anim, sec, child) {
+      final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutBack, reverseCurve: Curves.easeInCubic);
+      return FadeTransition(
+        opacity: anim,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.86, end: 1.0).animate(curved),
+          child: child,
+        ),
+      );
+    },
+  );
+}
+
+ThemeData buildTheme([ThemePreset? preset]) {
+  final p = preset ?? GlassCfg.current;
+  final base = p.light ? ThemeData.light(useMaterial3: true) : ThemeData.dark(useMaterial3: true);
+  final fg = p.light ? const Color(0xFF0F172A) : C.text;
+  final fg2 = p.light ? const Color(0xFF475569) : C.text2;
   OutlineInputBorder b(Color c, [double w = 1]) =>
       OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: c, width: w));
   return base.copyWith(
-    scaffoldBackgroundColor: C.bg,
-    colorScheme: const ColorScheme.dark(primary: C.blue, secondary: C.cyan, tertiary: C.purple, surface: C.bg2, error: C.err),
-    textTheme: base.textTheme.apply(bodyColor: C.text, displayColor: C.text),
+    scaffoldBackgroundColor: p.bg,
+    colorScheme: p.light
+        ? ColorScheme.light(primary: p.primary, secondary: p.accent, tertiary: p.tertiary, surface: p.bg2, error: C.err)
+        : ColorScheme.dark(primary: p.primary, secondary: p.accent, tertiary: p.tertiary, surface: p.bg2, error: C.err),
+    textTheme: base.textTheme.apply(bodyColor: fg, displayColor: fg),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: Colors.white.o(0.06),
-      border: b(Colors.white.o(0.18)),
-      enabledBorder: b(Colors.white.o(0.18)),
-      focusedBorder: b(C.cyan, 1.4),
+      fillColor: (p.light ? Colors.black : Colors.white).o(0.06),
+      border: b((p.light ? Colors.black : Colors.white).o(0.16)),
+      enabledBorder: b((p.light ? Colors.black : Colors.white).o(0.16)),
+      focusedBorder: b(p.accent, 1.4),
       errorBorder: b(C.err),
       focusedErrorBorder: b(C.err, 1.4),
-      labelStyle: const TextStyle(color: C.text2),
-      hintStyle: TextStyle(color: C.text2.o(0.6)),
+      labelStyle: TextStyle(color: fg2),
+      hintStyle: TextStyle(color: fg2.o(0.65)),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: const Color(0xEE1B2538),
-      contentTextStyle: const TextStyle(color: C.text),
+      backgroundColor: p.light ? const Color(0xEEFFFFFF) : const Color(0xEE1B2538),
+      contentTextStyle: TextStyle(color: fg),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
     ),
   );
@@ -73,27 +158,43 @@ class _AuroraBackgroundState extends State<AuroraBackground> with SingleTickerPr
 
   @override
   Widget build(BuildContext context) {
-    return Stack(children: [
-      Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF050914), C.bg, Color(0xFF03050B)]),
-        ),
-      ),
-      RepaintBoundary(
-        child: AnimatedBuilder(
-          animation: _c,
-          builder: (context, _) {
-            final a = _c.value * 6.2831853;
+    return ValueListenableBuilder<String>(
+      valueListenable: GlassCfg.themeId,
+      builder: (context, _, __) {
+        final p = GlassCfg.current;
+        return ValueListenableBuilder<bool>(
+          valueListenable: GlassCfg.liteMode,
+          builder: (context, lite, __) {
             return Stack(children: [
-              Positioned(top: -170 + 40 * math.sin(a), right: -120 + 30 * math.cos(a), child: _orb(400, C.blue.o(0.34))),
-              Positioned(top: 300 + 50 * math.cos(a), left: -200 + 40 * math.sin(a), child: _orb(400, C.purple.o(0.20))),
-              Positioned(bottom: 60 + 40 * math.sin(a + 2), right: -160 + 50 * math.cos(a + 1), child: _orb(360, C.cyan.o(0.16))),
+              Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [p.bg2, p.bg, p.light ? const Color(0xFFE8EEF7) : const Color(0xFF020408)],
+                  ),
+                ),
+              ),
+              if (!lite)
+                RepaintBoundary(
+                  child: AnimatedBuilder(
+                    animation: _c,
+                    builder: (context, _) {
+                      final a = _c.value * 6.2831853;
+                      return Stack(children: [
+                        Positioned(top: -170 + 40 * math.sin(a), right: -120 + 30 * math.cos(a), child: _orb(400, p.primary.o(p.light ? 0.16 : 0.30))),
+                        Positioned(top: 300 + 50 * math.cos(a), left: -200 + 40 * math.sin(a), child: _orb(400, p.tertiary.o(p.light ? 0.12 : 0.18))),
+                        Positioned(bottom: 60 + 40 * math.sin(a + 2), right: -160 + 50 * math.cos(a + 1), child: _orb(360, p.accent.o(p.light ? 0.10 : 0.14))),
+                      ]);
+                    },
+                  ),
+                ),
+              if (!lite && !p.light) const Positioned.fill(child: RepaintBoundary(child: CustomPaint(painter: _BeamPainter()))),
             ]);
           },
-        ),
-      ),
-      const Positioned.fill(child: RepaintBoundary(child: CustomPaint(painter: _BeamPainter()))),
-    ]);
+        );
+      },
+    );
   }
 
   Widget _orb(double s, Color c) => Container(
@@ -187,22 +288,27 @@ class Glass extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<double>(
-      valueListenable: GlassCfg.level,
-      builder: (context, _, __) {
-        final r = BorderRadius.circular(radius);
+    return ListenableBuilder(
+      listenable: Listenable.merge([GlassCfg.level, GlassCfg.themeId, GlassCfg.shell, GlassCfg.liteMode]),
+      builder: (context, _) {
+        final p = GlassCfg.current;
+        final lite = GlassCfg.liteMode.value || GlassCfg.shell.value == ShellStyle.lite;
+        final isPrism = GlassCfg.shell.value == ShellStyle.prism;
+        final effRadius = isPrism ? radius + 2 : radius;
+        final r = BorderRadius.circular(effRadius);
+        final surfaceTop = p.light ? Colors.white.o(0.72) : Colors.white.o(0.06 + GlassCfg.fill * 0.45);
+        final surfaceBot = p.light ? Colors.white.o(0.48) : const Color(0xFF0A1226).o(0.10 + GlassCfg.fill * 0.72);
         final inner = CustomPaint(
-          foregroundPainter: GlassRimPainter(radius, accent: tint ?? C.cyan),
+          foregroundPainter: lite ? null : GlassRimPainter(effRadius, accent: tint ?? p.accent, strength: isPrism ? 1.15 : 0.85),
           child: Container(
             padding: padding,
             decoration: BoxDecoration(
               borderRadius: r,
+              border: lite ? Border.all(color: (p.light ? Colors.black : Colors.white).o(0.10)) : null,
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: tint == null
-                    ? [Colors.white.o(0.07 + GlassCfg.fill * 0.5), const Color(0xFF0A1226).o(0.08 + GlassCfg.fill * 0.8)]
-                    : [tint!.o(0.18), const Color(0xFF0A1226).o(0.14 + GlassCfg.fill * 0.6)],
+                colors: tint == null ? [surfaceTop, surfaceBot] : [tint!.o(0.20), surfaceBot],
               ),
             ),
             child: child,
@@ -210,10 +316,7 @@ class Glass extends StatelessWidget {
         );
         return ClipRRect(
           borderRadius: r,
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: GlassCfg.blur, sigmaY: GlassCfg.blur),
-            child: onTap == null ? inner : Pressable(onTap: onTap, child: inner),
-          ),
+          child: onTap == null ? inner : Pressable(onTap: onTap, child: inner),
         );
       },
     );

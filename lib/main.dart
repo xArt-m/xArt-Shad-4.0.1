@@ -1,19 +1,36 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'core/i18n.dart';
 import 'core/state.dart';
 import 'core/theme.dart';
 import 'pages/accounts.dart';
 import 'pages/contacts.dart';
 import 'pages/home.dart';
+import 'pages/license_gate.dart';
 import 'pages/messaging.dart';
+import 'pages/onboarding.dart';
 import 'pages/settings.dart';
+import 'pages/terms_page.dart';
+import 'shells/obsidian_shell.dart';
 import 'widgets/island.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  ErrorWidget.builder = (FlutterErrorDetails details) => Material(
+        color: const Color(0xFF0B1220),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Center(
+            child: Text(
+              details.exceptionAsString(),
+              style: const TextStyle(color: Color(0xFFFF647C), fontSize: 12),
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      );
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     systemNavigationBarColor: Colors.transparent,
@@ -27,28 +44,131 @@ void main() {
 
 class XArtShadApp extends StatelessWidget {
   const XArtShadApp({super.key});
-  static final ThemeData _theme = buildTheme();
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<String>(
-      valueListenable: app.langN,
-      builder: (context, lang, _) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([app.langN, GlassCfg.themeId]),
+      builder: (context, _) {
+        final lang = app.langN.value;
         final loc = Locale(lang);
+        final preset = GlassCfg.current;
         return MaterialApp(
-          key: ValueKey('app-$lang'),
           title: 'xArt Shad',
           debugShowCheckedModeBanner: false,
-          theme: _theme,
+          theme: buildTheme(preset),
           locale: loc,
           supportedLocales: const [Locale('fa'), Locale('en'), Locale('ar')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           builder: (context, child) => Directionality(
             textDirection: L10n.rtl ? TextDirection.rtl : TextDirection.ltr,
-            child: child ?? const SizedBox.shrink(),
+            child: KeyedSubtree(
+              key: ValueKey('lang-$lang'),
+              child: child ?? const SizedBox.shrink(),
+            ),
           ),
-          home: const Shell(),
+          home: const _SplashGate(),
         );
       },
+    );
+  }
+}
+
+/// Sleek xArt S-logo splash animation on startup before entering the Shell.
+class _SplashGate extends StatefulWidget {
+  const _SplashGate();
+  @override
+  State<_SplashGate> createState() => _SplashGateState();
+}
+
+class _SplashGateState extends State<_SplashGate> with SingleTickerProviderStateMixin {
+  int _stage = 0; // 0 = splash, 1 = onboarding, 2 = license, 3 = shell
+  late final AnimationController _ac = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
+  late final Animation<double> _scale = Tween<double>(begin: 0.72, end: 1.0).animate(CurvedAnimation(parent: _ac, curve: Curves.easeOutBack));
+  late final Animation<double> _fade = CurvedAnimation(parent: _ac, curve: Curves.easeOutCubic);
+
+  @override
+  void initState() {
+    super.initState();
+    _ac.forward();
+    _decideNext();
+  }
+
+  Future<void> _decideNext() async {
+    bool onboarded = false;
+    bool termsOk = false;
+    try {
+      final p = await SharedPreferences.getInstance();
+      onboarded = p.getBool('onboarding_done_v5') ?? false;
+      termsOk = p.getBool('terms_accepted_v5') ?? false;
+    } catch (_) {}
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    if (!mounted) return;
+    setState(() {
+      if (!onboarded) {
+        _stage = 1;
+      } else if (!termsOk) {
+        _stage = 2;
+      } else {
+        _stage = 3;
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _ac.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_stage == 1) {
+      return OnboardingPage(onDone: () => setState(() => _stage = 2));
+    }
+    if (_stage == 2) {
+      return TermsPage(onAccepted: () => setState(() => _stage = 3));
+    }
+    if (_stage == 3) {
+      return ValueListenableBuilder<ShellStyle>(
+        valueListenable: GlassCfg.shell,
+        builder: (context, style, _) =>
+            style == ShellStyle.classic ? const Shell() : const ObsidianShell(),
+      );
+    }
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Center(
+        child: FadeTransition(
+          opacity: _fade,
+          child: ScaleTransition(
+            scale: _scale,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Container(
+                width: 96,
+                height: 96,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(28),
+                  boxShadow: [BoxShadow(color: Colors.white.o(0.22), blurRadius: 36, spreadRadius: -4)],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(28),
+                  child: Image.asset('assets/icon/logo.png', fit: BoxFit.cover),
+                ),
+              ),
+              const SizedBox(height: 18),
+              const Text(
+                'xArt Shad',
+                style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 1.2),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'v5.0.0',
+                style: TextStyle(color: Colors.white.o(0.55), fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 1.5),
+              ),
+            ]),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -80,29 +200,29 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    final top = MediaQuery.of(context).padding.top;
     return Scaffold(
       extendBody: true,
+      backgroundColor: GlassCfg.current.bg,
       body: Stack(children: [
         const Positioned.fill(child: AuroraBackground()),
-        FadeTransition(
-          opacity: _fade,
-          child: SlideTransition(
-            position: _slide,
-            child: IndexedStack(index: tab, children: [
-              HomePage(onGo: go),
-              const AccountsPage(),
-              const ContactsPage(),
-              const MessagingPage(),
-              const SettingsPage(),
-            ]),
-          ),
+        Positioned.fill(
+          child: IndexedStack(index: tab, children: [
+            HomePage(onGo: go),
+            const AccountsPage(),
+            const ContactsPage(),
+            const MessagingPage(),
+            const SettingsPage(),
+          ]),
         ),
-        Positioned(
-          top: top > 14 ? top - 12 : 2,
-          left: 0,
-          right: 0,
-          child: Center(child: IslandBar(onAddAccount: () => go(1))),
+        SafeArea(
+          bottom: false,
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: IslandBar(onAddAccount: () => go(1)),
+            ),
+          ),
         ),
       ]),
       bottomNavigationBar: GlassNavBar(index: tab, onTap: go),
@@ -110,7 +230,8 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
   }
 }
 
-/// Floating liquid-glass dock: 4 main destinations in a pill + Settings as its own round glass button.
+/// FlClash / Prism UI inspired unified 5-tab floating glass navigation bar
+/// with a smooth sliding spring pill indicator (zero GPU blur-bleed bugs).
 class GlassNavBar extends StatelessWidget {
   final int index;
   final ValueChanged<int> onTap;
@@ -121,152 +242,115 @@ class GlassNavBar extends StatelessWidget {
     [Icons.manage_accounts_outlined, Icons.manage_accounts_rounded],
     [Icons.people_alt_outlined, Icons.people_alt_rounded],
     [Icons.forum_outlined, Icons.forum_rounded],
+    [Icons.settings_outlined, Icons.settings_rounded],
   ];
-  static const _keys = ['nav_home', 'nav_accounts', 'nav_contacts', 'nav_msg'];
-
-  BoxDecoration _glass(double radius, {bool active = false}) => BoxDecoration(
-        borderRadius: BorderRadius.circular(radius),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: active
-              ? [C.blue.o(0.85), const Color(0xFF3A5BFF).o(0.75)]
-              : [Colors.white.o(0.14 + GlassCfg.fill * 0.3), Colors.white.o(0.02 + GlassCfg.fill * 0.15)],
-        ),
-        boxShadow: active ? [BoxShadow(color: C.blue.o(0.55), blurRadius: 26, offset: const Offset(0, 6))] : null,
-      );
-
-  Widget _shine(double radius) => Positioned(
-        top: 1,
-        left: radius * 0.8,
-        right: radius * 0.8,
-        height: 1.6,
-        child: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(colors: [Colors.white.o(0), Colors.white.o(0.85), Colors.white.o(0)]),
-          ),
-        ),
-      );
+  static const _keys = ['nav_home', 'nav_accounts', 'nav_contacts', 'nav_msg', 'nav_settings'];
 
   @override
   Widget build(BuildContext context) {
-    final rtl = Directionality.of(context) == TextDirection.rtl;
     final bottom = MediaQuery.of(context).padding.bottom;
-    const h = 72.0;
-    final settingsOn = index == 4;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(14, 0, 14, 10 + bottom),
-      child: ValueListenableBuilder<double>(
-        valueListenable: GlassCfg.level,
-        builder: (context, _, __) => Row(children: [
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(36),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: GlassCfg.blur, sigmaY: GlassCfg.blur),
-                child: CustomPaint(
-                  foregroundPainter: const GlassRimPainter(36),
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    return ListenableBuilder(
+      listenable: Listenable.merge([GlassCfg.level, GlassCfg.themeId, GlassCfg.liteMode]),
+      builder: (context, _) {
+        final p = GlassCfg.current;
+        final barBgTop = p.light ? Colors.white.o(0.92) : const Color(0xFF141C2E).o(0.88);
+        final barBgBot = p.light ? const Color(0xFFF1F5F9).o(0.90) : const Color(0xFF0B101B).o(0.90);
+        final borderCol = (p.light ? Colors.black : Colors.white).o(0.14);
+        final activeBg = p.primary.o(p.light ? 0.16 : 0.28);
+        final activeFg = p.light ? p.primary : Colors.white;
+        final inactiveFg = p.light ? const Color(0xFF64748B) : Colors.white.o(0.62);
+        final slot = rtl ? (4 - index) : index;
+
+        return Padding(
+          padding: EdgeInsets.fromLTRB(14, 0, 14, 10 + bottom),
+          child: Container(
+            height: 60,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [barBgTop, barBgBot]),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: borderCol, width: 1.0),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.o(p.light ? 0.10 : 0.45),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: LayoutBuilder(builder: (context, c) {
+              final w = c.maxWidth / 5;
+              return Stack(children: [
+                // Subtle top specular glass sheen
+                Positioned(
+                  top: 0,
+                  left: 24,
+                  right: 24,
+                  height: 1.2,
                   child: Container(
-                  height: h,
-                  decoration: _glass(36),
-                  child: LayoutBuilder(builder: (context, c) {
-                    final w = c.maxWidth / 4;
-                    final slot = index > 3 ? -1 : (rtl ? (3 - index) : index);
-                    return Stack(children: [
-                      _shine(36),
-                      AnimatedPositioned(
-                        duration: const Duration(milliseconds: 520),
-                        curve: Curves.easeOutBack,
-                        left: (slot < 0 ? (rtl ? 3 : 0) : slot) * w + 6,
-                        top: 7,
-                        width: w - 12,
-                        height: h - 14,
-                        child: AnimatedOpacity(
-                          duration: const Duration(milliseconds: 300),
-                          opacity: slot < 0 ? 0 : 1,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(28),
-                              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [C.blue.o(0.95), const Color(0xFF0A58D6).o(0.95)]),
-                              border: Border.all(color: Colors.white.o(0.38)),
-                              boxShadow: [BoxShadow(color: C.blue.o(0.55), blurRadius: 22, spreadRadius: -2)],
-                            ),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(colors: [Colors.white.o(0), Colors.white.o(p.light ? 0.8 : 0.35), Colors.white.o(0)]),
+                    ),
+                  ),
+                ),
+                // Sliding spring bubble indicator behind the active tab
+                AnimatedPositioned(
+                  duration: Duration(milliseconds: GlassCfg.liteMode.value ? 180 : 380),
+                  curve: Curves.easeOutBack,
+                  left: slot * w + 5,
+                  top: 6,
+                  width: w - 10,
+                  height: 48,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: activeBg,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: p.accent.o(p.light ? 0.30 : 0.40), width: 0.9),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    for (var i = 0; i < 5; i++)
+                      Expanded(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => onTap(i),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              AnimatedScale(
+                                duration: const Duration(milliseconds: 260),
+                                curve: Curves.easeOutBack,
+                                scale: i == index ? 1.12 : 1.0,
+                                child: Icon(
+                                  _icons[i][i == index ? 1 : 0],
+                                  size: 21,
+                                  color: i == index ? activeFg : inactiveFg,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                _keys[i].tr,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 9.8,
+                                  fontWeight: i == index ? FontWeight.w800 : FontWeight.w500,
+                                  color: i == index ? activeFg : inactiveFg,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
-                      Row(children: [
-                        for (var i = 0; i < 4; i++)
-                          Expanded(
-                            child: Pressable(
-                              onTap: () => onTap(i),
-                              child: SizedBox(
-                                height: h,
-                                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                                  AnimatedSlide(
-                                    duration: const Duration(milliseconds: 380),
-                                    curve: Curves.easeOutBack,
-                                    offset: Offset(0, i == index ? -0.06 : 0),
-                                    child: AnimatedScale(
-                                      duration: const Duration(milliseconds: 420),
-                                      curve: Curves.easeOutBack,
-                                      scale: i == index ? 1.18 : 1,
-                                      child: Icon(_icons[i][i == index ? 1 : 0], size: 24, color: i == index ? Colors.white : Colors.white.o(0.72)),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  AnimatedDefaultTextStyle(
-                                    duration: const Duration(milliseconds: 250),
-                                    style: TextStyle(fontSize: 10.5, fontWeight: i == index ? FontWeight.w800 : FontWeight.w500, color: i == index ? Colors.white : Colors.white.o(0.66)),
-                                    child: Text(_keys[i].tr, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                  ),
-                                ]),
-                              ),
-                            ),
-                          ),
-                      ]),
-                    ]);
-                  }),
+                  ],
                 ),
-                ),
-              ),
-            ),
+              ]);
+            }),
           ),
-          const SizedBox(width: 12),
-          // Settings: its own round glass button, separated from the other destinations
-          Pressable(
-            onTap: () => onTap(4),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(36),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: GlassCfg.blur, sigmaY: GlassCfg.blur),
-                child: CustomPaint(
-                  foregroundPainter: const GlassRimPainter(36),
-                  child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 420),
-                  curve: Curves.easeOutCubic,
-                  width: h,
-                  height: h,
-                  decoration: _glass(36, active: settingsOn),
-                  child: Stack(alignment: Alignment.center, children: [
-                    _shine(30),
-                    Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      AnimatedRotation(
-                        turns: settingsOn ? 0.5 : 0,
-                        duration: const Duration(milliseconds: 700),
-                        curve: Curves.easeOutBack,
-                        child: Icon(Icons.settings_rounded, size: 26, color: settingsOn ? Colors.white : Colors.white.o(0.78)),
-                      ),
-                      const SizedBox(height: 2),
-                      Text('nav_settings'.tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, fontWeight: settingsOn ? FontWeight.w800 : FontWeight.w500, color: settingsOn ? Colors.white : Colors.white.o(0.66))),
-                    ]),
-                  ]),
-                ),
-                ),
-              ),
-            ),
-          ),
-        ]),
-      ),
+        );
+      },
     );
   }
 }
