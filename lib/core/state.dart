@@ -89,7 +89,7 @@ class AppState extends ChangeNotifier {
       lang = p.getString('lang') ?? 'en';
       glass = p.getDouble('glass') ?? 0.10;
       notifications = p.getBool('notifications') ?? true;
-      themeId = p.getString('themeId') ?? 'midnight';
+      themeId = p.getString('themeId') ?? 'obsidian';
       shellId = p.getString('shellId') ?? 'prism';
       liteMode = p.getBool('liteMode') ?? false;
       L10n.lang = lang;

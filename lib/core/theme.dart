@@ -47,16 +47,16 @@ enum ShellStyle { classic, prism, lite }
 
 class AppThemes {
   static const List<ThemePreset> all = [
-    ThemePreset(id: 'midnight', nameFa: 'نیمه‌شب مایع', nameEn: 'Liquid Midnight', bg: Color(0xFF04060C), bg2: Color(0xFF0B1220), primary: Color(0xFF168CFF), accent: Color(0xFF55DFFF), tertiary: Color(0xFF866BFF)),
-    ThemePreset(id: 'oled', nameFa: 'کربن OLED', nameEn: 'OLED Carbon', bg: Color(0xFF000000), bg2: Color(0xFF0A0A0D), primary: Color(0xFFFFFFFF), accent: Color(0xFFD1D5DB), tertiary: Color(0xFF6B7280)),
-    ThemePreset(id: 'prism_ice', nameFa: 'یخ پریزم', nameEn: 'Prism Ice', bg: Color(0xFFF3F6FC), bg2: Color(0xFFFFFFFF), primary: Color(0xFF2563EB), accent: Color(0xFF06B6D4), tertiary: Color(0xFF7C3AED), light: true),
+    ThemePreset(id: 'obsidian', nameFa: '۱. مینیمال ابسیدین', nameEn: '1. Obsidian Minimal', bg: Color(0xFF09090B), bg2: Color(0xFF141418), primary: Color(0xFFE4E4E7), accent: Color(0xFF93C5FD), tertiary: Color(0xFF71717A)),
+    ThemePreset(id: 'ios_light', nameFa: '۲. روشن شیشه‌ای (iOS)', nameEn: '2. iOS Clean Light', bg: Color(0xFFF4F6FA), bg2: Color(0xFFFFFFFF), primary: Color(0xFF007AFF), accent: Color(0xFF34C759), tertiary: Color(0xFF5856D6), light: true),
+    ThemePreset(id: 'bento', nameFa: '۳. Bento Grid مدرن', nameEn: '3. Bento Grid Pro', bg: Color(0xFF0E1015), bg2: Color(0xFF171B22), primary: Color(0xFF34D399), accent: Color(0xFF6EE7B7), tertiary: Color(0xFFE5E7EB)),
+    ThemePreset(id: 'nothing', nameFa: '۴. مونوکروم کاربنی', nameEn: '4. Monochrome Carbon', bg: Color(0xFF000000), bg2: Color(0xFF0D0D0D), primary: Color(0xFFFFFFFF), accent: Color(0xFFFF3B30), tertiary: Color(0xFF8E8E93)),
+    ThemePreset(id: 'sunset_warm', nameFa: '۵. نئون گرم (Arc)', nameEn: '5. Warm Arc Sunset', bg: Color(0xFF120F14), bg2: Color(0xFF1E1922), primary: Color(0xFFF59E0B), accent: Color(0xFFFDBA74), tertiary: Color(0xFFFDE68A)),
+    ThemePreset(id: 'midnight', nameFa: 'نیمه‌شب مایع (کلاسیک)', nameEn: 'Liquid Midnight', bg: Color(0xFF04060C), bg2: Color(0xFF0B1220), primary: Color(0xFF168CFF), accent: Color(0xFF55DFFF), tertiary: Color(0xFF866BFF)),
     ThemePreset(id: 'ocean', nameFa: 'اقیانوس شیشه‌ای', nameEn: 'Ocean Glass', bg: Color(0xFF03131E), bg2: Color(0xFF082334), primary: Color(0xFF0EA5E9), accent: Color(0xFF2DD4BF), tertiary: Color(0xFF38BDF8)),
     ThemePreset(id: 'emerald', nameFa: 'زمرد پالس', nameEn: 'Emerald Pulse', bg: Color(0xFF03140E), bg2: Color(0xFF08241A), primary: Color(0xFF10B981), accent: Color(0xFF34D399), tertiary: Color(0xFF22D3EE)),
-    ThemePreset(id: 'sunset', nameFa: 'غروب درخشان', nameEn: 'Sunset Glow', bg: Color(0xFF14070B), bg2: Color(0xFF240E16), primary: Color(0xFFF97316), accent: Color(0xFFFB7185), tertiary: Color(0xFFFACC15)),
     ThemePreset(id: 'violet', nameFa: 'بنفش رویال', nameEn: 'Royal Violet', bg: Color(0xFF0B0618), bg2: Color(0xFF160D2C), primary: Color(0xFF8B5CF6), accent: Color(0xFFC084FC), tertiary: Color(0xFF38BDF8)),
     ThemePreset(id: 'rose', nameFa: 'رز کوارتز', nameEn: 'Rose Quartz', bg: Color(0xFF14060E), bg2: Color(0xFF250D1A), primary: Color(0xFFEC4899), accent: Color(0xFFF472B6), tertiary: Color(0xFFA78BFA)),
-    ThemePreset(id: 'amber', nameFa: 'کهربا طلایی', nameEn: 'Amber Gold', bg: Color(0xFF120D04), bg2: Color(0xFF211808), primary: Color(0xFFF59E0B), accent: Color(0xFFFBBF24), tertiary: Color(0xFFFB7185)),
-    ThemePreset(id: 'slate', nameFa: 'سربی مونو', nameEn: 'Slate Mono', bg: Color(0xFF0B0E14), bg2: Color(0xFF141923), primary: Color(0xFF94A3B8), accent: Color(0xFFE2E8F0), tertiary: Color(0xFF64748B)),
   ];
 
   static ThemePreset byId(String id) {
