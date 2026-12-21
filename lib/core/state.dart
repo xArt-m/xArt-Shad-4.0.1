@@ -86,7 +86,7 @@ class AppState extends ChangeNotifier {
   Future<void> boot() async {
     try {
       final p = await SharedPreferences.getInstance();
-      lang = p.getString('lang') ?? 'fa';
+      lang = p.getString('lang') ?? 'en';
       glass = p.getDouble('glass') ?? 0.10;
       notifications = p.getBool('notifications') ?? true;
       themeId = p.getString('themeId') ?? 'midnight';

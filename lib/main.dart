@@ -1,14 +1,16 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'core/i18n.dart';
 import 'core/state.dart';
 import 'core/theme.dart';
 import 'pages/accounts.dart';
 import 'pages/contacts.dart';
 import 'pages/home.dart';
+import 'pages/license_gate.dart';
 import 'pages/messaging.dart';
+import 'pages/onboarding.dart';
 import 'pages/settings.dart';
 import 'widgets/island.dart';
 
@@ -74,8 +76,8 @@ class _SplashGate extends StatefulWidget {
 }
 
 class _SplashGateState extends State<_SplashGate> with SingleTickerProviderStateMixin {
-  bool _done = false;
-  late final AnimationController _ac = AnimationController(vsync: this, duration: const Duration(milliseconds: 950));
+  int _stage = 0; // 0 = splash, 1 = onboarding, 2 = license, 3 = shell
+  late final AnimationController _ac = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
   late final Animation<double> _scale = Tween<double>(begin: 0.72, end: 1.0).animate(CurvedAnimation(parent: _ac, curve: Curves.easeOutBack));
   late final Animation<double> _fade = CurvedAnimation(parent: _ac, curve: Curves.easeOutCubic);
 
@@ -83,8 +85,31 @@ class _SplashGateState extends State<_SplashGate> with SingleTickerProviderState
   void initState() {
     super.initState();
     _ac.forward();
-    Future<void>.delayed(const Duration(milliseconds: 1150), () {
-      if (mounted) setState(() => _done = true);
+    _decideNext();
+  }
+
+  Future<void> _decideNext() async {
+    bool onboarded = false;
+    bool licensed = false;
+    try {
+      final p = await SharedPreferences.getInstance();
+      onboarded = p.getBool('onboarding_done_v5') ?? false;
+      final tier = p.getString('active_license_tier') ?? '';
+      final expiry = p.getInt('active_license_expiry') ?? 0;
+      if (tier.isNotEmpty && (expiry == 0 || DateTime.now().millisecondsSinceEpoch < expiry)) {
+        licensed = true;
+      }
+    } catch (_) {}
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    if (!mounted) return;
+    setState(() {
+      if (!onboarded) {
+        _stage = 1;
+      } else if (!licensed) {
+        _stage = 2;
+      } else {
+        _stage = 3;
+      }
     });
   }
 
@@ -96,7 +121,13 @@ class _SplashGateState extends State<_SplashGate> with SingleTickerProviderState
 
   @override
   Widget build(BuildContext context) {
-    if (_done) return const Shell();
+    if (_stage == 1) {
+      return OnboardingPage(onDone: () => setState(() => _stage = 2));
+    }
+    if (_stage == 2) {
+      return LicenseGate(onActivated: () => setState(() => _stage = 3));
+    }
+    if (_stage == 3) return const Shell();
     return Scaffold(
       backgroundColor: Colors.black,
       body: Center(
