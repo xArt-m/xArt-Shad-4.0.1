@@ -11,6 +11,7 @@ import '../pages/reports.dart';
 import '../pages/settings.dart';
 import '../widgets/common.dart';
 import '../widgets/insights.dart';
+import '../widgets/island.dart';
 
 /// iOS Liquid Glass shell with pure black OLED canvas, subtle animated rain background,
 /// compact Dynamic Island pill, and thin floating glass dock.
@@ -46,43 +47,14 @@ class _ObsidianShellState extends State<ObsidianShell> {
             const SettingsPage(),
           ]),
         ),
-        // iOS Dynamic Island pill
+        // Switchable 3-mode iOS Dynamic Island (Connection ⇄ Accounts ⇄ Live Sending)
         SafeArea(
           bottom: false,
           child: Align(
             alignment: Alignment.topCenter,
             child: Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: ListenableBuilder(
-                listenable: app,
-                builder: (context, _) {
-                  final ok = app.connState == 'ok';
-                  final fail = app.connState == 'fail';
-                  final dot = app.jobRunning ? C.cyan : (ok ? const Color(0xFF34D399) : (fail ? const Color(0xFFFF453A) : const Color(0xFFFBBF24)));
-                  final text = app.jobRunning
-                      ? '${app.jobSent} / ${app.jobTotal}'
-                      : (ok ? 'Connected' : (fail ? 'Offline' : 'Connecting'));
-                  return GestureDetector(
-                    onTap: () => app.checkConnection(),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 280),
-                      curve: Curves.easeOutCubic,
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0A0A0C),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: Colors.white.o(0.16), width: 0.8),
-                        boxShadow: [BoxShadow(color: dot.o(0.22), blurRadius: 16, spreadRadius: -4)],
-                      ),
-                      child: Row(mainAxisSize: MainAxisSize.min, children: [
-                        Container(width: 7, height: 7, decoration: BoxDecoration(shape: BoxShape.circle, color: dot)),
-                        const SizedBox(width: 8),
-                        Text(text, style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700)),
-                      ]),
-                    ),
-                  );
-                },
-              ),
+              child: IslandBar(onAddAccount: () => _go(1)),
             ),
           ),
         ),

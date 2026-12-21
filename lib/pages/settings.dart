@@ -142,10 +142,73 @@ class _SettingsPageState extends State<SettingsPage> {
               ]),
               const SizedBox(height: 14),
               const Text('App Interface (iOS / Android)', style: TextStyle(fontWeight: FontWeight.w800)),
-              const SizedBox(height: 8),
-              Wrap(spacing: 8, children: [
-                ChipX(label: 'iOS (Liquid Glass)', selected: app.shellId != 'classic', onTap: () => app.setShell(ShellStyle.prism)),
-                ChipX(label: 'Android (Classic)', selected: app.shellId == 'classic', onTap: () => app.setShell(ShellStyle.classic)),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(
+                  child: Pressable(
+                    onTap: () => app.setShell(ShellStyle.prism),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 240),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(18),
+                        color: app.shellId != 'classic' ? Colors.white.o(0.12) : Colors.white.o(0.04),
+                        border: Border.all(
+                          color: app.shellId != 'classic' ? Colors.white : Colors.white.o(0.12),
+                          width: app.shellId != 'classic' ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Column(children: [
+                        Container(
+                          height: 62,
+                          decoration: BoxDecoration(
+                            color: Colors.black,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.white.o(0.18)),
+                          ),
+                          child: const Center(child: Icon(Icons.phone_iphone_rounded, color: Colors.white, size: 28)),
+                        ),
+                        const SizedBox(height: 8),
+                        const Text('iOS Liquid Glass', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+                        const SizedBox(height: 2),
+                        const Text('OLED Rain • Island', style: TextStyle(color: C.text2, fontSize: 10.5)),
+                      ]),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Pressable(
+                    onTap: () => app.setShell(ShellStyle.classic),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 240),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(18),
+                        color: app.shellId == 'classic' ? C.blue.o(0.20) : Colors.white.o(0.04),
+                        border: Border.all(
+                          color: app.shellId == 'classic' ? C.cyan : Colors.white.o(0.12),
+                          width: app.shellId == 'classic' ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Column(children: [
+                        Container(
+                          height: 62,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(colors: [Color(0xFF0A1428), Color(0xFF0F294A)]),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: C.cyan.o(0.35)),
+                          ),
+                          child: const Center(child: Icon(Icons.android_rounded, color: C.cyan, size: 28)),
+                        ),
+                        const SizedBox(height: 8),
+                        const Text('Android Classic', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+                        const SizedBox(height: 2),
+                        const Text('Aurora • FlClash Dock', style: TextStyle(color: C.text2, fontSize: 10.5)),
+                      ]),
+                    ),
+                  ),
+                ),
               ]),
               const SizedBox(height: 8),
               SwitchListTile(
