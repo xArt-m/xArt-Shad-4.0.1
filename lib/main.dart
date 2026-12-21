@@ -90,26 +90,14 @@ class _SplashGateState extends State<_SplashGate> with SingleTickerProviderState
 
   Future<void> _decideNext() async {
     bool onboarded = false;
-    bool licensed = false;
     try {
       final p = await SharedPreferences.getInstance();
       onboarded = p.getBool('onboarding_done_v5') ?? false;
-      final tier = p.getString('active_license_tier') ?? '';
-      final expiry = p.getInt('active_license_expiry') ?? 0;
-      if (tier.isNotEmpty && (expiry == 0 || DateTime.now().millisecondsSinceEpoch < expiry)) {
-        licensed = true;
-      }
     } catch (_) {}
     await Future<void>.delayed(const Duration(milliseconds: 1100));
     if (!mounted) return;
     setState(() {
-      if (!onboarded) {
-        _stage = 1;
-      } else if (!licensed) {
-        _stage = 2;
-      } else {
-        _stage = 3;
-      }
+      _stage = onboarded ? 3 : 1;
     });
   }
 
@@ -122,10 +110,7 @@ class _SplashGateState extends State<_SplashGate> with SingleTickerProviderState
   @override
   Widget build(BuildContext context) {
     if (_stage == 1) {
-      return OnboardingPage(onDone: () => setState(() => _stage = 2));
-    }
-    if (_stage == 2) {
-      return LicenseGate(onActivated: () => setState(() => _stage = 3));
+      return OnboardingPage(onDone: () => setState(() => _stage = 3));
     }
     if (_stage == 3) return const Shell();
     return Scaffold(
