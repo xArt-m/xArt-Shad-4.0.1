@@ -12,6 +12,7 @@ import 'pages/license_gate.dart';
 import 'pages/messaging.dart';
 import 'pages/onboarding.dart';
 import 'pages/settings.dart';
+import 'shells/obsidian_shell.dart';
 import 'widgets/island.dart';
 
 void main() {
@@ -112,7 +113,13 @@ class _SplashGateState extends State<_SplashGate> with SingleTickerProviderState
     if (_stage == 1) {
       return OnboardingPage(onDone: () => setState(() => _stage = 3));
     }
-    if (_stage == 3) return const Shell();
+    if (_stage == 3) {
+      return ValueListenableBuilder<ShellStyle>(
+        valueListenable: GlassCfg.shell,
+        builder: (context, style, _) =>
+            style == ShellStyle.classic ? const Shell() : const ObsidianShell(),
+      );
+    }
     return Scaffold(
       backgroundColor: Colors.black,
       body: Center(
