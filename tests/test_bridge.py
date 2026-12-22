@@ -23,11 +23,13 @@ class Shad:
     async def get_contacts(self):
         return {"users": [{"user_guid": "u0%d" % i, "first_name": "C%d" % i, "phone": "98912000%04d" % i,
                            "last_online": 1700000000 + i} for i in range(10)], "total": 10}
+    async def get_chats(self):
+        return {"chats": [{"chat_type": "private", "peer_user_guid": "u0%d" % i} for i in range(4)]}
     async def send_message(self, guid, text): pass
     def disconnect(self): return None
 mod.Shad = Shad; sys.modules["darkob"] = pkg; sys.modules["darkob.TheShad"] = mod
 
-from xart import bridge
+from xart import bridge, store
 d = tempfile.mkdtemp()
 bridge.init(d + "/home", d + "/data")
 def c(m, **a):
@@ -56,14 +58,29 @@ for _ in range(60):
     time.sleep(.1)
 assert st["status"] == "done", st
 assert len(c("get_contacts", account="a1", refresh=True)["data"]["users"]) == 10
-p = c("job_prepare", kind="announce", accounts=["a1"])["data"]
-assert p["total"] == 10
+chats = c("get_chats", account="a1")["data"]
+assert chats["private_chat_count"] == 4 and chats["chat_index_available"]
+p = c("job_prepare", kind="announce", accounts=["a1"], audience=["no_chat"])["data"]
+assert p["total"] == 6 and p["infos"][0]["existing_chat"] == 4 and p["infos"][0]["no_chat"] == 6
 assert c("job_start", token=p["token"])["ok"]
 for _ in range(200):
     s = c("job_status")["data"]
     if s["status"] not in ("running", "stopping"): break
     time.sleep(.2)
-assert s["status"] == "finished" and s["ok"] == 10, s
+assert s["status"] == "finished" and s["ok"] == 6, s
+# A normal pass selects the four people with a prior DM; cross-account overlaps are planned once.
+store.acc_set("a2", name="Second account")
+store.jsave("contacts_a2.json", {"at": "now", "users": c("get_contacts", account="a1")["data"]["users"]})
+p = c("job_prepare", kind="announce", accounts=["a1", "a2"])["data"]
+assert p["total"] == 4 and p["infos"][1]["duplicate_accounts"] == 4
+assert c("job_start", token=p["token"])["ok"]
+for _ in range(200):
+    s = c("job_status")["data"]
+    if s["status"] not in ("running", "stopping"): break
+    time.sleep(.2)
+assert s["status"] == "finished" and s["ok"] == 4, s
 assert c("job_prepare", kind="announce", accounts=["a1"])["data"]["total"] == 0
+# Recipient history is campaign-wide, not only tied to the account used to send it.
+assert c("job_prepare", kind="announce", accounts=["a2"])["data"]["total"] == 0
 assert c("login_begin", account="bad name", phone="1")["ok"] is False
 print("PYTHON SELF-TEST OK")

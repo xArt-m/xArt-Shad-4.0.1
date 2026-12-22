@@ -1,13 +1,12 @@
-import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
 
 class C {
-  static const bg = Color(0xFF04060C);
-  static const bg2 = Color(0xFF0B1220);
-  static const blue = Color(0xFF168CFF);
-  static const cyan = Color(0xFF55DFFF);
-  static const purple = Color(0xFF866BFF);
+  static const bg = Color(0xFF05070A);
+  static const bg2 = Color(0xFF10151C);
+  static const blue = Color(0xFF5C91D9);
+  static const cyan = Color(0xFFB9D9F5);
+  static const purple = Color(0xFF8493A8);
   static const text = Color(0xFFFFFFFF);
   static const text2 = Color(0xFFA7B2C5);
   static const ok = Color(0xFF35D49A);
@@ -23,7 +22,8 @@ extension Alpha on Color {
 class GlassCfg {
   static final ValueNotifier<double> level = ValueNotifier<double>(0.10); // surface opacity
   static double get fill => level.value;
-  static double get blur => 18 + level.value * 40;
+  // Keep blur modest: large backdrop filters are costly on mid-range phones.
+  static double get blur => 10 + level.value * 18;
 }
 
 ThemeData buildTheme() {
@@ -55,51 +55,32 @@ ThemeData buildTheme() {
   );
 }
 
-/// Near-black background with slowly drifting blue light (so the glass always has something live behind it).
-class AuroraBackground extends StatefulWidget {
+/// Static near-black aurora backdrop. Keeping it still avoids a permanently ticking
+/// full-screen animation and makes scrolling / navigation noticeably smoother.
+class AuroraBackground extends StatelessWidget {
   const AuroraBackground({super.key});
-  @override
-  State<AuroraBackground> createState() => _AuroraBackgroundState();
-}
-
-class _AuroraBackgroundState extends State<AuroraBackground> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 16))..repeat();
 
   @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(children: [
-      Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF050914), C.bg, Color(0xFF03050B)]),
+  Widget build(BuildContext context) => Stack(children: [
+        const Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF050914), C.bg, Color(0xFF03050B)]),
+            ),
+          ),
         ),
-      ),
-      RepaintBoundary(
-        child: AnimatedBuilder(
-          animation: _c,
-          builder: (context, _) {
-            final a = _c.value * 6.2831853;
-            return Stack(children: [
-              Positioned(top: -170 + 40 * math.sin(a), right: -120 + 30 * math.cos(a), child: _orb(400, C.blue.o(0.34))),
-              Positioned(top: 300 + 50 * math.cos(a), left: -200 + 40 * math.sin(a), child: _orb(400, C.purple.o(0.20))),
-              Positioned(bottom: 60 + 40 * math.sin(a + 2), right: -160 + 50 * math.cos(a + 1), child: _orb(360, C.cyan.o(0.16))),
-            ]);
-          },
-        ),
-      ),
-      const Positioned.fill(child: RepaintBoundary(child: CustomPaint(painter: _BeamPainter()))),
-    ]);
-  }
+        Positioned(top: -210, right: -145, child: _orb(410, C.blue.o(0.25))),
+        Positioned(top: 330, left: -230, child: _orb(430, C.purple.o(0.16))),
+        Positioned(bottom: 40, right: -190, child: _orb(380, C.cyan.o(0.12))),
+        const Positioned.fill(child: RepaintBoundary(child: CustomPaint(painter: _BeamPainter()))),
+      ]);
 
-  Widget _orb(double s, Color c) => Container(
-        width: s,
-        height: s,
-        decoration: BoxDecoration(shape: BoxShape.circle, gradient: RadialGradient(colors: [c, c.o(0)])),
+  static Widget _orb(double size, Color color) => RepaintBoundary(
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(shape: BoxShape.circle, gradient: RadialGradient(colors: [color, color.o(0)])),
+        ),
       );
 }
 
@@ -350,7 +331,7 @@ class PageScaffold extends StatelessWidget {
         Text(title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
         if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 3), child: Text(subtitle!, style: const TextStyle(color: C.text2, fontSize: 12.5))),
         const SizedBox(height: 14),
-        for (var i = 0; i < children.length; i++) FadeSlideIn(delay: Duration(milliseconds: 60 * (i > 9 ? 9 : i)), child: children[i]),
+        ...children,
       ],
     );
     if (onRefresh == null) return list;

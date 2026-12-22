@@ -481,6 +481,49 @@ def m_get_sessions(a):
     return {"sessions": run_async(go(), 60)}
 
 
+def _chat_rows(value):
+    """Return chat-like records from the varied list/dict shapes used by darkob."""
+    value = to_plain(value)
+    if isinstance(value, list):
+        return [x for x in value if isinstance(x, dict)]
+    if not isinstance(value, dict):
+        return []
+    for key in ("chats", "items", "data"):
+        rows = value.get(key)
+        if isinstance(rows, list):
+            return [x for x in rows if isinstance(x, dict)]
+        if isinstance(rows, dict):
+            nested = _chat_rows(rows)
+            if nested:
+                return nested
+    return []
+
+
+def _private_chat_index(chats, own_guid=""):
+    """Extract only explicit one-to-one peer ids; group/channel members are never treated as DMs."""
+    rows = _chat_rows(chats)
+    peers = set()
+    for row in rows:
+        kind = " ".join(str(row.get(k, "")) for k in ("type", "chat_type", "peer_type", "object_type")).lower()
+        if any(x in kind for x in ("group", "channel", "supergroup", "broadcast")):
+            continue
+        is_direct = any(x in kind for x in ("private", "user", "direct", "personal"))
+        peer = ""
+        # Prefer fields explicitly naming the other participant. Never infer a recipient from a group id.
+        for key in ("peer_user_guid", "peer_guid", "recipient_guid", "contact_guid", "participant_guid", "user_guid"):
+            val = row.get(key)
+            if isinstance(val, str) and val:
+                peer = val
+                break
+        if not peer and is_direct:
+            val = row.get("chat_guid") or row.get("guid")
+            if isinstance(val, str):
+                peer = val
+        if peer and peer != own_guid:
+            peers.add(peer)
+    return peers, bool(rows) or (isinstance(chats, dict) and any(isinstance(chats.get(k), list) for k in ("chats", "items", "data"))) or isinstance(chats, list)
+
+
 def m_get_chats(a):
     acc = _check_acc(a["account"])
 
@@ -489,7 +532,10 @@ def m_get_chats(a):
             c = await _get_client(acc)
             return to_plain(await c.get_chats())
 
-    return {"chats": run_async(go(), 120)}
+    chats = run_async(go(), 120)
+    peers, available = _private_chat_index(chats, _own_guid(acc))
+    store.jsave("chat_index_%s.json" % acc, {"at": now_s(), "available": available, "private_guids": sorted(peers), "count": len(_chat_rows(chats))})
+    return {"chats": chats, "private_chat_count": len(peers), "indexed_chats": len(_chat_rows(chats)), "chat_index_available": available}
 
 
 # ------------------------------------------------------------------ contacts
@@ -654,7 +700,42 @@ def _fill_slim(text, u, style):
     return out, ph
 
 
-def _build_plan_for(acc, kind, limit, audience_hashes, users):
+def _known_accounts():
+    names = set(store.acc_registry())
+    directory = sessions_dir()
+    if os.path.isdir(directory):
+        names.update(f[:-4] for f in os.listdir(directory) if f.endswith(".max"))
+    return names
+
+
+def _campaign_done(kind, campaign_hash, global_name):
+    done = store.read_set(global_name)
+    for account in _known_accounts():
+        files = store.sent_files(account) if kind == "announce" else store.ver_files(account)
+        for saved_hash, filename in files:
+            if saved_hash == campaign_hash:
+                done |= store.read_set(filename)
+    return done
+
+
+def _rebuild_global_campaign(kind, campaign_hash):
+    import re
+    if not isinstance(campaign_hash, str) or not re.fullmatch(r"[0-9a-f]{8}", campaign_hash):
+        raise ValueError("شناسه کمپین نامعتبر است")
+    prefix = "sent" if kind == "announce" else "ver"
+    recipients = set()
+    for account in _known_accounts():
+        files = store.sent_files(account) if kind == "announce" else store.ver_files(account)
+        for saved_hash, filename in files:
+            if saved_hash == campaign_hash:
+                recipients |= store.read_set(filename)
+    name = "global_%s_%s.txt" % (prefix, campaign_hash)
+    with open(store.p(name), "w", encoding="utf-8") as f:
+        for guid in sorted(recipients):
+            f.write(guid + "\n")
+
+
+def _build_plan_for(acc, kind, limit, audience_hashes, users, audience_modes=None, known_chat_guids=None):
     s = store.load_settings()
     ex = store.load_exclude()
     style = s["phone_fmt"]
@@ -664,25 +745,41 @@ def _build_plan_for(acc, kind, limit, audience_hashes, users):
     n_ex = len(targets) - len(kept)
     cap = int(s.get("max_per_run", 0) or 0)
     info = {"acc": acc, "contacts": len(active), "excluded": n_ex}
+    audience_modes = set(audience_modes or ())
+    if "no_chat" in audience_modes:
+        index = store.jload("chat_index_%s.json" % acc, None)
+        if known_chat_guids is not None:
+            with_chat = set(known_chat_guids)
+        else:
+            if not index or not index.get("available"):
+                raise RuntimeError("برای فیلتر «بدون گفت‌وگوی قبلی»، فهرست گفت‌وگوها در دسترس نیست؛ همگام‌سازی گفت‌وگوها را دوباره اجرا کنید.")
+            with_chat = set(index.get("private_guids", []))
+        info["existing_chat"] = sum(1 for u in kept if u.get("guid") in with_chat)
+        info["no_chat"] = len(kept) - info["existing_chat"]
+        kept = [u for u in kept if u.get("guid") not in with_chat]
 
     if kind == "announce":
         msg = store.load_msg()
         h = store.campaign_register(msg)
         done_file = store.sent_name(acc, msg)
-        done = store.read_set(done_file)
+        global_done_file = "global_sent_%s.txt" % h
+        done = _campaign_done(kind, h, global_done_file)
         todo = [u for u in kept if u["guid"] not in done]
         info.update(already=len(kept) - len(todo), remaining=len(todo), tag="matn=%s" % h, hash=h)
         text_for = lambda u: _fill_slim(msg, u, style)[0]
     else:
         tpl = store.load_tpl()
+        verification_hash = md5_8(tpl)
         done_file = store.ver_name(acc, tpl)
-        done = store.read_set(done_file)
+        global_done_file = "global_ver_%s.txt" % verification_hash
+        done = _campaign_done(kind, verification_hash, global_done_file)
         got = None
         if audience_hashes:
             got = set()
-            for h, f in store.sent_files(acc):
-                if h in audience_hashes or "all" in audience_hashes:
-                    got |= store.read_set(f)
+            for source_acc in _known_accounts():
+                for h, f in store.sent_files(source_acc):
+                    if h in audience_hashes or "all" in audience_hashes:
+                        got |= store.read_set(f)
         targets_v = [u for u in kept if (got is None or u["guid"] in got)]
         todo, nophone, asked = [], 0, 0
         for u in targets_v:
@@ -702,7 +799,7 @@ def _build_plan_for(acc, kind, limit, audience_hashes, users):
     todo = todo[:k]
     items = [(u["guid"], text_for(u)) for u in todo]
     info["this_run"] = len(items)
-    return {"acc": acc, "kind": kind, "items": items, "done_file": done_file,
+    return {"acc": acc, "kind": kind, "items": items, "done_file": done_file, "global_done_file": global_done_file,
             "tag": info.get("tag", ""), "names": [uname_slim(u) for u in todo], "info": info,
             "hash": info.get("hash")}
 
@@ -724,11 +821,37 @@ def m_job_prepare(a):
     if not accounts:
         raise ValueError("حداقل یک حساب انتخاب کنید.")
     plans, infos = [], []
+    planned_guids = set()
+    selected_audience = set(a.get("audience", []))
+    modes = selected_audience.intersection({"no_chat"})
+    hashes = selected_audience - modes
+    known_chat_guids = None
+    if "no_chat" in modes:
+        known_chat_guids = set()
+        for selected_acc in accounts:
+            index = store.jload("chat_index_%s.json" % selected_acc, None)
+            if not index or not index.get("available"):
+                raise RuntimeError("برای فیلتر «بدون گفت‌وگوی قبلی»، فهرست گفت‌وگوها در دسترس نیست؛ همگام‌سازی گفت‌وگوها را دوباره اجرا کنید.")
+            known_chat_guids.update(index.get("private_guids", []))
     for acc in accounts:
         c = store.jload("contacts_%s.json" % acc, None)
         if not c:
             raise RuntimeError("مخاطبین حساب %s هنوز همگام‌سازی نشده‌اند؛ ابتدا از صفحه مخاطبین بروزرسانی کنید." % acc)
-        plan = _build_plan_for(acc, kind, a.get("limit", 0), set(a.get("audience", [])), c["users"])
+        plan = _build_plan_for(acc, kind, a.get("limit", 0), hashes, c["users"], modes, known_chat_guids)
+        unique_items, unique_names = [], []
+        duplicate_accounts = 0
+        for name, item in zip(plan["names"], plan["items"]):
+            guid = item[0]
+            if guid in planned_guids:
+                duplicate_accounts += 1
+                continue
+            planned_guids.add(guid)
+            unique_names.append(name)
+            unique_items.append(item)
+        plan["names"], plan["items"] = unique_names, unique_items
+        plan["info"]["duplicate_accounts"] = duplicate_accounts
+        plan["info"]["this_run"] = len(unique_items)
+        plan["info"]["remaining"] = max(0, plan["info"].get("remaining", 0) - duplicate_accounts)
         plans.append(plan); infos.append(plan["info"])
     token = "p%d" % int(time.time() * 1000)
     _prepared.clear()
@@ -822,6 +945,7 @@ async def _run_send(job, client, plan, s):
         q.put_nowait(it)
     st = {"streak": 0, "slow": 1.0}
     sf = open(store.p(plan["done_file"]), "a", encoding="utf-8")
+    global_file = open(store.p(plan["global_done_file"]), "a", encoding="utf-8")
 
     async def worker():
         while not job.stop:
@@ -835,6 +959,7 @@ async def _run_send(job, client, plan, s):
                 st["streak"] = 0
                 st["slow"] = max(1.0, st["slow"] * 0.97)
                 sf.write(guid + "\n"); sf.flush()
+                global_file.write(guid + "\n"); global_file.flush()
                 _record(plan["acc"], plan["kind"], True)
             except Exception as e:
                 job.fail += 1
@@ -862,6 +987,7 @@ async def _run_send(job, client, plan, s):
         await asyncio.gather(*[worker() for _ in range(conc)])
     finally:
         sf.close()
+        global_file.close()
         job.add_log("حساب %s تمام شد" % plan["acc"])
 
 
@@ -932,12 +1058,17 @@ def m_campaigns(a):
     acc = _check_acc(a["account"])
     op = a.get("op", "list")
     if op == "delete_sent":
+        campaign_hash = a["hash"]
         for h, f in store.sent_files(acc):
-            if h == a["hash"]:
+            if h == campaign_hash:
                 os.remove(store.p(f))
+        _rebuild_global_campaign("announce", campaign_hash)
     elif op == "delete_ver":
-        for h, f in store.ver_files(acc):
+        hashes = [h for h, _ in store.ver_files(acc)]
+        for _, f in store.ver_files(acc):
             os.remove(store.p(f))
+        for h in hashes:
+            _rebuild_global_campaign("verify", h)
     return {"campaigns": store.account_campaigns(acc),
             "verify": [{"hash": h, "count": store.count_lines(f)} for h, f in store.ver_files(acc)]}
 
@@ -985,7 +1116,7 @@ def m_backup_create(a):
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(os.listdir(store.ROOT)):
             import re
-            if f in _BACKUP or re.match(r"^(sent|ver)_.+\.txt$", f):
+            if f in _BACKUP or re.match(r"^(?:(?:sent|ver)_.+|global_(?:sent|ver)_[0-9a-f]{8})\.txt$", f):
                 z.write(store.p(f), f); n += 1
     return {"files": n, "path": dest, "note": "نشست‌های ورود در بکاپ نیستند."}
 
@@ -997,7 +1128,7 @@ def m_backup_restore(a):
         for name in z.namelist():
             if "/" in name or "\\" in name or ".." in name:
                 continue
-            if name in _BACKUP or re.match(r"^(sent|ver)_.+\.txt$", name):
+            if name in _BACKUP or re.match(r"^(?:(?:sent|ver)_.+|global_(?:sent|ver)_[0-9a-f]{8})\.txt$", name):
                 with z.open(name) as src, open(store.p(name), "wb") as out:
                     out.write(src.read()); n += 1
     return {"files": n}

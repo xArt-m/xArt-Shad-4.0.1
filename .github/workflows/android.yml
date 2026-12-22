@@ -71,6 +71,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: xArt-Shad-4.1.1
+          name: xArt-Shad-4.2.0
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error

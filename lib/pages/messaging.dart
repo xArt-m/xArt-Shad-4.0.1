@@ -141,7 +141,8 @@ class SendPanel extends StatefulWidget {
 class _SendPanelState extends State<SendPanel> {
   final _limit = TextEditingController();
   final Set<String> _accs = {};
-  String audience = 'all';
+  String audience = 'prev';
+  String announceAudience = 'all';
   Map<String, dynamic>? texts;
   Map<String, dynamic>? settings;
   List<Map<String, dynamic>> camps = [];
@@ -190,9 +191,14 @@ class _SendPanelState extends State<SendPanel> {
     try {
       for (final a in _accs) {
         await Bridge.call('get_contacts', {'account': a, 'refresh': false});
+        if (!verify && announceAudience == 'no_chat') {
+          await Bridge.map('get_chats', {'account': a});
+        }
       }
       final lim = int.tryParse(_limit.text.trim()) ?? 0;
-      final aud = verify ? (audience == 'all' ? <String>[] : _campSel.toList()) : <String>[];
+      final aud = verify
+          ? (audience == 'all' ? <String>[] : _campSel.toList())
+          : (announceAudience == 'no_chat' ? <String>['no_chat'] : <String>[]);
       if (verify && audience == 'prev' && aud.isEmpty) aud.add('all');
       return await Bridge.map('job_prepare', {'kind': widget.kind, 'accounts': _accs.toList(), 'limit': lim, 'audience': aud});
     } on BridgeError catch (e) {
@@ -215,7 +221,11 @@ class _SendPanelState extends State<SendPanel> {
               Text('${i['acc']}', style: const TextStyle(fontWeight: FontWeight.w800)),
               const SizedBox(height: 4),
               Text('${'contacts'.tr}: ${i['contacts']}  •  ${'excluded'.tr}: ${i['excluded']}  •  ${'already'.tr}: ${i['already']}\n'
-                  '${'remaining'.tr}: ${i['remaining']}  •  ${'this_run'.tr}: ${i['this_run']}${i['nophone'] != null ? '  •  ${'nophone'.tr}: ${i['nophone']}' : ''}',
+                  '${'remaining'.tr}: ${i['remaining']}  •  ${'this_run'.tr}: ${i['this_run']}'
+                  '${i['existing_chat'] != null ? '  •  ${'has_chat'.tr}: ${i['existing_chat']}' : ''}'
+                  '${i['no_chat'] != null ? '  •  ${'no_chat'.tr}: ${i['no_chat']}' : ''}'
+                  '${(i['duplicate_accounts'] ?? 0) > 0 ? '  •  ${'duplicate_accounts'.tr}: ${i['duplicate_accounts']}' : ''}'
+                  '${i['nophone'] != null ? '  •  ${'nophone'.tr}: ${i['nophone']}' : ''}',
                   style: const TextStyle(color: C.text2, fontSize: 12.5, height: 1.5)),
             ]),
           ),
@@ -300,6 +310,17 @@ class _SendPanelState extends State<SendPanel> {
           ]),
           const SizedBox(height: 14),
           TextField(controller: _limit, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'limit'.tr, prefixIcon: const Icon(Icons.filter_list_rounded))),
+          if (!verify) ...[
+            const SizedBox(height: 14),
+            Text('smart_audience'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              ChipX(label: 'aud_all'.tr, selected: announceAudience == 'all', onTap: () => setState(() => announceAudience = 'all')),
+              ChipX(label: 'aud_no_chat'.tr, selected: announceAudience == 'no_chat', onTap: () => setState(() => announceAudience = 'no_chat')),
+            ]),
+            const SizedBox(height: 6),
+            Text('aud_no_chat_help'.tr, style: const TextStyle(color: C.text2, fontSize: 12, height: 1.4)),
+          ],
           if (verify) ...[
             const SizedBox(height: 14),
             Text('audience'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),

@@ -61,9 +61,8 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
   int tab = 0;
-  late final AnimationController _t = AnimationController(vsync: this, duration: const Duration(milliseconds: 480))..value = 1;
+  late final AnimationController _t = AnimationController(vsync: this, duration: const Duration(milliseconds: 220))..value = 1;
   late final Animation<double> _fade = CurvedAnimation(parent: _t, curve: Curves.easeOutCubic);
-  late final Animation<Offset> _slide = Tween<Offset>(begin: const Offset(0, 0.025), end: Offset.zero).animate(CurvedAnimation(parent: _t, curve: Curves.easeOutCubic));
 
   void go(int i) {
     if (i == tab) return;
@@ -87,16 +86,13 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
         const Positioned.fill(child: AuroraBackground()),
         FadeTransition(
           opacity: _fade,
-          child: SlideTransition(
-            position: _slide,
-            child: IndexedStack(index: tab, children: [
-              HomePage(onGo: go),
-              const AccountsPage(),
-              const ContactsPage(),
-              const MessagingPage(),
-              const SettingsPage(),
-            ]),
-          ),
+          child: IndexedStack(index: tab, children: [
+            HomePage(onGo: go),
+            const AccountsPage(),
+            const ContactsPage(),
+            const MessagingPage(),
+            const SettingsPage(),
+          ]),
         ),
         Positioned(
           top: top > 14 ? top - 12 : 2,

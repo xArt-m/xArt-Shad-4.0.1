@@ -95,16 +95,19 @@ class _SettingsPageState extends State<SettingsPage> {
       builder: (context, _) => PageScaffold(
         title: 'nav_settings'.tr,
         children: [
+          SectionTitle('language'.tr),
           Glass(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('language'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),
-              const SizedBox(height: 10),
               Wrap(spacing: 8, children: [
                 ChipX(label: 'فارسی', selected: app.lang == 'fa', onTap: () => app.setLang('fa')),
                 ChipX(label: 'English', selected: app.lang == 'en', onTap: () => app.setLang('en')),
                 ChipX(label: 'العربية', selected: app.lang == 'ar', onTap: () => app.setLang('ar')),
               ]),
-              const SizedBox(height: 16),
+            ]),
+          ),
+          SectionTitle('appearance'.tr),
+          Glass(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${'glass'.tr}  (${(app.glass * 100).round()}%)', style: const TextStyle(fontWeight: FontWeight.w800)),
               Slider(value: app.glass, min: 0.04, max: 0.30, activeColor: C.cyan, onChanged: (v) {
                 app.setGlass(v);
@@ -118,7 +121,13 @@ class _SettingsPageState extends State<SettingsPage> {
                 subtitle: Text('notif_sub'.tr, style: const TextStyle(color: C.text2, fontSize: 12)),
                 activeColor: C.cyan,
               ),
-              ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.dark_mode_rounded, color: C.purple), title: Text('dark'.tr), trailing: const Icon(Icons.check_circle, color: C.ok)),
+              const Divider(height: 20, color: Colors.white12),
+              Row(children: [
+                const Icon(Icons.dark_mode_rounded, color: C.purple, size: 20),
+                const SizedBox(width: 10),
+                Expanded(child: Text('dark'.tr, style: const TextStyle(fontSize: 13.5))),
+                Pill('active'.tr, color: C.ok, icon: Icons.check_rounded),
+              ]),
             ]),
           ),
           SectionTitle('send_settings'.tr),
@@ -195,7 +204,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.asset('assets/icon/logo.png', width: 52, height: 52)),
                 const SizedBox(width: 12),
                 const Expanded(child: Text('xArt Shad', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900))),
-                const Pill('4.1.1 (411)', color: C.cyan),
+                const Pill('4.2.0 (420)', color: C.cyan),
               ]),
               const SizedBox(height: 12),
               Text('about_text'.tr, style: const TextStyle(color: C.text2, height: 1.6, fontSize: 13)),
