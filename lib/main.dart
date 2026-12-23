@@ -162,7 +162,7 @@ class _SplashGateState extends State<_SplashGate> with SingleTickerProviderState
               ),
               const SizedBox(height: 4),
               Text(
-                'v5.0.1',
+                'v5.0.2',
                 style: TextStyle(color: Colors.white.o(0.55), fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 1.5),
               ),
             ]),

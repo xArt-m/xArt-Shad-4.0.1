@@ -1,7 +1,7 @@
 name: xart_shad
 description: xArt Shad - Shad client with real darkob integration
 publish_to: 'none'
-version: 5.0.1+501
+version: 5.0.2+502
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
