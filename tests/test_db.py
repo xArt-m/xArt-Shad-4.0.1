@@ -69,6 +69,14 @@ class TestShadDB(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(reason, "missing_valid_phone")
 
+    def test_batch_classify_fast_dedup(self):
+        self.db.record_send_result(self.acc, "u1", "main", "Hello Team", "sent", server_message_id="m1")
+        self.db.record_send_result(self.acc, "u2", "main", "Hello Team", "unknown", error="net")
+        r = self.db.batch_classify_for_message(self.acc, "main", "  hello   team ", ["u1", "u2", "u3"])
+        self.assertEqual(r["already_sent"], ["u1"])
+        self.assertEqual(r["unknown_delivery"], ["u2"])
+        self.assertEqual(r["eligible"], ["u3"])
+
     def test_dashboard_counts_and_scan_persistence(self):
         self.db.set_permission(self.acc, "u1", True)
         self.db.record_send_result(self.acc, "u1", "main", "Main", "sent", server_message_id="m1")

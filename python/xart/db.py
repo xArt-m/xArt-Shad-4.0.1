@@ -360,6 +360,69 @@ class ShadDB:
         )
         self.conn.commit()
 
+    def batch_classify_for_message(self, account, kind, body, guids):
+        """Ultra-fast single-query classification of contacts for a specific message body."""
+        h = content_hash(body)
+        res = {
+            "content_hash": h,
+            "already_sent": [],
+            "unknown_delivery": [],
+            "missing_main": [],
+            "missing_phone": [],
+            "eligible": [],
+        }
+        if not h or not guids:
+            return res
+
+        placeholders = ",".join("?" for _ in guids)
+        cur = self.conn.cursor()
+
+        # Fetch prior statuses for this exact message hash in one query
+        rows = cur.execute(
+            f"""
+            SELECT guid, status FROM message_history
+            WHERE account=? AND kind=? AND content_hash=? AND guid IN ({placeholders})
+            """,
+            [account, kind, h] + list(guids),
+        ).fetchall()
+        status_map = {}
+        for r in rows:
+            g, st = r["guid"], r["status"]
+            if status_map.get(g) != "sent":
+                status_map[g] = st
+
+        main_sent_set = set()
+        phone_map = {}
+        if kind == "verify":
+            mrows = cur.execute(
+                f"""
+                SELECT DISTINCT guid FROM message_history
+                WHERE account=? AND kind='main' AND status='sent' AND guid IN ({placeholders})
+                """,
+                [account] + list(guids),
+            ).fetchall()
+            main_sent_set = {r["guid"] for r in mrows}
+            prows = cur.execute(
+                f"SELECT guid, phone FROM contacts WHERE account=? AND guid IN ({placeholders})",
+                [account] + list(guids),
+            ).fetchall()
+            phone_map = {r["guid"]: (r["phone"] or "").strip() for r in prows}
+
+        for g in guids:
+            st = status_map.get(g)
+            if st == "sent":
+                res["already_sent"].append(g)
+            elif st == "unknown":
+                res["unknown_delivery"].append(g)
+            elif kind == "verify" and g not in main_sent_set:
+                res["missing_main"].append(g)
+            elif kind == "verify" and not phone_map.get(g):
+                res["missing_phone"].append(g)
+            else:
+                res["eligible"].append(g)
+
+        return res
+
     def get_dashboard_counts(self, account):
         cur = self.conn.cursor()
         total = cur.execute("SELECT COUNT(*) FROM contacts WHERE account=?", (account,)).fetchone()[0]
