@@ -817,6 +817,8 @@ async def _run_send(job, client, plan, s):
     pname, conc, delay = PROFILES[s["profile"]]
     streak_max = max(1, int(s["fail_streak"]))
     auto_slow = bool(s["auto_slow"])
+    db = _get_db()
+    db_kind = "verify" if plan.get("kind") == "verify" else "main"
     q = asyncio.Queue()
     for it in plan["items"]:
         q.put_nowait(it)
@@ -829,18 +831,48 @@ async def _run_send(job, client, plan, s):
                 guid, text = q.get_nowait()
             except asyncio.QueueEmpty:
                 return
+            # Cross-account Smart Duplicate Intelligence gate before EVERY send
             try:
-                await client.send_message(guid, text)
+                chk = db.batch_classify_cross_account(plan["acc"], db_kind, text, [str(guid)])
+                if chk["sent_by_current"] or chk["sent_by_other"] or chk["unknown"]:
+                    job.skip += 1
+                    job.processed += 1
+                    continue
+            except Exception:
+                pass
+            try:
+                resp = await client.send_message(guid, text)
+                msg_id = ""
+                if isinstance(resp, dict):
+                    msg_id = str(resp.get("message_id") or resp.get("id") or "")
                 job.ok += 1
                 st["streak"] = 0
                 st["slow"] = max(1.0, st["slow"] * 0.97)
                 sf.write(guid + "\n"); sf.flush()
                 _record(plan["acc"], plan["kind"], True)
+                try:
+                    db.record_send_result(plan["acc"], str(guid), db_kind, text, "sent", server_message_id=msg_id)
+                except Exception:
+                    pass
+            except asyncio.TimeoutError as e:
+                job.fail += 1
+                st["streak"] += 1
+                job.last_error = "Timeout: " + friendly_error(e)
+                _record(plan["acc"], plan["kind"], False, err=job.last_error)
+                try:
+                    db.record_send_result(plan["acc"], str(guid), db_kind, text, "unknown", error=job.last_error)
+                except Exception:
+                    pass
+                job.add_log("نامشخص (Timeout): " + job.last_error)
             except Exception as e:
                 job.fail += 1
                 st["streak"] += 1
                 job.last_error = friendly_error(e)
                 _record(plan["acc"], plan["kind"], False, err=job.last_error)
+                try:
+                    db.record_send_result(plan["acc"], str(guid), db_kind, text, "failed", error=job.last_error)
+                except Exception:
+                    pass
                 job.add_log("خطا: " + job.last_error)
                 if is_restriction(e):
                     job.stop = True
