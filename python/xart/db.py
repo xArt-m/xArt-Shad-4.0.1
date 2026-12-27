@@ -1,0 +1,383 @@
+"""SQLite persistence, deduplication, and state-machine engine for xArt Shad 5.0.2.
+
+Enforces database-level rules for:
+  * Normalized message content hashing (SHA-256)
+  * Strict deduplication across campaigns (never re-send identical delivered messages)
+  * Strict Phone Confirmation ordering (requires prior MAIN_SENT)
+  * Per-contact state machine:
+      MAIN_PENDING, MAIN_SENT, MAIN_FAILED,
+      CONFIRMATION_PENDING, CONFIRMATION_SENT, CONFIRMATION_FAILED,
+      CONFIRMED, UNKNOWN
+  * Consent / permission enforcement (opted_in == 1)
+  * Full Account Scanner result persistence
+"""
+
+import hashlib
+import os
+import re
+import sqlite3
+import time
+
+VALID_STATES = (
+    "MAIN_PENDING",
+    "MAIN_SENT",
+    "MAIN_FAILED",
+    "CONFIRMATION_PENDING",
+    "CONFIRMATION_SENT",
+    "CONFIRMATION_FAILED",
+    "CONFIRMED",
+    "UNKNOWN",
+)
+
+_WS_RE = re.compile(r"\s+")
+
+
+def normalize_text(text):
+    return _WS_RE.sub(" ", (text or "").strip().lower())
+
+
+def content_hash(text):
+    norm = normalize_text(text)
+    if not norm:
+        return ""
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()
+
+
+def _now():
+    return int(time.time())
+
+
+class ShadDB:
+    def __init__(self, path):
+        self.path = path
+        if path != ":memory:":
+            parent = os.path.dirname(os.path.abspath(path))
+            if parent and not os.path.exists(parent):
+                os.makedirs(parent, exist_ok=True)
+        self.conn = sqlite3.connect(path, check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self._init_schema()
+
+    def close(self):
+        try:
+            self.conn.close()
+        except Exception:
+            pass
+
+    def _init_schema(self):
+        cur = self.conn.cursor()
+        cur.executescript(
+            """
+            PRAGMA journal_mode=WAL;
+            PRAGMA foreign_keys=ON;
+
+            CREATE TABLE IF NOT EXISTS contacts (
+                account TEXT NOT NULL,
+                guid TEXT NOT NULL,
+                display_name TEXT DEFAULT '',
+                phone TEXT DEFAULT '',
+                username TEXT DEFAULT '',
+                last_online INTEGER DEFAULT 0,
+                state TEXT DEFAULT 'UNKNOWN',
+                updated_at INTEGER DEFAULT 0,
+                PRIMARY KEY (account, guid)
+            );
+
+            CREATE TABLE IF NOT EXISTS contact_permissions (
+                account TEXT NOT NULL,
+                guid TEXT NOT NULL,
+                opted_in INTEGER NOT NULL DEFAULT 0,
+                source TEXT DEFAULT '',
+                updated_at INTEGER DEFAULT 0,
+                PRIMARY KEY (account, guid)
+            );
+
+            CREATE TABLE IF NOT EXISTS message_templates (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL, -- 'main' | 'verify'
+                name TEXT NOT NULL,
+                body TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS campaigns (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account TEXT NOT NULL,
+                kind TEXT NOT NULL, -- 'main' | 'verify'
+                name TEXT NOT NULL,
+                body TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'draft', -- draft|running|paused|completed|cancelled
+                eligible_count INTEGER DEFAULT 0,
+                sent_count INTEGER DEFAULT 0,
+                failed_count INTEGER DEFAULT 0,
+                skipped_duplicate_count INTEGER DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS campaign_recipients (
+                campaign_id INTEGER NOT NULL,
+                guid TEXT NOT NULL,
+                status TEXT NOT NULL, -- queued|sent|failed|skipped_duplicate|skipped_order|skipped_permission|unknown
+                reason TEXT DEFAULT '',
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (campaign_id, guid),
+                FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS message_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account TEXT NOT NULL,
+                guid TEXT NOT NULL,
+                campaign_id INTEGER,
+                kind TEXT NOT NULL, -- 'main' | 'verify'
+                content_hash TEXT NOT NULL,
+                body TEXT NOT NULL,
+                status TEXT NOT NULL, -- 'sent' | 'failed' | 'unknown'
+                server_message_id TEXT DEFAULT '',
+                error TEXT DEFAULT '',
+                created_at INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_msg_dedup
+                ON message_history (account, guid, kind, content_hash, status);
+
+            CREATE TABLE IF NOT EXISTS delivery_receipts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account TEXT NOT NULL,
+                guid TEXT NOT NULL,
+                server_message_id TEXT NOT NULL,
+                delivered_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS phone_confirmations (
+                account TEXT NOT NULL,
+                guid TEXT NOT NULL,
+                phone TEXT NOT NULL,
+                status TEXT NOT NULL, -- CONFIRMATION_PENDING|CONFIRMATION_SENT|CONFIRMATION_FAILED|CONFIRMED
+                response_text TEXT DEFAULT '',
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (account, guid)
+            );
+
+            CREATE TABLE IF NOT EXISTS scan_results (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account TEXT NOT NULL,
+                scanned_count INTEGER NOT NULL,
+                total_count INTEGER NOT NULL,
+                error_count INTEGER NOT NULL DEFAULT 0,
+                duplicate_count INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL, -- running|paused|completed|failed
+                summary_json TEXT NOT NULL,
+                started_at INTEGER NOT NULL,
+                finished_at INTEGER DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS error_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account TEXT DEFAULT '',
+                context TEXT NOT NULL,
+                message TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            """
+        )
+        self.conn.commit()
+
+    # ------------------------------------------------------------ contacts
+    def upsert_contact(self, account, guid, display_name="", phone="", username="", last_online=0, state=None):
+        now = _now()
+        cur = self.conn.cursor()
+        row = cur.execute(
+            "SELECT state FROM contacts WHERE account=? AND guid=?",
+            (account, guid),
+        ).fetchone()
+        new_state = state if state in VALID_STATES else (row["state"] if row else "UNKNOWN")
+        cur.execute(
+            """
+            INSERT INTO contacts (account, guid, display_name, phone, username, last_online, state, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(account, guid) DO UPDATE SET
+                display_name=excluded.display_name,
+                phone=excluded.phone,
+                username=excluded.username,
+                last_online=excluded.last_online,
+                state=excluded.state,
+                updated_at=excluded.updated_at
+            """,
+            (account, guid, display_name, phone, username, int(last_online or 0), new_state, now),
+        )
+        self.conn.commit()
+
+    def set_permission(self, account, guid, opted_in, source="manual"):
+        now = _now()
+        self.conn.execute(
+            """
+            INSERT INTO contact_permissions (account, guid, opted_in, source, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(account, guid) DO UPDATE SET
+                opted_in=excluded.opted_in,
+                source=excluded.source,
+                updated_at=excluded.updated_at
+            """,
+            (account, guid, 1 if opted_in else 0, source, now),
+        )
+        self.conn.commit()
+
+    def is_opted_in(self, account, guid):
+        row = self.conn.execute(
+            "SELECT opted_in FROM contact_permissions WHERE account=? AND guid=?",
+            (account, guid),
+        ).fetchone()
+        return bool(row and row["opted_in"] == 1)
+
+    def get_contact_state(self, account, guid):
+        row = self.conn.execute(
+            "SELECT state FROM contacts WHERE account=? AND guid=?",
+            (account, guid),
+        ).fetchone()
+        return row["state"] if row else "UNKNOWN"
+
+    def set_contact_state(self, account, guid, state):
+        if state not in VALID_STATES:
+            raise ValueError(f"Invalid state: {state}")
+        now = _now()
+        self.conn.execute(
+            "UPDATE contacts SET state=?, updated_at=? WHERE account=? AND guid=?",
+            (state, now, account, guid),
+        )
+        self.conn.commit()
+
+    # ------------------------------------------------------------ eligibility & dedup
+    def has_sent_message(self, account, guid, kind, msg_hash):
+        row = self.conn.execute(
+            """
+            SELECT 1 FROM message_history
+            WHERE account=? AND guid=? AND kind=? AND content_hash=? AND status='sent'
+            LIMIT 1
+            """,
+            (account, guid, kind, msg_hash),
+        ).fetchone()
+        return row is not None
+
+    def has_unknown_message(self, account, guid, kind, msg_hash):
+        row = self.conn.execute(
+            """
+            SELECT 1 FROM message_history
+            WHERE account=? AND guid=? AND kind=? AND content_hash=? AND status='unknown'
+            LIMIT 1
+            """,
+            (account, guid, kind, msg_hash),
+        ).fetchone()
+        return row is not None
+
+    def has_received_main(self, account, guid):
+        row = self.conn.execute(
+            """
+            SELECT 1 FROM message_history
+            WHERE account=? AND guid=? AND kind='main' AND status='sent'
+            LIMIT 1
+            """,
+            (account, guid),
+        ).fetchone()
+        return row is not None
+
+    def check_send_eligibility(self, account, guid, kind, body):
+        """Returns (eligible: bool, reason: str)."""
+        if not self.is_opted_in(account, guid):
+            return False, "skipped_permission"
+
+        h = content_hash(body)
+        if not h:
+            return False, "empty_message"
+
+        if self.has_sent_message(account, guid, kind, h):
+            return False, "skipped_duplicate"
+
+        if self.has_unknown_message(account, guid, kind, h):
+            return False, "unknown_previous_delivery"
+
+        if kind == "verify":
+            if not self.has_received_main(account, guid):
+                return False, "skipped_order_main_required"
+            row = self.conn.execute(
+                "SELECT phone FROM contacts WHERE account=? AND guid=?",
+                (account, guid),
+            ).fetchone()
+            if not row or not (row["phone"] or "").strip():
+                return False, "missing_valid_phone"
+
+        return True, "ok"
+
+    def record_send_result(self, account, guid, kind, body, status, server_message_id="", error="", campaign_id=None):
+        """Records a real send attempt and updates the contact state machine atomically."""
+        if status not in ("sent", "failed", "unknown"):
+            raise ValueError(f"Invalid send status: {status}")
+        now = _now()
+        h = content_hash(body)
+        cur = self.conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO message_history (account, guid, campaign_id, kind, content_hash, body, status, server_message_id, error, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (account, guid, campaign_id, kind, h, body, status, str(server_message_id or ""), str(error or ""), now),
+        )
+        if status == "sent" and server_message_id:
+            cur.execute(
+                "INSERT INTO delivery_receipts (account, guid, server_message_id, delivered_at) VALUES (?, ?, ?, ?)",
+                (account, guid, str(server_message_id), now),
+            )
+        # Update contact state machine
+        if kind == "main":
+            new_state = "MAIN_SENT" if status == "sent" else ("MAIN_FAILED" if status == "failed" else "UNKNOWN")
+        else:
+            new_state = "CONFIRMATION_SENT" if status == "sent" else ("CONFIRMATION_FAILED" if status == "failed" else "UNKNOWN")
+        cur.execute(
+            "UPDATE contacts SET state=?, updated_at=? WHERE account=? AND guid=?",
+            (new_state, now, account, guid),
+        )
+        if error:
+            cur.execute(
+                "INSERT INTO error_logs (account, context, message, created_at) VALUES (?, ?, ?, ?)",
+                (account, f"send:{kind}", str(error), now),
+            )
+        self.conn.commit()
+        return new_state
+
+    def record_scan(self, account, scanned_count, total_count, error_count, duplicate_count, status, summary_json):
+        now = _now()
+        finished = now if status in ("completed", "failed") else 0
+        self.conn.execute(
+            """
+            INSERT INTO scan_results (account, scanned_count, total_count, error_count, duplicate_count, status, summary_json, started_at, finished_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (account, int(scanned_count), int(total_count), int(error_count), int(duplicate_count), status, summary_json, now, finished),
+        )
+        self.conn.commit()
+
+    def get_dashboard_counts(self, account):
+        cur = self.conn.cursor()
+        total = cur.execute("SELECT COUNT(*) FROM contacts WHERE account=?", (account,)).fetchone()[0]
+        permitted = cur.execute("SELECT COUNT(*) FROM contact_permissions WHERE account=? AND opted_in=1", (account,)).fetchone()[0]
+        main_sent = cur.execute("SELECT COUNT(DISTINCT guid) FROM message_history WHERE account=? AND kind='main' AND status='sent'", (account,)).fetchone()[0]
+        verify_sent = cur.execute("SELECT COUNT(DISTINCT guid) FROM message_history WHERE account=? AND kind='verify' AND status='sent'", (account,)).fetchone()[0]
+        failed = cur.execute("SELECT COUNT(*) FROM message_history WHERE account=? AND status='failed'", (account,)).fetchone()[0]
+        unknown = cur.execute("SELECT COUNT(*) FROM contacts WHERE account=? AND state='UNKNOWN'", (account,)).fetchone()[0]
+        last_scan = cur.execute(
+            "SELECT scanned_count, total_count, status, finished_at FROM scan_results WHERE account=? ORDER BY id DESC LIMIT 1",
+            (account,),
+        ).fetchone()
+        return {
+            "total_contacts": total,
+            "permitted_contacts": permitted,
+            "main_sent": main_sent,
+            "verify_sent": verify_sent,
+            "failed_messages": failed,
+            "unknown_contacts": unknown,
+            "last_scan": dict(last_scan) if last_scan else None,
+        }
