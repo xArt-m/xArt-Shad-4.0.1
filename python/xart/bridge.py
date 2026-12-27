@@ -1189,6 +1189,14 @@ def m_db_record_send(a):
     return {"state": state}
 
 
+def m_db_cross_account_stats(a):
+    acc = a.get("account") or ""
+    kind = str(a.get("kind") or "main")
+    body = str(a.get("body") or "")
+    guids = [str(g) for g in (a.get("guids") or []) if g]
+    return _get_db().batch_classify_cross_account(acc, kind, body, guids)
+
+
 def m_db_batch_classify(a):
     acc = a.get("account") or ""
     kind = str(a.get("kind") or "main")

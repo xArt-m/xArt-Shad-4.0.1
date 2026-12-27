@@ -69,6 +69,28 @@ class TestShadDB(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(reason, "missing_valid_phone")
 
+    def test_persian_arabic_zwnj_and_cross_account(self):
+        # Arabic Yeh/Kaf + ZWNJ must normalize identically to Persian Yeh/Kaf + space
+        self.assertEqual(
+            content_hash("سلام\u200cوقت بخير كمال"),
+            content_hash("سلام وقت بخیر کمال"),
+        )
+        # Sent from acc1 to u1, sent from acc2 to u2, failed on u3, unknown on u4
+        self.db.record_send_result("acc1", "u1", "main", "سلام وقت بخیر", "sent", server_message_id="m1")
+        self.db.record_send_result("acc2", "u2", "main", "سلام\u200cوقت بخير", "sent", server_message_id="m2")
+        self.db.record_send_result("acc1", "u3", "main", "سلام وقت بخیر", "failed", error="rate limit")
+        self.db.record_send_result("acc1", "u4", "main", "سلام وقت بخیر", "unknown", error="timeout")
+
+        r = self.db.batch_classify_cross_account("acc1", "main", "سلام وقت بخیر", ["u1", "u2", "u3", "u4", "u5"])
+        self.assertEqual(r["sent_by_current"], ["u1"])
+        self.assertEqual(len(r["sent_by_other"]), 1)
+        self.assertEqual(r["sent_by_other"][0]["guid"], "u2")
+        self.assertEqual(r["sent_by_other"][0]["account"], "acc2")
+        self.assertEqual(r["failed"], ["u3"])
+        self.assertEqual(r["unknown"], ["u4"])
+        self.assertEqual(r["eligible"], ["u5"])
+        self.assertGreaterEqual(r["elapsed_ms"], 0.0)
+
     def test_batch_classify_fast_dedup(self):
         self.db.record_send_result(self.acc, "u1", "main", "Hello Team", "sent", server_message_id="m1")
         self.db.record_send_result(self.acc, "u2", "main", "Hello Team", "unknown", error="net")

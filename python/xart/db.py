@@ -30,10 +30,19 @@ VALID_STATES = (
 )
 
 _WS_RE = re.compile(r"\s+")
+_AR_FA_MAP = str.maketrans({
+    "\u064a": "\u06cc",  # Arabic Yeh -> Persian Yeh
+    "\u0643": "\u06a9",  # Arabic Kaf -> Persian Kaf
+    "\u0629": "\u0647",  # Teh Marbuta -> Heh
+    "\u200c": " ",       # Zero-width non-joiner (نیم‌فاصله) -> space
+    "\u200f": "",        # RLM
+    "\u200e": "",        # LRM
+})
 
 
 def normalize_text(text):
-    return _WS_RE.sub(" ", (text or "").strip().lower())
+    t = (text or "").translate(_AR_FA_MAP)
+    return _WS_RE.sub(" ", t.strip().lower())
 
 
 def content_hash(text):
@@ -359,6 +368,59 @@ class ShadDB:
             (account, int(scanned_count), int(total_count), int(error_count), int(duplicate_count), status, summary_json, now, finished),
         )
         self.conn.commit()
+
+    def batch_classify_cross_account(self, current_account, kind, body, guids):
+        """Cross-account Smart Duplicate Intelligence in one fast indexed SQLite query."""
+        t0 = time.perf_counter()
+        h = content_hash(body)
+        res = {
+            "content_hash": h,
+            "sent_by_current": [],
+            "sent_by_other": [],  # list of {"guid": g, "account": acc, "created_at": ts}
+            "failed": [],
+            "unknown": [],
+            "eligible": [],
+            "elapsed_ms": 0.0,
+        }
+        if not h or not guids:
+            res["elapsed_ms"] = round((time.perf_counter() - t0) * 1000.0, 3)
+            return res
+
+        placeholders = ",".join("?" for _ in guids)
+        rows = self.conn.execute(
+            f"""
+            SELECT guid, account, status, created_at FROM message_history
+            WHERE kind=? AND content_hash=? AND guid IN ({placeholders})
+            ORDER BY created_at DESC
+            """,
+            [kind, h] + list(guids),
+        ).fetchall()
+
+        best = {}
+        for r in rows:
+            g = r["guid"]
+            cur_st = best[g]["status"] if g in best else None
+            if cur_st == "sent":
+                continue
+            if r["status"] == "sent" or cur_st is None or (cur_st == "failed" and r["status"] == "unknown"):
+                best[g] = {"account": r["account"], "status": r["status"], "created_at": r["created_at"]}
+
+        for g in guids:
+            info = best.get(g)
+            if not info:
+                res["eligible"].append(g)
+            elif info["status"] == "sent":
+                if info["account"] == current_account:
+                    res["sent_by_current"].append(g)
+                else:
+                    res["sent_by_other"].append({"guid": g, "account": info["account"], "created_at": info["created_at"]})
+            elif info["status"] == "unknown":
+                res["unknown"].append(g)
+            else:
+                res["failed"].append(g)
+
+        res["elapsed_ms"] = round((time.perf_counter() - t0) * 1000.0, 3)
+        return res
 
     def batch_classify_for_message(self, account, kind, body, guids):
         """Ultra-fast single-query classification of contacts for a specific message body."""
