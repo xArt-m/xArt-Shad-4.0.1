@@ -285,9 +285,9 @@ class ShadDB:
         ).fetchone()
         return row is not None
 
-    def check_send_eligibility(self, account, guid, kind, body):
+    def check_send_eligibility(self, account, guid, kind, body, require_permission=False):
         """Returns (eligible: bool, reason: str)."""
-        if not self.is_opted_in(account, guid):
+        if require_permission and not self.is_opted_in(account, guid):
             return False, "skipped_permission"
 
         h = content_hash(body)

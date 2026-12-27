@@ -21,11 +21,16 @@ class TestShadDB(unittest.TestCase):
         self.assertEqual(content_hash("Hello   World"), content_hash("hello world\n"))
 
     def test_permission_required(self):
+        # Default does not block when user manually confirms recipients
         ok, reason = self.db.check_send_eligibility(self.acc, "u1", "main", "Hello")
+        self.assertTrue(ok)
+        self.assertEqual(reason, "ok")
+        # Explicit opt-in flag still supported
+        ok, reason = self.db.check_send_eligibility(self.acc, "u1", "main", "Hello", require_permission=True)
         self.assertFalse(ok)
         self.assertEqual(reason, "skipped_permission")
         self.db.set_permission(self.acc, "u1", True)
-        ok, reason = self.db.check_send_eligibility(self.acc, "u1", "main", "Hello")
+        ok, reason = self.db.check_send_eligibility(self.acc, "u1", "main", "Hello", require_permission=True)
         self.assertTrue(ok)
         self.assertEqual(reason, "ok")
 
