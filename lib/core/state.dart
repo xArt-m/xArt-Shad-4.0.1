@@ -31,6 +31,9 @@ class AppState extends ChangeNotifier {
   String lang = 'fa';
   double glass = 0.10;
   bool notifications = true;
+  String themeId = 'midnight';
+  String shellId = 'prism';
+  bool liteMode = false;
 
   // ---- accounts
   bool booting = true;
@@ -62,17 +65,39 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  bool get jobRunning => job != null && (job!['status'] == 'running' || job!['status'] == 'stopping');
+  bool get jobRunning => job != null && (job?['status'] == 'running' || job?['status'] == 'stopping');
+  int _jobInt(String key) {
+    final v = job?[key];
+    if (v is int) return v;
+    if (v is num) return v.toInt();
+    return int.tryParse('${v ?? ''}') ?? 0;
+  }
+  int get jobSent => _jobInt('ok');
+  int get jobFail => _jobInt('fail');
+  int get jobSkip => _jobInt('skip');
+  int get jobTotal => _jobInt('total');
+  int get jobProcessed {
+    final p = job?['processed'];
+    if (p is int) return p;
+    if (p is num) return p.toInt();
+    return int.tryParse('${p ?? ''}') ?? (jobSent + jobFail + jobSkip);
+  }
 
   Future<void> boot() async {
     try {
       final p = await SharedPreferences.getInstance();
-      lang = p.getString('lang') ?? 'fa';
+      lang = p.getString('lang') ?? 'en';
       glass = p.getDouble('glass') ?? 0.10;
       notifications = p.getBool('notifications') ?? true;
+      themeId = p.getString('themeId') ?? 'obsidian';
+      shellId = p.getString('shellId') ?? 'prism';
+      liteMode = p.getBool('liteMode') ?? false;
       L10n.lang = lang;
       langN.value = lang;
       GlassCfg.level.value = glass;
+      GlassCfg.themeId.value = themeId;
+      GlassCfg.shell.value = shellId == 'classic' ? ShellStyle.classic : (shellId == 'lite' ? ShellStyle.lite : ShellStyle.prism);
+      GlassCfg.liteMode.value = liteMode;
     } catch (_) {}
     notifyListeners();
     await refreshAccounts();
@@ -100,6 +125,27 @@ class AppState extends ChangeNotifier {
   Future<void> setNotifications(bool v) async {
     notifications = v;
     (await SharedPreferences.getInstance()).setBool('notifications', v);
+    notifyListeners();
+  }
+
+  Future<void> setTheme(String id) async {
+    themeId = id;
+    GlassCfg.themeId.value = id;
+    (await SharedPreferences.getInstance()).setString('themeId', id);
+    notifyListeners();
+  }
+
+  Future<void> setShell(ShellStyle style) async {
+    shellId = style.name;
+    GlassCfg.shell.value = style;
+    (await SharedPreferences.getInstance()).setString('shellId', style.name);
+    notifyListeners();
+  }
+
+  Future<void> setLiteMode(bool v) async {
+    liteMode = v;
+    GlassCfg.liteMode.value = v;
+    (await SharedPreferences.getInstance()).setBool('liteMode', v);
     notifyListeners();
   }
 
@@ -222,7 +268,7 @@ class AppState extends ChangeNotifier {
   // ---------------- job polling
   void watchJob() {
     _poll?.cancel();
-    _poll = Timer.periodic(const Duration(milliseconds: 1200), (_) => _tick());
+    _poll = Timer.periodic(const Duration(milliseconds: 2500), (_) => _tick());
     _tick();
   }
 

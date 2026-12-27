@@ -118,6 +118,107 @@ class _SettingsPageState extends State<SettingsPage> {
                 subtitle: Text('notif_sub'.tr, style: const TextStyle(color: C.text2, fontSize: 12)),
                 activeColor: C.cyan,
               ),
+              const SizedBox(height: 12),
+              const Text('تم ظاهری (۱۰ تم)', style: TextStyle(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final t in AppThemes.all)
+                  Pressable(
+                    onTap: () => app.setTheme(t.id),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(14),
+                        color: app.themeId == t.id ? t.primary.o(0.26) : Colors.white.o(0.06),
+                        border: Border.all(color: app.themeId == t.id ? t.accent : Colors.white.o(0.14), width: app.themeId == t.id ? 1.5 : 1),
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Container(width: 12, height: 12, decoration: BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [t.primary, t.accent]))),
+                        const SizedBox(width: 6),
+                        Text(app.lang == 'en' ? t.nameEn : t.nameFa, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                      ]),
+                    ),
+                  ),
+              ]),
+              const SizedBox(height: 14),
+              const Text('App Interface (iOS / Android)', style: TextStyle(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(
+                  child: Pressable(
+                    onTap: () => app.setShell(ShellStyle.prism),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 240),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(18),
+                        color: app.shellId != 'classic' ? Colors.white.o(0.12) : Colors.white.o(0.04),
+                        border: Border.all(
+                          color: app.shellId != 'classic' ? Colors.white : Colors.white.o(0.12),
+                          width: app.shellId != 'classic' ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Column(children: [
+                        Container(
+                          height: 62,
+                          decoration: BoxDecoration(
+                            color: Colors.black,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.white.o(0.18)),
+                          ),
+                          child: const Center(child: Icon(Icons.phone_iphone_rounded, color: Colors.white, size: 28)),
+                        ),
+                        const SizedBox(height: 8),
+                        const Text('iOS Liquid Glass', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+                        const SizedBox(height: 2),
+                        const Text('OLED Rain • Island', style: TextStyle(color: C.text2, fontSize: 10.5)),
+                      ]),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Pressable(
+                    onTap: () => app.setShell(ShellStyle.classic),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 240),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(18),
+                        color: app.shellId == 'classic' ? C.blue.o(0.20) : Colors.white.o(0.04),
+                        border: Border.all(
+                          color: app.shellId == 'classic' ? C.cyan : Colors.white.o(0.12),
+                          width: app.shellId == 'classic' ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Column(children: [
+                        Container(
+                          height: 62,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(colors: [Color(0xFF0A1428), Color(0xFF0F294A)]),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: C.cyan.o(0.35)),
+                          ),
+                          child: const Center(child: Icon(Icons.android_rounded, color: C.cyan, size: 28)),
+                        ),
+                        const SizedBox(height: 8),
+                        const Text('Android Classic', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+                        const SizedBox(height: 2),
+                        const Text('Aurora • FlClash Dock', style: TextStyle(color: C.text2, fontSize: 10.5)),
+                      ]),
+                    ),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: app.liteMode,
+                onChanged: app.setLiteMode,
+                title: const Text('حالت سبک (گوشی‌های ضعیف)'),
+                subtitle: const Text('کاهش افکت بلور و انیمیشن پس‌زمینه برای اجرای روان و بدون لگ', style: TextStyle(color: C.text2, fontSize: 12)),
+                activeColor: C.cyan,
+              ),
               ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.dark_mode_rounded, color: C.purple), title: Text('dark'.tr), trailing: const Icon(Icons.check_circle, color: C.ok)),
             ]),
           ),

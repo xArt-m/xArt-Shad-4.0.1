@@ -817,6 +817,8 @@ async def _run_send(job, client, plan, s):
     pname, conc, delay = PROFILES[s["profile"]]
     streak_max = max(1, int(s["fail_streak"]))
     auto_slow = bool(s["auto_slow"])
+    db = _get_db()
+    db_kind = "verify" if plan.get("kind") == "verify" else "main"
     q = asyncio.Queue()
     for it in plan["items"]:
         q.put_nowait(it)
@@ -829,18 +831,48 @@ async def _run_send(job, client, plan, s):
                 guid, text = q.get_nowait()
             except asyncio.QueueEmpty:
                 return
+            # Cross-account Smart Duplicate Intelligence gate before EVERY send
             try:
-                await client.send_message(guid, text)
+                chk = db.batch_classify_cross_account(plan["acc"], db_kind, text, [str(guid)])
+                if chk["sent_by_current"] or chk["sent_by_other"] or chk["unknown"]:
+                    job.skip += 1
+                    job.processed += 1
+                    continue
+            except Exception:
+                pass
+            try:
+                resp = await client.send_message(guid, text)
+                msg_id = ""
+                if isinstance(resp, dict):
+                    msg_id = str(resp.get("message_id") or resp.get("id") or "")
                 job.ok += 1
                 st["streak"] = 0
                 st["slow"] = max(1.0, st["slow"] * 0.97)
                 sf.write(guid + "\n"); sf.flush()
                 _record(plan["acc"], plan["kind"], True)
+                try:
+                    db.record_send_result(plan["acc"], str(guid), db_kind, text, "sent", server_message_id=msg_id)
+                except Exception:
+                    pass
+            except asyncio.TimeoutError as e:
+                job.fail += 1
+                st["streak"] += 1
+                job.last_error = "Timeout: " + friendly_error(e)
+                _record(plan["acc"], plan["kind"], False, err=job.last_error)
+                try:
+                    db.record_send_result(plan["acc"], str(guid), db_kind, text, "unknown", error=job.last_error)
+                except Exception:
+                    pass
+                job.add_log("نامشخص (Timeout): " + job.last_error)
             except Exception as e:
                 job.fail += 1
                 st["streak"] += 1
                 job.last_error = friendly_error(e)
                 _record(plan["acc"], plan["kind"], False, err=job.last_error)
+                try:
+                    db.record_send_result(plan["acc"], str(guid), db_kind, text, "failed", error=job.last_error)
+                except Exception:
+                    pass
                 job.add_log("خطا: " + job.last_error)
                 if is_restriction(e):
                     job.stop = True
@@ -1047,6 +1079,177 @@ def m_methods(a):
             except Exception: sig = "(?)"
             res.append(n + sig)
     return {"methods": res}
+
+
+def m_analyze_interactions(a):
+    """Fast, safe classification of contacts by PV message interaction state.
+
+    Expects optional:
+      - account: str
+      - contacts: list of dicts/guids (if omitted, uses cached contacts)
+      - dialogs: dict mapping guid -> list of message texts (or dict with 'texts')
+      - main_text: str (optional override; falls back to saved message)
+      - verify_text: str (optional override; falls back to saved verify template)
+    """
+    acc = a.get("account") or ""
+    main_text = (a.get("main_text") or "").strip().lower()
+    verify_text = (a.get("verify_text") or "").strip().lower()
+    if not main_text:
+        try:
+            main_text = (store.load_message() or "").strip().lower()
+        except Exception:
+            main_text = ""
+    if not verify_text:
+        try:
+            verify_text = (store.load_template("verify") or "").strip().lower()
+        except Exception:
+            verify_text = ""
+
+    def _sig(txt):
+        if not txt:
+            return []
+        words = [w for w in txt.replace("\n", " ").split(" ") if len(w) >= 3]
+        return words[:6]
+
+    main_sig = _sig(main_text)
+    verify_sig = _sig(verify_text)
+
+    dialogs = a.get("dialogs") or {}
+    raw_contacts = a.get("contacts")
+    if raw_contacts is None:
+        raw_contacts = []
+        if acc:
+            try:
+                raw_contacts = store.load_contacts_cache(acc).get("users", [])
+            except Exception:
+                raw_contacts = []
+
+    buckets = {
+        "no_interaction": [],
+        "received_main": [],
+        "not_received_main": [],
+        "received_verify": [],
+        "not_received_verify": [],
+        "no_verify_with_interaction": [],
+        "no_verify_no_interaction": [],
+    }
+
+    for item in raw_contacts:
+        try:
+            if isinstance(item, dict):
+                guid = str(item.get("guid") or "")
+            else:
+                guid = str(item or "")
+            if not guid:
+                continue
+            entry = dialogs.get(guid)
+            if isinstance(entry, dict):
+                texts = entry.get("texts") or []
+            elif isinstance(entry, list):
+                texts = entry
+            else:
+                texts = []
+
+            joined = " ".join(str(t).lower() for t in texts if t is not None).strip()
+            has_interaction = bool(joined)
+            has_main = bool(main_sig) and all(tok in joined for tok in main_sig[:min(3, len(main_sig))])
+            has_verify = bool(verify_sig) and all(tok in joined for tok in verify_sig[:min(3, len(verify_sig))])
+
+            if not has_interaction:
+                buckets["no_interaction"].append(guid)
+            if has_main:
+                buckets["received_main"].append(guid)
+            else:
+                buckets["not_received_main"].append(guid)
+            if has_verify:
+                buckets["received_verify"].append(guid)
+            else:
+                buckets["not_received_verify"].append(guid)
+                if has_interaction:
+                    buckets["no_verify_with_interaction"].append(guid)
+                else:
+                    buckets["no_verify_no_interaction"].append(guid)
+        except Exception:
+            continue
+
+    counts = {k: len(v) for k, v in buckets.items()}
+    return {"counts": counts, "buckets": buckets, "total": sum(1 for x in raw_contacts if x)}
+
+
+def _get_db():
+    from .db import ShadDB
+    db = _state.get("db")
+    if db is None:
+        data_dir = _state.get("data") or "."
+        db = ShadDB(os.path.join(data_dir, "xart_shad_v5.db"))
+        _state["db"] = db
+    return db
+
+
+def m_db_dashboard(a):
+    acc = a.get("account") or ""
+    return _get_db().get_dashboard_counts(acc)
+
+
+def m_db_set_permission(a):
+    acc = a.get("account") or ""
+    guid = str(a.get("guid") or "")
+    opted_in = bool(a.get("opted_in"))
+    source = str(a.get("source") or "manual")
+    _get_db().set_permission(acc, guid, opted_in, source=source)
+    return {"ok": True, "guid": guid, "opted_in": opted_in}
+
+
+def m_db_check_eligibility(a):
+    acc = a.get("account") or ""
+    guid = str(a.get("guid") or "")
+    kind = str(a.get("kind") or "main")
+    body = str(a.get("body") or "")
+    ok, reason = _get_db().check_send_eligibility(acc, guid, kind, body)
+    return {"eligible": ok, "reason": reason}
+
+
+def m_db_record_send(a):
+    acc = a.get("account") or ""
+    guid = str(a.get("guid") or "")
+    kind = str(a.get("kind") or "main")
+    body = str(a.get("body") or "")
+    status = str(a.get("status") or "unknown")
+    msg_id = str(a.get("server_message_id") or "")
+    err = str(a.get("error") or "")
+    state = _get_db().record_send_result(acc, guid, kind, body, status, server_message_id=msg_id, error=err)
+    return {"state": state}
+
+
+def m_db_cross_account_stats(a):
+    acc = a.get("account") or ""
+    kind = str(a.get("kind") or "main")
+    body = str(a.get("body") or "")
+    guids = [str(g) for g in (a.get("guids") or []) if g]
+    return _get_db().batch_classify_cross_account(acc, kind, body, guids)
+
+
+def m_db_batch_classify(a):
+    acc = a.get("account") or ""
+    kind = str(a.get("kind") or "main")
+    body = str(a.get("body") or "")
+    guids = [str(g) for g in (a.get("guids") or []) if g]
+    return _get_db().batch_classify_for_message(acc, kind, body, guids)
+
+
+def m_db_record_scan(a):
+    import json as _json
+    acc = a.get("account") or ""
+    _get_db().record_scan(
+        acc,
+        int(a.get("scanned_count") or 0),
+        int(a.get("total_count") or 0),
+        int(a.get("error_count") or 0),
+        int(a.get("duplicate_count") or 0),
+        str(a.get("status") or "completed"),
+        _json.dumps(a.get("summary") or {}, ensure_ascii=False),
+    )
+    return {"ok": True}
 
 
 def m_shutdown(a):

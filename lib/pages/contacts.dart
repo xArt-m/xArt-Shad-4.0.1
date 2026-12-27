@@ -12,7 +12,7 @@ class ContactsPage extends StatefulWidget {
 
 class _ContactsPageState extends State<ContactsPage> {
   final _q = TextEditingController();
-  String filter = 'all';
+  String filter = 'today';
   bool newestFirst = true;
 
   @override
@@ -57,8 +57,20 @@ class _ContactsPageState extends State<ContactsPage> {
           return PageScaffold(title: 'contacts'.tr, children: [Glass(child: Text('need_account'.tr, style: const TextStyle(color: C.text2)))]);
         }
         final rows = _rows();
+        final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        final todayStart = now ~/ 86400 * 86400;
+        final cToday = app.contacts.where((c) => c.lastOnline >= todayStart).length;
+        final cD30 = app.contacts.where((c) => c.lastOnline >= todayStart - 30 * 86400 && c.lastOnline < todayStart).length;
+        final cOld = app.contacts.where((c) => c.lastOnline > 0 && c.lastOnline < todayStart - 30 * 86400).length;
+        final cUnknown = app.contacts.where((c) => c.lastOnline == 0).length;
+        final cNoPhone = app.contacts.where((c) => c.phone.isEmpty).length;
         final filters = {
-          'all': 'filter_all', 'today': 'filter_today', 'd30': 'filter_30', 'old': 'filter_old', 'unknown': 'filter_unknown', 'nophone': 'filter_nophone',
+          'today': 'فعال امروز ($cToday)',
+          'd30': 'فعال ۳۰ روز ($cD30)',
+          'old': 'آفلاین طولانی ($cOld)',
+          'unknown': 'بی‌تعامل / نامشخص ($cUnknown)',
+          'nophone': 'بدون شماره ($cNoPhone)',
+          'all': 'همه (${app.contacts.length})',
         };
         return RefreshIndicator(
           color: C.cyan,
@@ -87,7 +99,7 @@ class _ContactsPageState extends State<ContactsPage> {
                     SizedBox(
                       height: 38,
                       child: ListView(scrollDirection: Axis.horizontal, children: [
-                        for (final e in filters.entries) Padding(padding: const EdgeInsetsDirectional.only(end: 8), child: ChipX(label: e.value.tr, selected: filter == e.key, onTap: () => setState(() => filter = e.key))),
+                        for (final e in filters.entries) Padding(padding: const EdgeInsetsDirectional.only(end: 8), child: ChipX(label: e.value, selected: filter == e.key, onTap: () => setState(() => filter = e.key))),
                         ChipX(label: newestFirst ? 'sort_new'.tr : 'sort_old'.tr, selected: true, onTap: () => setState(() => newestFirst = !newestFirst)),
                       ]),
                     ),
