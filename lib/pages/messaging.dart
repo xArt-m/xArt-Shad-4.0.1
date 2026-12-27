@@ -4,6 +4,7 @@ import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
 import '../widgets/common.dart';
+import 'smart_history.dart';
 
 class MessagingPage extends StatefulWidget {
   const MessagingPage({super.key});
@@ -42,6 +43,20 @@ class _MessagingPageState extends State<MessagingPage> {
           _mode(0, Icons.campaign_rounded, 'tab_broadcast'.tr, 'send_warn'.tr, C.blue),
           _mode(1, Icons.verified_user_rounded, 'tab_verify'.tr, 'verify_help'.tr, C.cyan),
           _mode(2, Icons.edit_note_rounded, 'tab_texts'.tr, 'msg_title'.tr, C.purple),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Glass(
+              radius: 18,
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SmartHistoryPage())),
+              padding: const EdgeInsets.all(12),
+              child: const Row(children: [
+                Icon(Icons.manage_search_rounded, color: C.cyan, size: 22),
+                SizedBox(width: 10),
+                Expanded(child: Text('Smart History & Cross-Account Check', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5))),
+                Icon(Icons.chevron_right_rounded, color: C.text2),
+              ]),
+            ),
+          ),
           const SizedBox(height: 6),
           if (tab == 0 || tab == 1) ...[
             Glass(
