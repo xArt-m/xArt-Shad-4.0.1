@@ -1144,6 +1144,66 @@ def m_analyze_interactions(a):
     return {"counts": counts, "buckets": buckets, "total": sum(1 for x in raw_contacts if x)}
 
 
+def _get_db():
+    from .db import ShadDB
+    db = _state.get("db")
+    if db is None:
+        data_dir = _state.get("data") or "."
+        db = ShadDB(os.path.join(data_dir, "xart_shad_v5.db"))
+        _state["db"] = db
+    return db
+
+
+def m_db_dashboard(a):
+    acc = a.get("account") or ""
+    return _get_db().get_dashboard_counts(acc)
+
+
+def m_db_set_permission(a):
+    acc = a.get("account") or ""
+    guid = str(a.get("guid") or "")
+    opted_in = bool(a.get("opted_in"))
+    source = str(a.get("source") or "manual")
+    _get_db().set_permission(acc, guid, opted_in, source=source)
+    return {"ok": True, "guid": guid, "opted_in": opted_in}
+
+
+def m_db_check_eligibility(a):
+    acc = a.get("account") or ""
+    guid = str(a.get("guid") or "")
+    kind = str(a.get("kind") or "main")
+    body = str(a.get("body") or "")
+    ok, reason = _get_db().check_send_eligibility(acc, guid, kind, body)
+    return {"eligible": ok, "reason": reason}
+
+
+def m_db_record_send(a):
+    acc = a.get("account") or ""
+    guid = str(a.get("guid") or "")
+    kind = str(a.get("kind") or "main")
+    body = str(a.get("body") or "")
+    status = str(a.get("status") or "unknown")
+    msg_id = str(a.get("server_message_id") or "")
+    err = str(a.get("error") or "")
+    state = _get_db().record_send_result(acc, guid, kind, body, status, server_message_id=msg_id, error=err)
+    return {"state": state}
+
+
+def m_db_record_scan(a):
+    import json as _json
+    acc = a.get("account") or ""
+    _get_db().record_scan(
+        acc,
+        int(a.get("scanned_count") or 0),
+        int(a.get("total_count") or 0),
+        int(a.get("error_count") or 0),
+        int(a.get("duplicate_count") or 0),
+        str(a.get("status") or "completed"),
+        _json.dumps(a.get("summary") or {}, ensure_ascii=False),
+    )
+    return {"ok": True}
+
+
 def m_shutdown(a):
     async def go():
         for acc in list(_clients):
