@@ -69,7 +69,7 @@ jobs:
         run: flutter build apk --release --target-platform android-arm64,android-x64
 
       - name: Kotlin CI (Gradle compile)
-        run: ./gradlew :app:compileReleaseKotlin --no-daemon
+        run: cd android && ./gradlew :app:compileReleaseKotlin --no-daemon
 
       - name: Verify package id and label
         run: |
@@ -137,6 +137,7 @@ jobs:
           if-no-files-found: warn
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: xArt-Shad-4.1.1
           path: |
