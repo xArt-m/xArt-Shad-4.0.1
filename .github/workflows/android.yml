@@ -84,13 +84,19 @@ jobs:
         run: |
           APK=build/app/outputs/flutter-apk/app-release.apk
           SHA=$(sha256sum "$APK" | awk '{print $1}')
+          SHA_PYTHON=$(python -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$APK")
+          test "$SHA" = "$SHA_PYTHON"
           SIZE=$(stat -c '%s' "$APK")
-          AAPT=$(ls $ANDROID_HOME/build-tools/*/aapt | sort | tail -1)
+          AAPT=$(ls $ANDROID_HOME/build-tools/*/aapt | sort -V | tail -1)
           "$AAPT" dump badging "$APK" > "$APK.badging.txt"
+          APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --verbose --print-certs "$APK" > "$APK.signing.txt" 2>&1
           {
             echo "## APK release evidence"
             echo "- Version: \`4.1.1+411\`"
             echo "- SHA256: \`$SHA\`"
+            echo "- SHA256 cross-check: sha256sum = Python hashlib"
+            echo "- Signature: apksigner verify passed"
             echo "- Size bytes: \`$SIZE\`"
             echo "- Badging:"
             echo '```text'
@@ -107,6 +113,7 @@ jobs:
           path: |
             build/app/outputs/flutter-apk/app-release.apk.sha256
             build/app/outputs/flutter-apk/app-release.apk.badging.txt
+            build/app/outputs/flutter-apk/app-release.apk.signing.txt
           if-no-files-found: error
 
       - name: Enable KVM for emulator smoke test
@@ -145,6 +152,27 @@ jobs:
             esac
             echo "Process ID: $PID"
             echo "Launcher process is running"
+            echo "Stage: capture UI hierarchy"
+            adb shell uiautomator dump /sdcard/xart-window.xml
+            adb pull /sdcard/xart-window.xml "$ROOT/build/emulator-ui.xml"
+            test -s "$ROOT/build/emulator-ui.xml"
+            echo "Stage: force-close recovery"
+            adb shell am force-stop com.xart.shad
+            sleep 2
+            adb shell am start -W -n com.xart.shad/.MainActivity
+            sleep 20
+            PID=$(adb shell pidof com.xart.shad | tr -d '\r')
+            case "$PID" in
+              ''|*[!0-9]*) echo "No valid process ID after force-close recovery: $PID"; exit 1 ;;
+            esac
+            echo "Process ID after force-close recovery: $PID"
+            echo "Stage: capture final logcat"
+            adb logcat -d > "$LOGCAT"
+            if grep -A8 -E 'FATAL EXCEPTION|AndroidRuntime.*FATAL' "$LOGCAT" | grep -q 'com.xart.shad'; then
+              echo "Fatal com.xart.shad exception detected"
+              exit 1
+            fi
+            echo "No com.xart.shad fatal exception found in final logcat"
           } > "$SMOKE" 2>&1
           cat "$SMOKE"
           EOF
@@ -180,6 +208,7 @@ jobs:
           path: |
             build/emulator-smoke.txt
             build/emulator-logcat.txt
+            build/emulator-ui.xml
           if-no-files-found: warn
 
       - uses: actions/upload-artifact@v4
