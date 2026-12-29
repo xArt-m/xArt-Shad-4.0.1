@@ -80,12 +80,13 @@ jobs:
           grep -q "application-label:'xArt Shad'" /tmp/badging.txt
 
       - name: Record APK checksum and metadata
+        id: apk
         run: |
           APK=build/app/outputs/flutter-apk/app-release.apk
           SHA=$(sha256sum "$APK" | awk '{print $1}')
           SIZE=$(stat -c '%s' "$APK")
           AAPT=$(ls $ANDROID_HOME/build-tools/*/aapt | sort | tail -1)
-          "$AAPT" dump badging "$APK" > /tmp/xart-apk-badging.txt
+          "$AAPT" dump badging "$APK" > "$APK.badging.txt"
           {
             echo "## APK release evidence"
             echo "- Version: \`4.1.1+411\`"
@@ -93,10 +94,20 @@ jobs:
             echo "- Size bytes: \`$SIZE\`"
             echo "- Badging:"
             echo '```text'
-            grep -E '^package:|^application-label:' /tmp/xart-apk-badging.txt
+            grep -E '^package:|^application-label:' "$APK.badging.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           printf '%s  %s\n' "$SHA" "$APK" > "$APK.sha256"
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK checksum metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: xArt-Shad-4.1.1-apk-sha256-${{ steps.apk.outputs.sha256 }}
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk.sha256
+            build/app/outputs/flutter-apk/app-release.apk.badging.txt
+          if-no-files-found: error
 
       - name: Enable KVM for emulator smoke test
         run: |
@@ -112,19 +123,22 @@ jobs:
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: |
-            set -euo pipefail
+            set -eu
+            mkdir -p build
             APK=build/app/outputs/flutter-apk/app-release.apk
+            trap 'status=$?; adb logcat -d > build/emulator-logcat.txt 2>&1 || true; echo "Smoke test exit status: $status" >> build/emulator-smoke.txt' EXIT
             {
               echo "APK install and launch smoke test (fresh emulator; no Shad account)"
+              adb wait-for-device
               adb install -r "$APK"
               adb shell am start -W -n com.xart.shad/.MainActivity
               sleep 20
               PID=$(adb shell pidof com.xart.shad)
               test -n "$PID"
               echo "Process ID: $PID"
-              adb logcat -d > build/emulator-logcat.txt
               echo "Launcher process is running"
-            } | tee build/emulator-smoke.txt
+            } > build/emulator-smoke.txt 2>&1
+            cat build/emulator-smoke.txt
 
       - name: Upload emulator smoke evidence
         if: always()
