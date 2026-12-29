@@ -116,6 +116,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Install and launch APK on a fresh Android emulator
+        id: emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -124,21 +125,44 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: |
             set -eu
-            mkdir -p build
-            APK=build/app/outputs/flutter-apk/app-release.apk
-            trap 'status=$?; adb logcat -d > build/emulator-logcat.txt 2>&1 || true; echo "Smoke test exit status: $status" >> build/emulator-smoke.txt' EXIT
+            ROOT=${GITHUB_WORKSPACE:-$(pwd)}
+            mkdir -p "$ROOT/build"
+            APK="$ROOT/build/app/outputs/flutter-apk/app-release.apk"
+            SMOKE="$ROOT/build/emulator-smoke.txt"
+            LOGCAT="$ROOT/build/emulator-logcat.txt"
+            trap 'status=$?; adb logcat -d > "$LOGCAT" 2>&1 || true; echo "Smoke test exit status: $status" >> "$SMOKE"' EXIT
             {
               echo "APK install and launch smoke test (fresh emulator; no Shad account)"
+              echo "Stage: list devices"
+              adb devices -l
+              echo "Stage: wait for device"
               adb wait-for-device
+              echo "Stage: install APK"
               adb install -r "$APK"
+              echo "Stage: launch MainActivity"
               adb shell am start -W -n com.xart.shad/.MainActivity
               sleep 20
-              PID=$(adb shell pidof com.xart.shad)
-              test -n "$PID"
+              echo "Stage: check process"
+              PID=$(adb shell pidof com.xart.shad | tr -d '\r')
+              case "$PID" in
+                ''|*[!0-9]*) echo "No valid launcher process ID: $PID"; exit 1 ;;
+              esac
               echo "Process ID: $PID"
               echo "Launcher process is running"
-            } > build/emulator-smoke.txt 2>&1
-            cat build/emulator-smoke.txt
+            } > "$SMOKE" 2>&1
+            cat "$SMOKE"
+
+      - name: Report emulator smoke failure
+        if: always() && steps.emulator.outcome == 'failure'
+        run: |
+          stage=unknown
+          detail=""
+          if [ -f build/emulator-smoke.txt ]; then
+            stage=$(grep '^Stage: ' build/emulator-smoke.txt | tail -n 1 | cut -c 8- | tr '\r\n' '  ' | sed 's/%/%25/g; s/::/: /g')
+            detail=$(tail -n 12 build/emulator-smoke.txt | tr '\r\n' '  ' | sed 's/%/%25/g; s/::/: /g')
+          fi
+          [ -n "$stage" ] || stage=unknown
+          echo "::error::Emulator smoke test failed at $stage: $detail"
 
       - name: Upload emulator smoke evidence
         if: always()
