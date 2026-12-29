@@ -24,14 +24,14 @@ class HomePage extends StatelessWidget {
           subtitle: 'welcome_sub'.tr,
           onRefresh: () async {
             await app.refreshAccounts();
-            await app.checkConnection();
+            await app.checkConnection(probe: true);
             await app.loadRecent();
             if (app.active.isNotEmpty) await app.loadContacts(refresh: true);
           },
           action: IconButton(
             tooltip: 'refresh'.tr,
             onPressed: () {
-              app.checkConnection();
+              app.checkConnection(probe: true);
               app.loadRecent();
               app.refreshAccounts();
             },

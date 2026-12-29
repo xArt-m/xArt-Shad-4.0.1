@@ -1,5 +1,5 @@
 """xArt Shad 4.1.1 icon: a luminous conic-gradient chat ring (Shad-style bubble) with an 'X' light-blade spark."""
-import math, os, sys
+import math, os, struct, sys
 from PIL import Image, ImageDraw, ImageFilter, ImageChops
 import numpy as np
 
@@ -118,8 +118,33 @@ def foreground():
     return fg
 
 def save(img, path, size):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     img.resize((size, size), Image.LANCZOS).save(path)
+
+
+def validate_assets(out):
+    """Fail loudly if a generator run produced an incomplete icon set."""
+    expected = {
+        "icon_master.png": 1024, "logo.png": 512,
+        "adaptive_fg.png": 432, "adaptive_bg.png": 432,
+    }
+    for density, px in {"mdpi": 48, "hdpi": 72, "xhdpi": 96,
+                        "xxhdpi": 144, "xxxhdpi": 192}.items():
+        for name in ("ic_launcher.png", "ic_launcher_round.png"):
+            expected["legacy/mipmap-%s/%s" % (density, name)] = px
+    for relative, size in expected.items():
+        path = os.path.join(out, relative)
+        with open(path, "rb") as f:
+            header = f.read(33)
+        if header[:8] != b"\x89PNG\r\n\x1a\n":
+            raise RuntimeError("not a PNG: " + relative)
+        width, height, _bit, color = struct.unpack(">IIBB", header[16:26])
+        if (width, height) != (size, size) or color != 6:
+            raise RuntimeError("invalid icon dimensions/alpha: " + relative)
+    print("icons ok (%d validated PNGs)" % len(expected))
+
 
 def main(out):
     bg, fg = background(), foreground()
@@ -141,7 +166,7 @@ def main(out):
         rm = Image.new("L", (S, S), 0); ImageDraw.Draw(rm).ellipse([0, 0, S-1, S-1], fill=255)
         rc = Image.new("RGBA", (S, S), (0, 0, 0, 0)); rc.paste(sq, mask=rm)
         save(rc, f"{out}/legacy/mipmap-{d}/ic_launcher_round.png", px)
-    print("icons ok")
+    validate_assets(out)
 
 if __name__ == "__main__":
     main(sys.argv[1] if len(sys.argv) > 1 else "assets/icon")

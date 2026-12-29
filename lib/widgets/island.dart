@@ -37,7 +37,7 @@ class _IslandBarState extends State<IslandBar> {
     _t?.cancel();
     setState(() => open = 'conn');
     await Future<void>.delayed(const Duration(milliseconds: 380));
-    await app.checkConnection();
+    await app.checkConnection(probe: true);
     _t = Timer(const Duration(milliseconds: 2800), _close);
   }
 
@@ -107,7 +107,7 @@ class _IslandBarState extends State<IslandBar> {
   Widget _connIsland(double w, double h, bool mini) {
     final st = app.connState;
     final col = st == 'ok' ? C.ok : (st == 'fail' ? C.err : C.warn);
-    final label = st == 'ok' ? 'isl_ok'.tr : (st == 'fail' ? 'isl_fail'.tr : 'isl_connecting'.tr);
+    final label = st == 'ok' ? 'isl_ok'.tr : (st == 'fail' ? 'isl_fail'.tr : (st == 'idle' ? 'isl_not_checked'.tr : 'isl_connecting'.tr));
     final isOpen = open == 'conn';
     final a = app.activeInfo;
     final Widget content;

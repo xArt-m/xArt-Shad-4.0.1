@@ -80,7 +80,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _runDiag() async {
     setState(() => diagBusy = true);
     try {
-      diag = await Bridge.map('diagnostics');
+      diag = await Bridge.map('diagnostics', {'probe': true});
     } on BridgeError catch (e) {
       diag = {'error': e.message};
     }

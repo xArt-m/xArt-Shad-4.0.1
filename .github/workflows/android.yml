@@ -28,8 +28,15 @@ jobs:
           flutter-version: '3.35.x'
           cache: true
 
-      - name: Python layer self-test (fake darkob)
-        run: python tests/test_bridge.py
+      - name: Python layer offline self-tests (fake darkob; no live Shad calls)
+        run: |
+          python tests/test_bridge.py
+          python tests/test_engine.py
+          python tests/test_regressions.py
+          python tests/test_backup.py
+          python tests/test_assets.py
+          python tests/test_transport.py
+          python -m py_compile python/xart/*.py python/xart/engine/*.py tools/make_icon.py tools/patch_android.py
 
       - name: Inspect darkob requirements (info only)
         continue-on-error: true

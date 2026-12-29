@@ -1,0 +1,4 @@
+# Optional, only when regenerating assets/icon with tools/make_icon.py.
+# The tracked PNGs do not require these packages to build the Flutter app.
+Pillow>=10.4.0
+numpy>=2.1.0

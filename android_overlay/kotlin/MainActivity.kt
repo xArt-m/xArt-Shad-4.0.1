@@ -65,7 +65,13 @@ class MainActivity : FlutterActivity() {
                             try {
                                 if (m == "logout") {
                                     val acc = org.json.JSONObject(a).optString("account")
-                                    if (acc.isNotEmpty()) vault.remove(acc)
+                                    val ok = org.json.JSONObject(out).optBoolean("ok", false)
+                                    // A failed Python logout must preserve the
+                                    // encrypted session.  The account is also
+                                    // constrained before it becomes a file name.
+                                    if (ok && acc.matches(Regex("[A-Za-z0-9_\\-]{1,32}"))) {
+                                        vault.remove(acc)
+                                    }
                                 }
                                 vault.syncAll()
                             } catch (_: Throwable) { }

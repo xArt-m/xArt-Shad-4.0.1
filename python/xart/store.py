@@ -38,8 +38,15 @@ def read_text(name, default):
     return default
 
 def write_text(name, t):
-    with _lock, open(p(name), "w", encoding="utf-8") as f:
-        f.write(t.strip())
+    # Settings/templates are small configuration inputs, but a crash during
+    # writing must not truncate the last known good text.
+    with _lock:
+        tmp = p(name) + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(t.strip())
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, p(name))
 
 def read_set(name):
     try:
@@ -144,7 +151,8 @@ def is_excluded(u, ex):
     return guid in ex or bool(un and un in ex) or bool(ph and ph in ex)
 
 def history_add(line):
-    append_line("history.txt", "%s | %s" % (now_s(), line))
+    safe_line = redact_public_text(line, mask_phone=True, mask_tokens=False)
+    append_line("history.txt", "%s | %s" % (now_s(), safe_line))
 
 def history_tail(n=60):
     try:

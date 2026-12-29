@@ -40,22 +40,204 @@ def g(o, k, d=None):
         v = getattr(o, k, d)
     return d if v is None else v
 
-def to_plain(o):
-    """Convert darkob Data objects into JSON-safe python structures."""
+def to_plain(o, _seen=None):
+    """Convert supported response objects without dumping client internals.
+
+    darkob ``Data``/``Event`` objects have an explicit clean payload API.  An
+    arbitrary object's ``__dict__`` is deliberately not serialized: it often
+    contains a client, connection, session, or private key.
+    """
     if isinstance(o, dict):
-        return {str(k): to_plain(v) for k, v in o.items()}
+        seen = set() if _seen is None else _seen
+        if id(o) in seen:
+            return None
+        seen.add(id(o))
+        return {str(k): to_plain(v, seen) for k, v in o.items()}
     if isinstance(o, (list, tuple, set)):
-        return [to_plain(v) for v in o]
+        seen = set() if _seen is None else _seen
+        if id(o) in seen:
+            return None
+        seen.add(id(o))
+        return [to_plain(v, seen) for v in o]
     if isinstance(o, (str, int, float, bool)) or o is None:
         return o
-    if hasattr(o, "to_dict"):
+    seen = set() if _seen is None else _seen
+    if id(o) in seen:
+        return None
+    seen.add(id(o))
+    # Prefer the payload-only API.  In particular Event.to_dict() may contain
+    # an injected client, while to_clean_dict() excludes it.
+    for name in ("to_clean_dict", "original_data", "to_dict"):
         try:
-            return to_plain(o.to_dict())
+            attr = getattr(o, name)
+            candidate = attr() if callable(attr) else attr
         except Exception:
-            pass
-    if hasattr(o, "__dict__"):
-        return to_plain({k: v for k, v in vars(o).items() if not k.startswith("_")})
-    return str(o)
+            continue
+        if candidate is not o and isinstance(candidate, (dict, list, tuple)):
+            return to_plain(candidate, seen)
+    return None
+
+
+_SENSITIVE_KEY_PARTS = {
+    "auth", "authorization", "password", "passwd", "passcode", "token",
+    "secret", "privatekey", "sessionkey", "stringsession", "dataenc",
+    "signature", "requestheaders", "decodeauth", "importkey", "apikey",
+    "encryptionkey", "signingkey", "credentials", "cookie",
+}
+_SENSITIVE_KEYS = {
+    "client", "connection", "session", "tmp session", "tmp_session",
+    "key", "sign", "headers", "request", "requestenvelope", "envelope",
+}
+_SENSITIVE_KEYS = {re.sub(r"[^a-z0-9]", "", k.lower()) for k in _SENSITIVE_KEYS}
+_PREVIEW_TOKEN = re.compile(r"p[0-9a-f]{32}\Z")
+_PRIVATE_KEY_BLOCK = re.compile(
+    r"-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----",
+    re.DOTALL,
+)
+_SECRET_ASSIGNMENT = re.compile(
+    r"(?i)[\"']?\b(?:auth|authorization|password|passwd|passcode|token|"
+    r"access[_-]?token|refresh[_-]?token|session[_-]?key|string[_-]?session|"
+    r"private[_-]?key|secret|otp|code|phone)\b[\"']?\s*[:=]\s*"
+    r"(?:\"[^\"]*\"|'[^']*'|[^\r\n,;}]+)"
+)
+_PHONE_TEXT = re.compile(r"(?<!\d)(?:\+?\d[\d\s().-]{8,}\d)(?!\d)")
+
+
+def _mask_phone_text(match):
+    digits = re.sub(r"\D", "", match.group(0))
+    return "***" if 10 <= len(digits) <= 15 else match.group(0)
+
+
+def redact_public_text(value, mask_phone=False, mask_tokens=True):
+    """Redact credentials without truncating message bodies or stable IDs.
+
+    Token-shaped substitution is optional because a message id, request id or
+    campaign hash can also be a long alphanumeric string.  Diagnostic callers
+    enable it; identifier and explicit content fields do not.
+    """
+    text = str(value)
+    text = _PRIVATE_KEY_BLOCK.sub("***", text)
+    text = _SECRET_ASSIGNMENT.sub("***", text)
+    if mask_tokens:
+        text = _SECRET.sub("***", text)
+    if mask_phone:
+        text = _PHONE_TEXT.sub(_mask_phone_text, text)
+    return text
+
+
+def _sensitive_public_key(key):
+    normalized = re.sub(r"[^a-z0-9]", "", str(key).lower())
+    if normalized in _SENSITIVE_KEYS:
+        return True
+    return any(normalized.endswith(part) for part in _SENSITIVE_KEY_PARTS)
+
+
+_PROTOCOL_CODES = {
+    "OK", "ERROR", "FAILED", "UNKNOWN", "INVALID_INPUT", "INVALIDINPUT",
+    "INVALID_CHAT_INPUT", "INVALID_USERNAME", "NOT_REGISTERED", "MESSAGE_TOO_LONG",
+    "VALIDATION_ERROR", "INVALID_ARGUMENT", "BAD_REQUEST", "CODE_IS_EXPIRED",
+    "CODE_IS_USED", "USERNAME_EXIST", "TOO_REQUESTS", "TOO_MANY_REQUESTS",
+    "RATE_LIMIT", "RATE_LIMITED", "FLOOD_WAIT", "INVALID_AUTH", "INVALID_ACCESS",
+    "AUTH_ERROR", "UNAUTHORIZED", "SESSION_EXPIRED", "NO_CONNECTION",
+    "NETWORK_ERROR", "SERVER_ERROR", "INTERNAL_PROBLEM", "CONNECTION_ERROR",
+    "TIMEOUT", "INVALID_TIMEOUT", "DISCONNECTED", "DECRYPT_ERROR",
+    "INVALID_RESPONSE", "AUTH_NOT_READY", "ENCRYPTION_ERROR",
+}
+
+
+def _protocol_code(value):
+    # Only known protocol labels (or explicit HTTP status labels) survive a
+    # field named ``code``.  Arbitrary alphanumeric OTPs must be removed.
+    if value is None:
+        return True
+    if not isinstance(value, str):
+        return False
+    normalized = value.upper()
+    return (normalized in _PROTOCOL_CODES
+            or bool(re.fullmatch(r"HTTP_[0-9]{3}", normalized))
+            or bool(re.fullmatch(r"[A-Z]+(?:_[A-Z]+)+", normalized)))
+
+
+_DIAGNOSTIC_KEYS = {
+    "error", "errors", "err", "errortext", "errormessage", "lasterror",
+    "evidence", "reason", "history", "recent", "info", "prompt", "log",
+    "logs", "darkobimport", "crypto", "note", "detail", "details",
+}
+_CONTENT_KEYS = {"text", "template", "preview", "sample", "message"}
+_IDENTIFIER_KEYS = {
+    "requestid", "rnd", "idempotencykey", "operationid", "messageid", "msgid",
+    "servermsgid", "sentmessageid", "messageguid", "conversationid", "convid",
+    "chatid", "chatguid", "contactguid", "guid", "userguid", "peerguid",
+    "objectguid", "senderguid", "authorguid", "campaignhash", "campaignkey",
+    "account", "kind", "state", "status", "queuestatus", "runid",
+}
+
+
+def public_data(value, preserve_text=False, diagnostic=False, _key="", _seen=None,
+                allow_preview_token=False):
+    """Return a JSON-safe, credential-filtered bridge response value.
+
+    Sensitive fields are removed at every depth.  Explicit message/template
+    fields retain their content (apart from credential assignments), while
+    diagnostic prose is redacted and may have phone numbers masked.  Stable
+    identifiers are never rewritten merely because they look token-like.
+    """
+    seen = set() if _seen is None else _seen
+    if isinstance(value, dict):
+        if id(value) in seen:
+            return None
+        seen.add(id(value))
+        try:
+            out = {}
+            for key, item in value.items():
+                normalized = re.sub(r"[^a-z0-9]", "", str(key).lower())
+                if (allow_preview_token and normalized in ("token", "previewtoken")
+                        and isinstance(item, str) and _PREVIEW_TOKEN.fullmatch(item)):
+                    out[str(key)] = item  # one-time capability needed by job_start
+                    continue
+                if normalized == "code" and _protocol_code(item):
+                    out[str(key)] = item
+                    continue
+                if (_sensitive_public_key(key)
+                        or normalized in ("code", "otp", "verificationcode", "logincode", "smscode")):
+                    continue
+                child_diagnostic = diagnostic or normalized in _DIAGNOSTIC_KEYS
+                child_preserve = (preserve_text or normalized in _CONTENT_KEYS) and not child_diagnostic
+                out[str(key)] = public_data(
+                    item, preserve_text=child_preserve, diagnostic=child_diagnostic,
+                    _key=normalized, _seen=seen, allow_preview_token=False)
+            return out
+        finally:
+            seen.remove(id(value))
+    if isinstance(value, (list, tuple, set)):
+        if id(value) in seen:
+            return None
+        seen.add(id(value))
+        try:
+            return [public_data(item, preserve_text=preserve_text, diagnostic=diagnostic,
+                                _key=_key, _seen=seen, allow_preview_token=False)
+                    for item in value]
+        finally:
+            seen.remove(id(value))
+    if isinstance(value, str):
+        if _key in _IDENTIFIER_KEYS:
+            return value
+        if preserve_text:
+            return redact_public_text(value, mask_phone=False, mask_tokens=False)
+        return redact_public_text(value, mask_phone=diagnostic, mask_tokens=diagnostic)
+    if value is None or isinstance(value, (int, float, bool)):
+        return value
+    if id(value) in seen:
+        return None
+    seen.add(id(value))
+    try:
+        converted = to_plain(value)
+        if converted is value:
+            return None
+        return public_data(converted, preserve_text=preserve_text, diagnostic=diagnostic,
+                           _key=_key, _seen=seen, allow_preview_token=allow_preview_token)
+    finally:
+        seen.remove(id(value))
 
 def last_ts(u):
     ts = g(u, "last_online")

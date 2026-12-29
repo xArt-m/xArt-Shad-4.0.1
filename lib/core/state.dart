@@ -51,6 +51,7 @@ class AppState extends ChangeNotifier {
   Map<String, dynamic>? job;
   Timer? _poll;
   String _lastJobStatus = 'idle';
+  bool _tickInFlight = false;
 
   // ---- activity
   List<String> recent = [];
@@ -81,6 +82,9 @@ class AppState extends ChangeNotifier {
     unawaited(checkConnection());
     unawaited(_restoreActive());
     unawaited(loadRecent());
+    // Read the durable snapshot after a process restart.  This does not start
+    // a worker or a foreground service; it only reconnects the UI to SQLite.
+    unawaited(refreshJob());
   }
 
   Future<void> setLang(String v) async {
@@ -171,21 +175,26 @@ class AppState extends ChangeNotifier {
     await loadContacts();
   }
 
-  Future<void> checkConnection() async {
-    connState = 'check';
+  Future<void> checkConnection({bool probe = false}) async {
+    connState = probe ? 'check' : 'idle';
+    connDetail = probe ? '' : 'conn_not_probed'.tr;
     notifyListeners();
     try {
-      final d = await Bridge.map('diagnostics');
+      final d = await Bridge.map('diagnostics', {'probe': probe});
       final dcs = d['dcs'];
-      if (dcs is Map && dcs['status'] != null && (dcs['status'] as int) < 500) {
+      if (!probe) {
+        // Local initialization is not evidence of a Shad connection.
+        connState = 'idle';
+        connDetail = 'conn_not_probed'.tr;
+      } else if (dcs is Map && dcs['status'] is int && (dcs['status'] as int) < 500) {
         connState = 'ok';
         connDetail = '${dcs['ms']} ms';
       } else {
         connState = 'fail';
-        connDetail = dcs is Map ? (dcs['error'] ?? '').toString() : '';
+        connDetail = dcs is Map ? (dcs['error'] ?? dcs['status'] ?? '').toString() : '';
       }
     } on BridgeError catch (e) {
-      connState = 'fail';
+      connState = probe ? 'fail' : 'idle';
       connDetail = e.message;
     }
     notifyListeners();
@@ -226,7 +235,16 @@ class AppState extends ChangeNotifier {
     _tick();
   }
 
+  void stopWatchingJob() {
+    _poll?.cancel();
+    _poll = null;
+  }
+
+  Future<void> refreshJob() => _tick();
+
   Future<void> _tick() async {
+    if (_tickInFlight) return;
+    _tickInFlight = true;
     try {
       final d = await Bridge.map('job_status');
       job = d;
@@ -237,17 +255,41 @@ class AppState extends ChangeNotifier {
       if ((_lastJobStatus == 'running' || _lastJobStatus == 'stopping') && st != 'running' && st != 'stopping') {
         unawaited(Bridge.keepAlive(false));
         if (notifications) {
-          unawaited(Bridge.notify('xArt Shad', '${'sent_ok'.tr}: ${d['ok']}  •  ${'sent_fail'.tr}: ${d['fail']}'));
+          unawaited(Bridge.notify('xArt Shad', '${'sent_ok'.tr}: ${d['ok']}  •  ${'sent_fail'.tr}: ${d['fail']}  •  ${'unknown'.tr}: ${d['unknown']}'));
         }
-        _poll?.cancel();
         unawaited(loadRecent());
       }
       _lastJobStatus = st;
       notifyListeners();
-    } catch (_) {}
+    } catch (_) {
+      // A missing native core is shown by bootError; do not turn a transient
+      // polling error into a delivery verdict.
+    } finally {
+      _tickInFlight = false;
+    }
   }
 
+  Future<void> resumeJob() async {
+    final ids = <int>[];
+    final jobs = job?['jobs'];
+    if (jobs is List) {
+      for (final entry in jobs) {
+        if (entry is Map && entry['resumable'] == true && entry['job_id'] is int) {
+          ids.add(entry['job_id'] as int);
+        }
+      }
+    }
+    if (ids.isEmpty && job?['resumable'] == true && job?['job_id'] is int) {
+      ids.add(job!['job_id'] as int);
+    }
+    await Bridge.call('job_resume', ids.isEmpty ? <String, dynamic>{} : {'job_ids': ids});
+    startedJob();
+  }
+
+  Future<Map<String, dynamic>> verifyNextUnknown() => Bridge.map('verify_next_unknown');
+
   void clearJob() {
+    stopWatchingJob();
     job = null;
     notifyListeners();
   }

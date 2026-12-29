@@ -15,6 +15,20 @@ class _MessagingPageState extends State<MessagingPage> {
   int tab = 0;
 
   @override
+  void initState() {
+    super.initState();
+    app.watchJob();
+  }
+
+  @override
+  void dispose() {
+    // Leaving/closing the UI does not cancel the native send engine.  Polling
+    // resumes when this page is opened again.
+    app.stopWatchingJob();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: app,
@@ -81,25 +95,64 @@ Widget chatBubble(String text) => Align(
       ),
     );
 
-class JobCard extends StatelessWidget {
+class JobCard extends StatefulWidget {
   const JobCard({super.key});
   @override
+  State<JobCard> createState() => _JobCardState();
+}
+
+class _JobCardState extends State<JobCard> {
+  bool busy = false;
+
+  Future<void> _action(Future<void> Function() action) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      await action();
+    } on BridgeError catch (e) {
+      if (mounted) showMsg(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _resume() => _action(() async {
+        await app.resumeJob();
+      });
+
+  Future<void> _verify() => _action(() async {
+        final d = await app.verifyNextUnknown();
+        await app.refreshJob();
+        await app.loadRecent();
+        if (mounted) showMsg(context, '${'verify_done'.tr}: ${d['state'] ?? 'UNKNOWN'}');
+      });
+
+  @override
   Widget build(BuildContext context) {
-    final j = app.job!;
+    final j = app.job;
+    if (j == null) return const SizedBox.shrink();
     final st = (j['status'] ?? '').toString();
     final total = (j['total'] ?? 0) as int;
     final done = (j['processed'] ?? 0) as int;
     final running = st == 'running' || st == 'stopping';
     final color = running ? C.cyan : (st == 'finished' ? C.ok : C.warn);
-    final label = st == 'running' ? 'sending'.tr : st == 'stopping' ? 'stopping'.tr : st == 'finished' ? 'finished'.tr : 'stopped'.tr;
+    final label = st == 'running' ? 'sending'.tr
+        : st == 'stopping' ? 'stopping'.tr
+        : st == 'finished' ? 'finished'.tr
+        : st == 'interrupted' ? 'interrupted'.tr : 'stopped'.tr;
     final log = ((j['log'] ?? []) as List).map((e) => e.toString()).toList();
+    final unknown = (j['unknown'] ?? 0) as int;
+    final limited = (j['rate_limited'] ?? 0) as int;
+    final jobs = j['jobs'];
+    final canResume = !running && (j['resumable'] == true || (jobs is List && jobs.any((e) => e is Map && e['resumable'] == true)));
+    final canVerify = !running && (j['can_verify'] == true || unknown > 0 || limited > 0);
     return Glass(
       tint: color,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Pill(label, color: color, icon: running ? Icons.sync_rounded : Icons.flag_rounded),
           const Spacer(),
-          Text('${j['acc'] ?? ''} (${j['acc_index']}/${j['acc_count']})', style: const TextStyle(color: C.text2, fontSize: 12)),
+          Text('${j['acc'] ?? ''} (${j['acc_index'] ?? 0}/${j['acc_count'] ?? 0})', style: const TextStyle(color: C.text2, fontSize: 12)),
         ]),
         const SizedBox(height: 12),
         ClipRRect(
@@ -108,24 +161,38 @@ class JobCard extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         Text('$done / $total   •   ${'sent_ok'.tr}: ${j['ok']}   •   ${'sent_fail'.tr}: ${j['fail']}   •   ${'left'.tr}: ${j['left']}', style: const TextStyle(fontSize: 12.5)),
+        const SizedBox(height: 5),
+        Text('${'unknown'.tr}: $unknown   •   ${'rate_limited'.tr}: $limited', style: TextStyle(color: unknown + limited > 0 ? C.warn : C.text2, fontSize: 12)),
         if (running && (j['eta_min'] ?? 0) > 0) Text('eta'.trf([j['eta_min']]), style: const TextStyle(color: C.text2, fontSize: 12)),
         if ((j['reason'] ?? '').toString().isNotEmpty) ...[
           const SizedBox(height: 8),
           Text('${'reason'.tr}: ${j['reason']}', style: const TextStyle(color: C.warn, fontSize: 12.5)),
         ],
-        if (!running && st != 'finished') ...[
-          Padding(padding: const EdgeInsets.only(top: 6), child: Text('resume_hint'.tr, style: const TextStyle(color: C.text2, fontSize: 12))),
+        if ((j['last_error'] ?? '').toString().isNotEmpty) ...[
+          const SizedBox(height: 5),
+          Text('${'error'.tr}: ${j['last_error']}', style: const TextStyle(color: C.err, fontSize: 12)),
+        ],
+        if (!running && (canResume || canVerify)) ...[
           const SizedBox(height: 8),
-          const SupportButton(),
+          Text('review_hint'.tr, style: const TextStyle(color: C.text2, fontSize: 12)),
         ],
         if (log.isNotEmpty) ...[
           const SizedBox(height: 10),
           Directionality(textDirection: TextDirection.ltr, child: Text(log.reversed.take(4).join('\n'), style: const TextStyle(fontSize: 11, color: C.text2, height: 1.4))),
         ],
         const SizedBox(height: 12),
-        if (running)
-          GlassButton(label: 'cancel_send'.tr, icon: Icons.stop_circle_outlined, color: C.err, onPressed: st == 'stopping' ? null : () => Bridge.call('job_cancel')),
-        if (!running) GlassButton(label: 'close'.tr, icon: Icons.close_rounded, onPressed: app.clearJob),
+        if (busy) const LinearProgressIndicator(color: C.cyan),
+        if (busy) const SizedBox(height: 8),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          if (running)
+            GlassButton(label: 'cancel_send'.tr, icon: Icons.stop_circle_outlined, color: C.err, onPressed: st == 'stopping' || busy ? null : () => _action(() => Bridge.call('job_cancel').then((_) {}))),
+          if (canResume)
+            GradientButton(label: 'resume_now'.tr, icon: Icons.play_arrow_rounded, busy: busy, onPressed: _resume),
+          if (canVerify)
+            GlassButton(label: 'verify_now'.tr, icon: Icons.fact_check_outlined, color: C.cyan, onPressed: busy ? null : _verify),
+          if (!running)
+            GlassButton(label: 'close'.tr, icon: Icons.close_rounded, onPressed: busy ? null : app.clearJob),
+        ]),
       ]),
     );
   }
@@ -169,7 +236,7 @@ class _SendPanelState extends State<SendPanel> {
       settings = await Bridge.map('get_settings');
       if (verify && app.active.isNotEmpty) {
         final c = await Bridge.map('campaigns', {'account': app.active});
-        camps = (c['campaigns'] as List).map((e) => (e as Map).cast<String, dynamic>()).toList();
+        camps = (c['verify'] as List).map((e) => (e as Map).cast<String, dynamic>()).toList();
       }
     } catch (_) {}
     if (mounted) setState(() {});
@@ -189,7 +256,12 @@ class _SendPanelState extends State<SendPanel> {
     setState(() => busy = true);
     try {
       for (final a in _accs) {
-        await Bridge.call('get_contacts', {'account': a, 'refresh': false});
+        final cached = await Bridge.map('get_contacts', {'account': a, 'refresh': false});
+        if ((cached['users'] as List).isEmpty) {
+          // This is an explicit preview/send action, not a hidden startup or
+          // background network request.  The user can cancel by not pressing it.
+          await Bridge.call('get_contacts', {'account': a, 'refresh': true});
+        }
       }
       final lim = int.tryParse(_limit.text.trim()) ?? 0;
       final aud = verify ? (audience == 'all' ? <String>[] : _campSel.toList()) : <String>[];
