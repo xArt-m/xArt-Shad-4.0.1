@@ -144,19 +144,7 @@ class ArtAnswer {
         tool: (j['tool'] ?? '').toString(),
       );
 
-  /// Live status of the on-device engine (offline, LLM truth, memory, KB).
-  static Future<Map<String, dynamic>> engineStatus() => Bridge.map('engine_status', {});
 
-  /// Direct engine call (plan -> tools -> verification -> answer).
-  static Future<Map<String, dynamic>> engineChat(String text, {String account = ''}) =>
-      Bridge.map('engine_chat', {'text': text, 'account': account});
-
-  /// The real tool manifest Art may use.
-  static Future<List<Map<String, dynamic>>> tools() async {
-    final d = await Bridge.map('ai_tools', {});
-    final list = (d['tools'] as List?) ?? const [];
-    return list.map((e) => (e as Map).cast<String, dynamic>()).toList();
-  }
 }
 
 /// Thin, honest client for the offline orchestrator running in the Python core.
@@ -242,4 +230,18 @@ class ArtMessage {
         reports: a.reports,
         steps: a.steps,
       );
+  /// Live status of the on-device engine (offline, LLM truth, memory, KB).
+  static Future<Map<String, dynamic>> engineStatus() => Bridge.map('engine_status', {});
+
+  /// Direct engine call (plan -> tools -> verification -> answer).
+  static Future<Map<String, dynamic>> engineChat(String text, {String account = ''}) =>
+      Bridge.map('engine_chat', {'text': text, 'account': account});
+
+  /// The real tool manifest Art may use.
+  static Future<List<Map<String, dynamic>>> tools() async {
+    final d = await Bridge.map('ai_tools', {});
+    final list = (d['tools'] as List?) ?? const [];
+    return list.map((e) => (e as Map).cast<String, dynamic>()).toList();
+  }
+
 }
