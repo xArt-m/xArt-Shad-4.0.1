@@ -24,6 +24,9 @@ FA_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
 AR_DIGITS = "٠١٢٣٤٥٦٧٨٩"
 
 ORDINALS = {
+    # en (spoken numbers are ordinals in context: "delete account two")
+    "first": 1, "one": 1, "second": 2, "two": 2, "third": 3, "three": 3,
+    "fourth": 4, "four": 4, "fifth": 5, "five": 5,
     # fa
     "اول": 1, "اولی": 1, "اولین": 1, "یکم": 1,
     "دوم": 2, "دومی": 2, "دومین": 2,
@@ -134,8 +137,9 @@ def resolve(ref, accounts, memory=None, active=""):
             for item in reversed(memory.context().get("last_list") or []):
                 if item.get("id") in ids:
                     return AccountRef(account=item["id"], reason="previous")
-        if active and active in ids:
-            return AccountRef(account=active, reason="previous_active")
+        # Deliberately no fallback to the active account here: «حساب قبلی»
+        # names a *previous* account, and answering with a different one would be
+        # an invention. When there is no previous account we say so.
         return AccountRef(reason="no_previous")
     if words & {normalize_text(w) for w in LATEST}:
         return AccountRef(account=ids[-1], reason="latest")

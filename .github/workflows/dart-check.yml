@@ -1,0 +1,91 @@
+name: Dart and Python checks
+
+# Fast feedback loop (stage E): static analysis and the whole Python suite in a
+# couple of minutes, without waiting for the APK build. Failures write their real
+# output into the repository, because workflow logs are not always retrievable.
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Analyze
+        run: |
+          set +e
+          flutter analyze --no-fatal-infos --no-fatal-warnings > /tmp/an.txt 2>&1
+          code=$?
+          cat /tmp/an.txt
+          if [ $code -ne 0 ]; then
+            {
+              echo "exit=$code"
+              echo "commit=${GITHUB_SHA}"
+              echo "date=$(date -u +%FT%TZ)"
+              echo "shown=$(date -u +%s%N)"
+              grep -E "error •|error:" /tmp/an.txt | head -200
+              echo "--- raw (first 60 lines) ---"
+              head -60 /tmp/an.txt
+            } > docs/ci_analyze.txt
+            git config user.name "ci-report"
+            git config user.email "ci-report@xart.invalid"
+            git add docs/ci_analyze.txt
+            git commit -m "ci: analyzer report [skip ci]" || true
+            git pull --rebase origin "${GITHUB_REF_NAME}" || true
+            git push origin "HEAD:${GITHUB_REF_NAME}" || true
+          fi
+          exit $code
+
+  python-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install requests
+
+      - name: Run every Python suite
+        run: |
+          set +e
+          fail=0
+          : > /tmp/py.txt
+          for f in tests/test_*.py; do
+            echo "=== $f" | tee -a /tmp/py.txt
+            python3 "$f" >> /tmp/py.txt 2>&1
+            rc=$?
+            echo "$f exit=$rc"
+            [ $rc -ne 0 ] && fail=1
+          done
+          if [ $fail -ne 0 ]; then
+            {
+              echo "date=$(date -u +%FT%TZ)"
+              echo "commit=${GITHUB_SHA}"
+              echo "shown=$(date -u +%s%N)"
+              grep -E "^(=== |FAIL:|ERROR:|Ran |OK|FAILED|AssertionError)" /tmp/py.txt | head -300
+            } > docs/ci_pytests.txt
+            git config user.name "ci-report"
+            git config user.email "ci-report@xart.invalid"
+            git add docs/ci_pytests.txt
+            git commit -m "ci: python test report [skip ci]" || true
+            git pull --rebase origin "${GITHUB_REF_NAME}" || true
+            git push origin "HEAD:${GITHUB_REF_NAME}" || true
+            exit 1
+          fi

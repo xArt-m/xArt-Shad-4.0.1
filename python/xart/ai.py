@@ -124,7 +124,9 @@ _INTENTS = [
     ("account_details", ["مشخصات", "جزئیات حساب", "پروفایل حساب", "پروفایل", "اطلاعات حساب", "details", "account info",
                          "تفاصيل الحساب", "معلومات الحساب"]),
     ("remove_account", ["حذف حساب", "اکانت رو حذف", "حساب رو حذف", "پاک کن حساب", "remove account",
-                        "delete account", "احذف الحساب", "حذف الحساب"]),
+                        "delete account", "احذف الحساب", "حذف الحساب",
+                        "حذف کن", "حذفش", "پاکش", "بردار", "برداشتن", "حذفش کن",
+                        "delete it", "remove it", "احذفه", "امسح"]),
     ("reconnect_account", ["اتصال مجدد", "دوباره وصل", "وصلش کن", "درستش کن",
                            "اتصالش رو درست", "reconnect", "reconnect account", "fix the connection",
                            "repair the connection", "إعادة الاتصال", "اعد الاتصال", "صلح الاتصال",
@@ -277,7 +279,7 @@ def parse_intent(text):
         return composite
     if best_hits == 0:
         return "unknown", 0.3
-    need = _NOUN_GUARD.get(best)
+    need = None if best == "remove_account" else _NOUN_GUARD.get(best)
     if need:
         words = set(t.split())
         has_noun = any(n in t for n in need) or bool(words & _REF_WORDS)
@@ -786,6 +788,7 @@ class Art:
                              "code": "invalid_step"}}
 
         steps, reports, reply_lines = [], [], []
+        ran_any = False
         hint = account_hint
         failed_at = 0
         payload = None
@@ -801,6 +804,8 @@ class Art:
                 ok = False
             if intent_i in _ACCOUNT_INTENTS and not action and payload.get("tool", "") == "":
                 ok = False
+            if d.get("executed") is True:
+                ran_any = True
             steps.append({"step": p["clause"], "tool": payload.get("tool") or intent_i or "",
                           "intent": intent_i, "ok": bool(ok),
                           "account": action.get("account") or (payload.get("data") or {}).get("account") or ""})
@@ -814,7 +819,10 @@ class Art:
                 failed_at = p["n"]
                 break
 
-        executed_any = any(s["ok"] for s in steps)
+        # Honesty about state: a planned action is *prepared* for the app layer,
+        # only a step that really ran (and said so) counts as executed.
+        prepared_any = any(st["ok"] and st.get("account") for st in steps)
+        executed_any = ran_any
         head = {"fa": "قدم‌ها را به ترتیب اجرا کردم:" if not failed_at else "قدم %d انجام نشد؛ بقیه را اجرا نکردم:" % failed_at,
                 "en": "Ran the steps in order:" if not failed_at else "Step %d failed; I did not run the rest:" % failed_at,
                 "ar": "نفّذت الخطوات بالترتيب:" if not failed_at else "الخطوة %d لم تنجح؛ لم أنفّذ الباقي:" % failed_at}.get(lang, "")
@@ -830,8 +838,9 @@ class Art:
                 "engine": "xart_local_engine",
                 "requires_confirmation": any((r or {}).get("requires_confirmation") for r in reports),
                 "confirm_token": "", "reports": reports, "steps": steps,
-                "data": {"executed": executed_any, "ok": not failed_at,
-                         "failed_step": failed_at, "count": len(steps)}}
+                "data": {"executed": executed_any, "prepared": prepared_any,
+                         "ok": not failed_at, "failed_step": failed_at,
+                         "count": len(steps)}}
 
     def chat(self, text, account_hint=""):
         request_id = "art-" + uuid.uuid4().hex[:8]

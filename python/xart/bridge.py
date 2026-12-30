@@ -1787,6 +1787,70 @@ def m_llm_generate(a):
                               stops=("<|im_end|>",))
 
 
+# ------------------------------------------------------------ memory layers
+# Stage E6: the memory the user can see and manage. Every write goes through
+# ArtMemory, which refuses credentials and labels trust, source and expiry.
+_memory = None
+
+
+def _get_memory():
+    global _memory
+    if _memory is None:
+        from .memory import ArtMemory
+        _memory = ArtMemory(store)
+    return _memory
+
+
+def m_memory_view(a):
+    """Everything memory knows, grouped by layer, with dates and trust."""
+    return _get_memory().view()
+
+
+def m_memory_stats(a):
+    return _get_memory().stats()
+
+
+def m_memory_remember(a):
+    layer = a.get("layer", "preference")
+    key = str(a.get("key") or "").strip()
+    if not key:
+        raise ValueError("کلید حافظه مشخص نیست.")
+    from .memory import SecretRejected
+    try:
+        e = _get_memory().put(layer, key, a.get("value", ""),
+                              confidence=a.get("confidence", "definite"),
+                              source=a.get("source", "user"))
+    except SecretRejected:
+        # The refusal is the answer: credentials are never stored.
+        return {"stored": False, "code": "secret_rejected"}
+    return {"stored": True, "entry": e}
+
+
+def m_memory_delete(a):
+    m = _get_memory()
+    if a.get("id"):
+        return {"deleted": m.drop_id(a["id"])}
+    if a.get("layer") and a.get("key"):
+        return {"deleted": m.drop(a["layer"], a["key"])}
+    if a.get("layer"):
+        m.clear_layer(a["layer"])
+        return {"deleted": True, "layer": a["layer"]}
+    raise ValueError("برای حذف، شناسه یا نام لایه لازم است.")
+
+
+def m_memory_clear(a):
+    """Wipe every layer. Conversation turns go too — this is the user's right."""
+    return {"cleared": _get_memory().wipe()}
+
+
+def m_memory_correction(a):
+    """The user corrected Art: the correction is definite and wins later."""
+    m = _get_memory()
+    r = m.correct(a.get("wrong", ""), a.get("right", ""),
+                  layer=a.get("layer", "preference"), key=a.get("key"))
+    return {"recorded": True, "entry": r["entry"]}
+
+
 def m_shutdown(a):
     async def go():
         for acc in list(_clients):
