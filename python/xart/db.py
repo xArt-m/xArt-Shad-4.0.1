@@ -185,6 +185,30 @@ class ShadDB:
                 finished_at INTEGER DEFAULT 0
             );
 
+            CREATE TABLE IF NOT EXISTS send_limits (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                matched_text TEXT NOT NULL,
+                retry_after_s INTEGER DEFAULT 0,
+                official INTEGER DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                expires_at INTEGER DEFAULT 0,
+                cleared_at INTEGER DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account TEXT DEFAULT '',
+                action TEXT NOT NULL,
+                detail TEXT DEFAULT '',
+                created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_limits_acc
+                ON send_limits(account, cleared_at, created_at);
+            CREATE INDEX IF NOT EXISTS idx_audit_created
+                ON audit_log(created_at);
+
             CREATE TABLE IF NOT EXISTS error_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 account TEXT DEFAULT '',
@@ -356,6 +380,68 @@ class ShadDB:
             )
         self.conn.commit()
         return new_state
+
+    # ------------------------------------------------------------ limits & audit
+    def record_limit(self, account, kind, matched_text, retry_after_s=0,
+                     official=False, now=None):
+        """Persist a restriction reported by the official service.
+
+        `official` is True only when the API itself stated a wait time; we never
+        invent a number. Unknown waits are stored as 0 => status UNKNOWN.
+        """
+        now = _now() if now is None else int(now)
+        retry = max(0, int(retry_after_s or 0))
+        expires = now + retry if retry else 0
+        cur = self.conn.execute(
+            "INSERT INTO send_limits (account, kind, matched_text, retry_after_s,"
+            " official, created_at, expires_at) VALUES (?,?,?,?,?,?,?)",
+            (account, kind, str(matched_text)[:500], retry, 1 if official else 0, now, expires),
+        )
+        self.conn.commit()
+        return {"id": cur.lastrowid, "account": account, "kind": kind,
+                "retry_after_s": retry, "official": bool(official),
+                "created_at": now, "expires_at": expires}
+
+    def active_limit(self, account, now=None):
+        """Return the newest unexpired restriction for an account, else None."""
+        now = _now() if now is None else int(now)
+        row = self.conn.execute(
+            "SELECT * FROM send_limits WHERE account=? AND cleared_at=0 "
+            "AND (expires_at=0 OR expires_at>?) ORDER BY id DESC LIMIT 1",
+            (account, now),
+        ).fetchone()
+        if row is None:
+            return None
+        d = dict(row)
+        d["wait_remaining_s"] = max(0, (d["expires_at"] or 0) - now) if d["expires_at"] else 0
+        d["known"] = bool(d["expires_at"])
+        return d
+
+    def clear_limits(self, account):
+        self.conn.execute(
+            "UPDATE send_limits SET cleared_at=? WHERE account=? AND cleared_at=0",
+            (_now(), account),
+        )
+        self.conn.commit()
+
+    def add_audit(self, action, detail="", account=""):
+        self.conn.execute(
+            "INSERT INTO audit_log (account, action, detail, created_at) VALUES (?,?,?,?)",
+            (str(account), str(action), str(detail)[:1000], _now()),
+        )
+        self.conn.commit()
+
+    def get_audit(self, limit=100, account=""):
+        if account:
+            rows = self.conn.execute(
+                "SELECT * FROM audit_log WHERE account=? ORDER BY id DESC LIMIT ?",
+                (account, int(limit)),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (int(limit),),
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     def record_scan(self, account, scanned_count, total_count, error_count, duplicate_count, status, summary_json):
         now = _now()

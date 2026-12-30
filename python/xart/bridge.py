@@ -7,6 +7,7 @@ No secret (code / password / auth / private key) is stored in logs or returned.
 import asyncio, builtins, json, os, queue, random, sys, threading, time, traceback, zipfile, glob
 
 from . import store, VERSION
+from . import limits as limits_engine
 from .util import *
 
 PLATFORM = "shad_android"
@@ -753,9 +754,22 @@ def m_job_start(a):
     plans = [p for p in plans if p["items"]]
     if not plans:
         raise RuntimeError("چیزی برای ارسال نیست.")
+    # Official-limits gate: a restricted account may never start sending.
+    db = _get_db()
+    for p_ in plans:
+        cap = limits_engine.capacity(db, p_["acc"], requested=len(p_["items"]))
+        if cap["blocked"]:
+            db.add_audit("job_blocked_limit",
+                         "account=%s reason=%s wait=%ss" % (p_["acc"], cap["reason"], cap["wait_remaining_s"]),
+                         account=p_["acc"])
+            raise RuntimeError(limits_engine.explain(cap, store.load_settings().get("lang", "fa")))
     _job = JobState(plans)
     job = _job
     job.profile = PROFILES[store.load_settings()["profile"]][0]
+    for p_ in plans:
+        db.add_audit("job_started",
+                     "account=%s kind=%s count=%d" % (p_["acc"], p_.get("kind", "main"), len(p_["items"])),
+                     account=p_["acc"])
     asyncio.run_coroutine_threadsafe(_run_job(job), LOOP)
     return {"started": True}
 
@@ -860,6 +874,10 @@ async def _run_send(job, client, plan, s):
                 job.last_error = "Timeout: " + friendly_error(e)
                 _record(plan["acc"], plan["kind"], False, err=job.last_error)
                 try:
+                    limits_engine.record_error(db, plan["acc"], job.last_error, "send:%s" % db_kind)
+                except Exception:
+                    pass
+                try:
                     db.record_send_result(plan["acc"], str(guid), db_kind, text, "unknown", error=job.last_error)
                 except Exception:
                     pass
@@ -874,9 +892,18 @@ async def _run_send(job, client, plan, s):
                 except Exception:
                     pass
                 job.add_log("خطا: " + job.last_error)
+                info = None
+                try:
+                    info = limits_engine.record_error(db, plan["acc"], job.last_error, "send:%s" % db_kind)
+                except Exception:
+                    info = None
                 if is_restriction(e):
                     job.stop = True
-                    job.reason = "محدودیت یا مشکل احراز هویت: " + job.last_error
+                    lang = store.load_settings().get("lang", "fa")
+                    if info and info.get("restricted"):
+                        job.reason = limits_engine.explain(info, lang)
+                    else:
+                        job.reason = "محدودیت یا مشکل احراز هویت: " + job.last_error
                     job.processed += 1
                     return
                 if auto_slow:
@@ -1304,6 +1331,61 @@ def m_ai_confirm(a):
     if not token:
         raise ValueError("توکن تأیید لازم است.")
     return _get_art().confirm(token)
+
+
+def m_limits_status(a):
+    """Official limit state per account + trilingual explanation. No invented numbers."""
+    db = _get_db()
+    lang = str(a.get("lang") or store.load_settings().get("lang", "en"))
+    out = []
+    known = {x["account"] for x in m_list_accounts({})["accounts"]}
+    for row in db.conn.execute(
+            "SELECT DISTINCT account FROM send_limits WHERE account<>''").fetchall():
+        known.add(row["account"])
+    for row in db.conn.execute(
+            "SELECT DISTINCT account FROM contacts WHERE account<>''").fetchall():
+        known.add(row["account"])
+    for acc in sorted(known):
+        cap = limits_engine.capacity(db, acc, requested=0)
+        lim = cap.get("limit")
+        out.append({
+            "account": acc,
+            "blocked": cap["blocked"],
+            "known": cap["known"],
+            "wait_remaining_s": cap["wait_remaining_s"],
+            "reason": cap["reason"],
+            "explanation": limits_engine.explain(lim, lang) if lim else "",
+            "limit": lim or {},
+        })
+    return {"accounts": out, "generated_at": int(time.time())}
+
+
+def m_audit_log(a):
+    db = _get_db()
+    rows = db.get_audit(int(a.get("limit") or 100), str(a.get("account") or ""))
+    return {"entries": rows}
+
+
+def m_audit_add(a):
+    """UI-facing audit hook for the controlled service layer (never stores secrets)."""
+    action = str(a.get("action") or "").strip()
+    if not action:
+        raise ValueError("action لازم است.")
+    low = action.lower()
+    for bad in ("password", "otp", "code=", "2fa", "token"):
+        if bad in low:
+            raise ValueError("این رویداد حاوی اطلاعات حساس است و ثبت نمی‌شود.")
+    _get_db().add_audit(action, str(a.get("detail") or ""), str(a.get("account") or ""))
+    return {"ok": True}
+
+
+def m_limits_clear(a):
+    acc = str(a.get("account") or "")
+    if not acc:
+        raise ValueError("حساب مشخص نیست.")
+    _get_db().clear_limits(acc)
+    _get_db().add_audit("limits_cleared", "manual review by user", account=acc)
+    return {"ok": True}
 
 
 def m_shutdown(a):
