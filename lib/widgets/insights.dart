@@ -83,7 +83,7 @@ class InsightsCard extends StatelessWidget {
         const SizedBox(height: 6),
         Directionality(
           textDirection: TextDirection.ltr,
-          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: const [
+          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
             Text('00', style: TextStyle(color: C.text2, fontSize: 10)),
             Text('06', style: TextStyle(color: C.text2, fontSize: 10)),
             Text('12', style: TextStyle(color: C.text2, fontSize: 10)),
