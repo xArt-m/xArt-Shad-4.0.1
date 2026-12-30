@@ -185,6 +185,19 @@ class ArtClient {
   static Future<void> auditAdd(String action, [String detail = '']) async {
     await Bridge.call('audit_add', {'action': action, 'detail': detail});
   }
+  /// Live status of the on-device engine (offline, LLM truth, memory, KB).
+  static Future<Map<String, dynamic>> engineStatus() => Bridge.map('engine_status', {});
+
+  /// Direct engine call (plan -> tools -> verification -> answer).
+  static Future<Map<String, dynamic>> engineChat(String text, {String account = ''}) =>
+      Bridge.map('engine_chat', {'text': text, 'account': account});
+
+  /// The real tool manifest Art may use.
+  static Future<List<Map<String, dynamic>>> tools() async {
+    final d = await Bridge.map('ai_tools', {});
+    final list = (d['tools'] as List?) ?? const [];
+    return list.map((e) => (e as Map).cast<String, dynamic>()).toList();
+  }
 }
 
 class ArtMessage {
@@ -230,18 +243,6 @@ class ArtMessage {
         reports: a.reports,
         steps: a.steps,
       );
-  /// Live status of the on-device engine (offline, LLM truth, memory, KB).
-  static Future<Map<String, dynamic>> engineStatus() => Bridge.map('engine_status', {});
 
-  /// Direct engine call (plan -> tools -> verification -> answer).
-  static Future<Map<String, dynamic>> engineChat(String text, {String account = ''}) =>
-      Bridge.map('engine_chat', {'text': text, 'account': account});
-
-  /// The real tool manifest Art may use.
-  static Future<List<Map<String, dynamic>>> tools() async {
-    final d = await Bridge.map('ai_tools', {});
-    final list = (d['tools'] as List?) ?? const [];
-    return list.map((e) => (e as Map).cast<String, dynamic>()).toList();
-  }
 
 }
