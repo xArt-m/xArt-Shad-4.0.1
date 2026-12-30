@@ -232,13 +232,14 @@ jobs:
           {
             cmake -S /tmp/llama.cpp -B /tmp/build -DCMAKE_BUILD_TYPE=Release \
                   -DLLAMA_BUILD_TESTS=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_SERVER=OFF
-            cmake --build /tmp/build -j"$(nproc)"
+            cmake --build /tmp/build --target llama-cli -j"$(nproc)" || \
+              cmake --build /tmp/build -j"$(nproc)"
           } > /tmp/build.log 2>&1 || {
             tail -120 /tmp/build.log
             mkdir -p docs
-            { echo "llama.cpp build failed"; tail -150 /tmp/build.log; } > docs/llm_ci.log
+            { echo "llama.cpp build failed"; tail -150 /tmp/build.log; } > docs/llm_ci_bench.log
             git config user.name "xart-ci"; git config user.email "ci@xart.invalid"
-            git add docs/llm_ci.log; git commit -m "ci: llama.cpp build log [skip ci]" || true
+            git add docs/llm_ci_bench.log; git commit -m "ci: llama.cpp build log [skip ci]" || true
             git pull --rebase origin "${GITHUB_REF_NAME}" || true
             git push origin "HEAD:${GITHUB_REF_NAME}" || true
             exit 1

@@ -123,7 +123,6 @@ Java_com_xart_shad_LlamaBridge_nativeLoad(JNIEnv *env, jclass, jstring path, jin
 
     llama_model_params mp = llama_model_default_params();
     mp.n_gpu_layers = n_gpu_layers > 0 ? n_gpu_layers : 0;
-    mp.use_mmap = true;
 
     const auto t0 = std::chrono::steady_clock::now();
     g_model = llama_model_load_from_file(p.c_str(), mp);
