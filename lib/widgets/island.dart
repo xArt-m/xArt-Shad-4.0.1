@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
+import '../ai/art_client.dart';
+import '../design_system/ds.dart';
 import 'common.dart';
 
 /// Unified Dynamic-Island / Hyper-Island pill positioned high in the status bar area.
@@ -17,8 +19,10 @@ class IslandBar extends StatefulWidget {
 }
 
 class _IslandBarState extends State<IslandBar> {
-  // Modes: 0 = conn, 1 = acc, 2 = send
+  // Modes: 0 = conn, 1 = acc, 2 = send, 3 = AI / official limits
   int _mode = 0;
+  List<Map<String, dynamic>>? _limits;
+  bool _limitsLoading = false;
   bool _expanded = false;
   Timer? _autoClose;
   double _dragDx = 0;
@@ -37,7 +41,7 @@ class _IslandBarState extends State<IslandBar> {
   void _rotate(int dir) {
     HapticFeedback.selectionClick();
     final hasSend = app.jobRunning || app.jobTotal > 0;
-    final count = hasSend ? 3 : 2;
+    final count = hasSend ? 4 : 3;
     setState(() {
       _mode = (_mode + dir) % count;
       if (_mode < 0) _mode += count;
@@ -58,6 +62,9 @@ class _IslandBarState extends State<IslandBar> {
       _autoClose = Timer(const Duration(milliseconds: 2600), _close);
     } else if (_mode == 1) {
       app.refreshAccounts();
+    } else if (_mode == 3) {
+      await _loadLimits();
+      _autoClose = Timer(const Duration(milliseconds: 6000), _close);
     } else {
       _autoClose = Timer(const Duration(milliseconds: 4200), _close);
     }
@@ -74,12 +81,15 @@ class _IslandBarState extends State<IslandBar> {
         listenable: app,
         builder: (context, _) {
           final hasSend = app.jobRunning || app.jobTotal > 0;
-          final effectiveMode = app.jobRunning && !_expanded ? 2 : (_mode >= (hasSend ? 3 : 2) ? 0 : _mode);
+          final modeCount = hasSend ? 4 : 3;
+          final effectiveMode = app.jobRunning && !_expanded ? 2 : (_mode >= modeCount ? 0 : _mode);
           final accent = _accentFor(effectiveMode);
-          final compactW = effectiveMode == 2 ? 140.0 : 132.0;
+          final compactW = effectiveMode == 2 ? 140.0 : (effectiveMode == 3 ? 124.0 : 132.0);
           final accItems = app.accounts.length;
           final accH = (82.0 + 52.0 * accItems.clamp(0, 4) + 52.0).clamp(150.0, 340.0);
-          final expandedH = effectiveMode == 0 ? 124.0 : (effectiveMode == 1 ? accH : 134.0);
+          final expandedH = effectiveMode == 0
+              ? 124.0
+              : (effectiveMode == 1 ? accH : (effectiveMode == 3 ? 150.0 : 134.0));
           final w = _expanded ? expandedW : compactW;
           final h = _expanded ? expandedH : 28.0;
           final radius = _expanded ? 26.0 : 16.0;
@@ -141,11 +151,27 @@ class _IslandBarState extends State<IslandBar> {
     if (mode == 1) {
       return app.switchedFlash.isNotEmpty ? C.ok : C.purple;
     }
+    if (mode == 3) {
+      final blocked = (_limits ?? const []).where((l) => l['blocked'] == true).length;
+      return blocked > 0 ? C.warn : C.ok;
+    }
     return app.jobRunning ? C.cyan : C.ok;
   }
 
+  Future<void> _loadLimits() async {
+    if (mounted) setState(() => _limitsLoading = true);
+    try {
+      final l = await ArtClient.limits(lang: L10n.lang);
+      if (mounted) setState(() => _limits = l);
+    } catch (_) {
+      if (mounted) setState(() => _limits = null);
+    } finally {
+      if (mounted) setState(() => _limitsLoading = false);
+    }
+  }
+
   Widget _buildCompact(int mode, bool hasSend) {
-    final dots = _dots(mode, hasSend ? 3 : 2);
+    final dots = _dots(mode, hasSend ? 4 : 3);
     if (mode == 0) {
       final col = _accentFor(0);
       final label = app.connState == 'ok' ? 'isl_ok'.tr : (app.connState == 'fail' ? 'isl_fail'.tr : 'isl_connecting'.tr);
@@ -178,6 +204,27 @@ class _IslandBarState extends State<IslandBar> {
             Avatar(name: label, size: 18),
           const SizedBox(width: 6),
           Flexible(child: Text(flash ? 'isl_switched'.tr : (busy ? 'isl_switching'.tr : label), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Colors.white), maxLines: 1, overflow: TextOverflow.ellipsis)),
+          const SizedBox(width: 6),
+          dots,
+        ]),
+      );
+    }
+    if (mode == 3) {
+      final blocked = (_limits ?? const []).where((l) => l['blocked'] == true).length;
+      return Padding(
+        key: const ValueKey('c-ai'),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          const ArtAvatar(size: 16, ring: false, speaking: true),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              blocked > 0 ? 'Shad limit · $blocked' : 'Art · AI',
+              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Colors.white),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
           const SizedBox(width: 6),
           dots,
         ]),
@@ -254,6 +301,40 @@ class _IslandBarState extends State<IslandBar> {
               _addRow(),
             ]),
           ),
+        ]),
+      );
+    }
+    if (mode == 3) {
+      final rows = _limits ?? const <Map<String, dynamic>>[];
+      final blocked = rows.where((l) => l['blocked'] == true).toList();
+      return Padding(
+        key: const ValueKey('e-ai'),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+          Row(children: [
+            const ArtAvatar(size: 20, speaking: true),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text('Art · offline AI core',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Colors.white)),
+            ),
+            if (_limitsLoading)
+              const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.8, color: Colors.white54))
+            else
+              ArtPill(blocked.isEmpty ? 'limits OK' : '${blocked.length} blocked',
+                  color: blocked.isEmpty ? C.ok : C.warn),
+          ]),
+          const SizedBox(height: 8),
+          Text(
+            blocked.isEmpty
+                ? 'No active official limit. Art never bypasses a service limit.'
+                : blocked.first['explanation'].toString(),
+            style: const TextStyle(color: C.text2, fontSize: 11, height: 1.35),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 6),
+          Text('Accounts scanned: ${rows.length}', style: const TextStyle(color: C.text2, fontSize: 10.5)),
         ]),
       );
     }
