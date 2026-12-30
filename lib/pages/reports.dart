@@ -14,6 +14,7 @@ class ReportsPage extends StatefulWidget {
 class _ReportsPageState extends State<ReportsPage> {
   Map<String, dynamic>? r;
   Map<String, List<Map<String, dynamic>>> camps = {};
+  Map<String, List<Map<String, dynamic>>> unknowns = {};
   String err = '';
 
   @override
@@ -26,15 +27,35 @@ class _ReportsPageState extends State<ReportsPage> {
     try {
       r = await Bridge.map('report');
       camps = {};
+      unknowns = {};
       for (final a in app.accounts) {
         final c = await Bridge.map('campaigns', {'account': a['account']});
         camps[a['account'] as String] = (c['campaigns'] as List).map((e) => (e as Map).cast<String, dynamic>()).toList();
+        unknowns[a['account'] as String] = ((c['unknowns'] as List?) ?? []).map((e) => (e as Map).cast<String, dynamic>()).toList();
       }
       err = '';
     } on BridgeError catch (e) {
       err = e.message;
     }
     if (mounted) setState(() {});
+  }
+
+  String _fmtT(int t) {
+    if (t <= 0) return '';
+    final d = DateTime.fromMillisecondsSinceEpoch(t * 1000);
+    String p2(int v) => v.toString().padLeft(2, '0');
+    return '${d.year}-${p2(d.month)}-${p2(d.day)} ${p2(d.hour)}:${p2(d.minute)}';
+  }
+
+  Future<void> _resolveUnknown(String acc, Map<String, dynamic> u, String outcome) async {
+    final kind = (camps[acc] ?? []).any((c) => c['hash'] == u['hash']) ? 'announce' : 'verify';
+    if (!await confirmDialog(context, outcome == 'sent' ? 'unknown_mark_sent'.tr : 'unknown_mark_failed'.tr, '', color: C.warn)) return;
+    try {
+      await Bridge.call('campaigns', {'account': acc, 'op': 'resolve_unknown', 'hash': u['hash'], 'guid': u['guid'], 'outcome': outcome, 'kind': kind});
+      _load();
+    } catch (e) {
+      if (mounted) showMsg(context, '$e', error: true);
+    }
   }
 
   @override
@@ -97,6 +118,26 @@ class _ReportsPageState extends State<ReportsPage> {
                       ]),
                     ),
                   ),
+                if (unknowns.values.any((l) => l.isNotEmpty)) ...[
+                  SectionTitle('unknown_title'.tr),
+                  Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('unknown_sub'.tr, style: TextStyle(color: C.text2, fontSize: 12.5, height: 1.5))),
+                  for (final acc in unknowns.keys)
+                    for (final u in unknowns[acc]!)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: GlassLite(
+                          border: C.warn.o(0.45),
+                          child: Row(children: [
+                            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text((u['name'] ?? '').toString().isNotEmpty ? u['name'].toString() : ((u['guid'] ?? '').toString().length > 8 ? '${u['guid']}'.substring(0, 8) : '${u['guid']}'), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis),
+                              Text('${u['hash']}  •  ${_fmtT((u['t'] ?? 0) as int)}', style: TextStyle(color: C.text2, fontSize: 11.5)),
+                            ])),
+                            TextButton(onPressed: () => _resolveUnknown(acc, u, 'sent'), child: Text('unknown_mark_sent'.tr, style: TextStyle(color: C.ok, fontWeight: FontWeight.w700))),
+                            TextButton(onPressed: () => _resolveUnknown(acc, u, 'failed'), child: Text('unknown_mark_failed'.tr, style: TextStyle(color: C.err, fontWeight: FontWeight.w700))),
+                          ]),
+                        ),
+                      ),
+                ],
                 SectionTitle('errors'.tr),
                 if ((d['errors'] as List).isEmpty) Glass(child: Text('—', style: TextStyle(color: C.text2))),
                 for (final e in (d['errors'] as List).take(10))

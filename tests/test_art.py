@@ -134,4 +134,13 @@ assert r["action"] is None and r["text"], r
 c("art_memory", op="clear")
 assert c("art_memory", op="get")["data"]["memory"] == {}
 
+# 12) UNKNOWN listing + manual resolution (sent) via campaigns op
+r = c("campaigns", account="a2", op="list_unknown")["data"]
+assert any(u["guid"] == "u05" and u["hash"] == h for u in r["unknowns"]), r
+c("campaigns", account="a2", op="resolve_unknown", hash=h, guid="u05", outcome="sent", kind="announce")
+r = c("campaigns", account="a2", op="list_unknown")["data"]
+assert not any(u["guid"] == "u05" for u in r["unknowns"]), r
+p = c("job_prepare", kind="announce", accounts=["a2"])["data"]
+assert p["infos"][0]["unknown"] == 0 and p["infos"][0]["already"] == 1 and p["total"] == 9, p  # u05 resolved as sent
+
 print("ART SELF-TEST OK")

@@ -1061,6 +1061,43 @@ def m_exclude(a):
     return {"items": [x for x in store.read_text("exclude.txt", "").splitlines() if x.strip()]}
 
 
+def _unknown_items(acc):
+    """Journal-UNKNOWN contacts for an account: intent written but outcome never recorded
+    (crash mid-send). They are excluded from every auto plan; the user resolves them manually."""
+    names = {}
+    cdata = store.jload("contacts_%s.json" % acc, None) or {}
+    for u in (cdata.get("users") or []):
+        if not isinstance(u, dict):
+            continue
+        gkey = u.get("user_guid") or u.get("guid") or u.get("id")
+        nm = u.get("name") or ((u.get("first_name") or "") + " " + (u.get("last_name") or "")).strip()
+        if gkey and nm:
+            names[str(gkey)] = nm
+    items = []
+    pre = "journal_%s_" % acc
+    for path in sorted(glob.glob(store.p(pre + "*.jsonl"))):
+        fn = os.path.basename(path)
+        h = fn[len(pre):-len(".jsonl")]
+        _sent, unknown = _journal_state(acc, h)
+        if not unknown:
+            continue
+        times = {}
+        try:
+            with open(path, encoding="utf-8") as fh:
+                for ln in fh:
+                    try:
+                        ev = json.loads(ln)
+                    except Exception:
+                        continue
+                    if ev.get("phase") == "intent" and ev.get("guid"):
+                        times[ev["guid"]] = ev.get("t", 0)
+        except Exception:
+            pass
+        for gkey in sorted(unknown):
+            items.append({"guid": gkey, "hash": h, "t": times.get(gkey, 0), "name": names.get(gkey, "")})
+    return items
+
+
 def m_campaigns(a):
     acc = _check_acc(a["account"])
     op = a.get("op", "list")
@@ -1085,6 +1122,7 @@ def m_campaigns(a):
                     with open(store.p(fn), "a", encoding="utf-8") as f:
                         f.write(guid + "\n")
     return {"campaigns": store.account_campaigns(acc),
+            "unknowns": _unknown_items(acc),
             "verify": [{"hash": h, "count": store.count_lines(f)} for h, f in store.ver_files(acc)]}
 
 

@@ -21,7 +21,7 @@ class HomePage extends StatelessWidget {
         final total = app.stats['total'] ?? (a == null ? 0 : (a['contacts'] ?? 0));
         return PageScaffold(
           title: 'welcome'.tr,
-          subtitle: 'welcome_sub'.tr,
+          subtitle: app.displayName.isNotEmpty ? 'art_welcome_home'.trf([app.displayName]) : 'welcome_sub'.tr,
           onRefresh: () async {
             await app.refreshAccounts();
             await app.checkConnection();
