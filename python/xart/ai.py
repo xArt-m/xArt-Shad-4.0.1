@@ -116,7 +116,8 @@ _INTENTS = [
                          "الاسم والسيرة", "نبذة"]),
     # --- account lifecycle (stage E): the fast layer still answers these; the
     # model is used for free-form phrasing of the same requests.
-    ("add_account", ["اکانت جدید", "اکانت اضافه", "حساب جدید", "حساب اضافه", "اکانت نو",
+    ("add_account", ["اکانت اضاف کن", "اکانت اضاف", "اکاونت جدید", "حساب جدید بساز",
+                        "اکانت جدید", "اکانت اضافه", "حساب جدید", "حساب اضافه", "اکانت نو",
                      "یه اکانت اضافه", "یک اکانت اضافه", "add account", "new account",
                      "add an account", "حساب جديد", "إضافة حساب", "اضف حساب"]),
     ("login_account", ["ورود کن", "لاگین", "وارد شو", "وارد حساب", "ورود به حساب",
@@ -269,8 +270,13 @@ def split_clauses(text):
     return loose
 
 
-def parse_intent(text):
-    """Offline keyword intent parser. Returns (intent, confidence)."""
+def parse_intent(text, names=()):
+    """Offline keyword intent parser. Returns (intent, confidence).
+
+    `names` are the live account names/usernames: a sentence that names an
+    account is understood even when it does not use the word "account"
+    («Sara رو باز کن»). Nothing is guessed — the names come from the registry.
+    """
     t = normalize_text(text)
     if not t:
         return "unknown", 0.0
@@ -307,7 +313,8 @@ def parse_intent(text):
     need = None if best == "remove_account" else _NOUN_GUARD.get(best)
     if need:
         words = set(t.split())
-        has_noun = any(n in t for n in need) or bool(words & _REF_WORDS)
+        has_noun = (any(n in t for n in need) or bool(words & _REF_WORDS)
+                    or any(f and normalize_text(str(f)) in t for f in names))
         if not has_noun:
             return ("unknown", 0.3) if composite is None else composite
     return best, conf
@@ -533,7 +540,10 @@ class Art:
         # or when it names a real account. A hint that contradicts a populated
         # registry is ignored: Art never acts on a ghost id.
         hint_ok = str(hint) if hint and (not ids or str(hint) in ids) else ""
-        active = hint_ok or self.memory.short.get("last_account") or (ids[0] if ids else "")
+        # The account used last is the most recent truth; the screen hint is a
+        # default for the first turn only.
+        active = (self.memory.short.get("last_account") or hint_ok
+                  or (ids[0] if ids else ""))
         try:
             ref = account_ops.resolve(text or "", rows, memory=self.memory, active=active)
         except Exception:
@@ -796,8 +806,9 @@ class Art:
         if len(clauses) < 2:
             return None
         plans = []
+        names = self._account_names()
         for i, c in enumerate(clauses, 1):
-            ci, cc = parse_intent(c)
+            ci, cc = parse_intent(c, names)
             plans.append({"n": i, "clause": c, "intent": ci, "conf": cc})
         # Ellipsis: «… اکانت دوم رو» means the previous verb applies to it. When a
         # clause is just an account reference, it inherits the previous intent
@@ -892,10 +903,23 @@ class Art:
                          "ok": not failed_at, "failed_step": failed_at,
                          "count": len(steps)}}
 
+    def _account_names(self):
+        """Names a sentence may use for an account (registry truth only)."""
+        try:
+            rows = self.accounts_provider() or []
+        except Exception:
+            rows = []
+        out = []
+        for r in rows:
+            for f in (r.get("name"), r.get("username"), r.get("account")):
+                if f:
+                    out.append(str(f))
+        return out
+
     def chat(self, text, account_hint=""):
         request_id = "art-" + uuid.uuid4().hex[:8]
         lang = detect_language(text)
-        intent, conf = parse_intent(text)
+        intent, conf = parse_intent(text, self._account_names())
         self.memory.short["last_intent"] = intent
         acc = self._account(text, account_hint)
         if acc:
