@@ -4,6 +4,7 @@ import '../core/bridge.dart';
 import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
+import '../design_system/ds.dart';
 import '../widgets/common.dart';
 
 class AccountsPage extends StatefulWidget {
@@ -97,31 +98,34 @@ class _AccountsPageState extends State<AccountsPage> {
   Future<void> _logout(Map<String, dynamic> a) async {
     final acc = a['account'] as String;
     var remote = false;
-    final ok = await showDialog<bool>(
+    final ok = await showArtBubble<bool>(
       context: context,
+      tag: 'logout:$acc',
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => Directionality(
-          textDirection: L10n.rtl ? TextDirection.rtl : TextDirection.ltr,
-          child: AlertDialog(
-            backgroundColor: const Color(0xF0141D2F),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: BorderSide(color: Colors.white.o(0.18))),
-            title: Text('logout_title'.tr),
-            content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('logout_body'.trf([acc]), style: const TextStyle(color: C.text2, height: 1.5)),
-              const SizedBox(height: 8),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: remote,
-                onChanged: (v) => setS(() => remote = v ?? false),
-                title: Text('logout_remote'.tr, style: const TextStyle(fontSize: 13)),
-                controlAffinity: ListTileControlAffinity.leading,
-              ),
+        builder: (ctx, setS) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('logout_title'.tr, style: DS.h2),
+            const SizedBox(height: 8),
+            Text('logout_body'.trf([acc]), style: TextStyle(color: DS.fg2, height: 1.5)),
+            const SizedBox(height: 4),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: remote,
+              onChanged: (v) => setS(() => remote = v ?? false),
+              title: Text('logout_remote'.tr, style: const TextStyle(fontSize: 13)),
+              controlAffinity: ListTileControlAffinity.leading,
+            ),
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(child: ArtButton(label: 'cancel'.tr, ghost: true,
+                  onTap: () => Navigator.pop(ctx, false))),
+              const SizedBox(width: 10),
+              Expanded(child: ArtButton(label: 'logout'.tr, danger: true,
+                  onTap: () => Navigator.pop(ctx, true))),
             ]),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('cancel'.tr)),
-              TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text('logout'.tr, style: const TextStyle(color: C.err, fontWeight: FontWeight.w800))),
-            ],
-          ),
+          ],
         ),
       ),
     );

@@ -60,33 +60,123 @@ class DS {
 }
 
 /// Bubble-shaped glass dialog (confirmations, quick menus, small settings).
+///
+/// Stage E3: every popup in the app goes through this one function, so motion,
+/// barrier, de-duplication and Back handling are identical everywhere:
+/// scale + fade from the touched point (or centre), reverse on close, a `tag`
+/// that prevents the same popup from opening twice on rapid taps, and a
+/// `anchor` that keeps the bubble inside the safe area next to the finger.
+final Set<String> _artPopupTags = <String>{};
+
+bool artPopupOpen(String tag) => _artPopupTags.contains(tag);
+
+Future<T?> showArtBubble<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  Offset? anchor,
+  String? tag,
+  bool dismissible = true,
+  double maxWidth = 380,
+}) async {
+  if (tag != null) {
+    if (_artPopupTags.contains(tag)) return null;
+    _artPopupTags.add(tag);
+  }
+  final media = MediaQuery.of(context);
+  try {
+    return await showGeneralDialog<T>(
+      context: context,
+      barrierDismissible: dismissible,
+      barrierLabel: 'sheet',
+      barrierColor: DS.light ? const Color(0x33000000) : const Color(0x99000000),
+      transitionDuration: media.disableAnimations
+          ? Duration.zero
+          : const Duration(milliseconds: 220),
+      pageBuilder: (ctx, _, __) => const SizedBox.shrink(),
+      transitionBuilder: (ctx, anim, _, __) {
+        final c = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic,
+            reverseCurve: Curves.easeInCubic);
+        final card = Material(
+          type: MaterialType.transparency,
+          child: GlassCard(child: builder(ctx)),
+        );
+        final body = ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: maxWidth,
+            maxHeight: media.size.height * 0.80,
+          ),
+          child: card,
+        );
+        if (anchor == null) {
+          return FadeTransition(
+            opacity: c,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.94, end: 1).animate(c),
+              child: SafeArea(
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: body,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+        return FadeTransition(
+          opacity: c,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.90, end: 1).animate(c),
+            alignment: _alignFor(anchor, media),
+            child: _AnchoredPopup(anchor: anchor, safe: media.padding, child: body),
+          ),
+        );
+      },
+    );
+  } finally {
+    if (tag != null) _artPopupTags.remove(tag);
+  }
+}
+
+/// Kept for existing call sites: same engine, optional anchor.
 Future<T?> showArtSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool dismissible = true,
-}) {
-  return showGeneralDialog<T>(
-    context: context,
-    barrierDismissible: dismissible,
-    barrierLabel: 'sheet',
-    barrierColor: DS.light ? const Color(0x33000000) : const Color(0x99000000),
-    transitionDuration: const Duration(milliseconds: 260),
-    pageBuilder: (ctx, _, __) => SafeArea(
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Material(type: MaterialType.transparency, child: builder(ctx)),
-        ),
-      ),
-    ),
-    transitionBuilder: (ctx, anim, _, child) {
-      final c = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
-      return FadeTransition(
-        opacity: anim,
-        child: ScaleTransition(scale: Tween<double>(begin: 0.92, end: 1).animate(c), child: child),
-      );
-    },
-  );
+  Offset? anchor,
+  String? tag,
+}) =>
+    showArtBubble<T>(context: context, builder: builder, dismissible: dismissible,
+        anchor: anchor, tag: tag);
+
+Alignment _alignFor(Offset anchor, MediaQueryData media) {
+  final dx = media.size.width == 0 ? 0.5 : anchor.dx / media.size.width;
+  final dy = media.size.height == 0 ? 0.5 : anchor.dy / media.size.height;
+  return Alignment(dx * 2 - 1, dy * 2 - 1);
+}
+
+class _AnchoredPopup extends StatelessWidget {
+  final Offset anchor;
+  final EdgeInsets safe;
+  final Widget child;
+  const _AnchoredPopup({required this.anchor, required this.safe, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, c) {
+      final w = c.maxWidth, h = c.maxHeight;
+      double left = anchor.dx + 10;
+      double top = anchor.dy + 10;
+      const approxW = 320.0, approxH = 220.0;
+      if (left + approxW > w - safe.right) left = anchor.dx - approxW - 10;
+      if (top + approxH > h - safe.bottom) top = anchor.dy - approxH - 10;
+      left = left.clamp(safe.left + 8, (w - safe.right - approxW - 8).clamp(0.0, w));
+      top = top.clamp(safe.top + 8, (h - safe.bottom - approxH - 8).clamp(0.0, h));
+      return Stack(children: [
+        Positioned(left: left, top: top, child: child),
+      ]);
+    });
+  }
 }
 
 /// Frosted card with blur, used for all main surfaces.

@@ -127,7 +127,9 @@ class _SplashGateState extends State<_SplashGate> with SingleTickerProviderState
   Widget build(BuildContext context) {
     if (_stage == 1) {
       // Cinematic Art onboarding (name -> guidance -> terms -> door -> home).
-      return ArtOnboarding(onDone: () => setState(() => _stage = 3));
+      // Consent is never skipped: if the terms of this version are not accepted
+      // yet, the gate follows the entry scene instead of being bypassed.
+      return ArtOnboarding(onDone: () => setState(() => _stage = termsOk ? 3 : 2));
     }
     if (_stage == 2) {
       return TermsPage(onAccepted: () => setState(() => _stage = 3));

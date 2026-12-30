@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../core/i18n.dart';
 import '../core/state.dart';
 import '../design_system/ds.dart';
+import '../design_system/motion.dart';
 import '../localization/art_strings.dart';
 import '../settings/art_settings_page.dart';
 import 'art_actions.dart';
@@ -359,6 +360,53 @@ class _ArtChatPageState extends State<ArtChatPage> {
     _scrollDown();
   }
 
+  /// The chat header menu: a real bubble anchored at the touch point.
+  Future<void> _openChatMenu(BuildContext anchorCtx, Offset at) async {
+    final v = await showArtBubble<String>(
+      context: anchorCtx,
+      anchor: at,
+      tag: 'chat-menu',
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _menuItem(ctx, Icons.stop_rounded, A.t('stop_op'), 'stop'),
+          _menuItem(ctx, Icons.psychology_alt_outlined, A.t('memory'), 'memory'),
+          _menuItem(ctx, Icons.memory_rounded, A.t('model_status'), 'model'),
+          _menuItem(ctx, Icons.cleaning_services_outlined, A.t('clear_chat'), 'clear'),
+        ],
+      ),
+    );
+    if (!mounted || v == null) return;
+    if (v == 'clear') {
+      setState(() {
+        _msgs.clear();
+        _hello();
+        _mood = ArtMood.idle;
+      });
+    } else if (v == 'memory') {
+      Navigator.of(context).push(ArtMotion.pageRoute(const ArtMemoryPage()));
+    } else if (v == 'model') {
+      Navigator.of(context).push(ArtMotion.pageRoute(const AIModelPage()));
+    } else if (v == 'stop') {
+      _stopOperation();
+    }
+  }
+
+  Widget _menuItem(BuildContext ctx, IconData icon, String label, String value) {
+    return InkWell(
+      onTap: () => Navigator.pop(ctx, value),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+        child: Row(children: [
+          Icon(icon, size: 18, color: DS.fg2),
+          const SizedBox(width: 12),
+          Expanded(child: Text(label, style: DS.body)),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -442,33 +490,16 @@ class _ArtChatPageState extends State<ArtChatPage> {
               color: online ? DS.ok : DS.fg2,
             ),
             const SizedBox(height: 6),
-            PopupMenuButton<String>(
-              tooltip: A.t('clear_chat'),
-              color: DS.bg2,
-              padding: EdgeInsets.zero,
-              icon: Icon(Icons.more_horiz_rounded, color: DS.fg2, size: 20),
-              onSelected: (v) {
-                if (v == 'clear') {
-                  setState(() {
-                    _msgs.clear();
-                    _hello();
-                    _mood = ArtMood.idle;
-                  });
-                } else if (v == 'memory') {
-                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ArtMemoryPage()));
-                } else if (v == 'model') {
-                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AIModelPage()));
-                } else if (v == 'stop') {
-                  _stopOperation();
-                }
-              },
-              itemBuilder: (_) => [
-                PopupMenuItem(value: 'stop', child: Text(A.t('stop_op'))),
-                PopupMenuItem(value: 'memory', child: Text(A.t('memory'))),
-                PopupMenuItem(value: 'model', child: Text(A.t('model_status'))),
-                PopupMenuItem(value: 'clear', child: Text(A.t('clear_chat'))),
-              ],
-            ),
+            // One bubble menu for the whole chat header (stage E3): anchored to
+            // the touch, de-duplicated, closes on outside tap and on Back.
+            Builder(builder: (btnCtx) => GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (d) => _openChatMenu(btnCtx, d.globalPosition),
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Icon(Icons.more_horiz_rounded, color: DS.fg2, size: 20),
+              ),
+            )),
           ],
         ),
       ]),

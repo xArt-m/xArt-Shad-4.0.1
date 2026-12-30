@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../core/bridge.dart';
 import '../core/i18n.dart';
 import '../core/theme.dart';
+import '../design_system/ds.dart';
+import '../design_system/motion.dart';
 
 void showMsg(BuildContext context, String text, {bool error = false}) {
   ScaffoldMessenger.of(context)
@@ -20,63 +22,62 @@ void showMsg(BuildContext context, String text, {bool error = false}) {
 
 Future<bool> confirmDialog(BuildContext context, String title, String body,
     {String yes = '', String no = '', Color? color, Widget? extra}) async {
-  final r = await showDialog<bool>(
+  final r = await showArtBubble<bool>(
     context: context,
-    builder: (ctx) => Directionality(
-      textDirection: L10n.rtl ? TextDirection.rtl : TextDirection.ltr,
-      child: AlertDialog(
-        backgroundColor: const Color(0xF0141D2F),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: BorderSide(color: Colors.white.o(0.18))),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
-        content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(body, style: const TextStyle(color: C.text2, height: 1.5)),
-            if (extra != null) ...[const SizedBox(height: 12), extra],
-          ]),
+    tag: 'confirm:$title',
+    builder: (ctx) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: DS.h2),
+        const SizedBox(height: 8),
+        Flexible(
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(body, style: TextStyle(color: DS.fg2, height: 1.55)),
+              if (extra != null) ...[const SizedBox(height: 12), extra],
+            ]),
+          ),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(no.isEmpty ? 'cancel'.tr : no)),
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(yes.isEmpty ? 'yes'.tr : yes, style: TextStyle(color: color ?? C.cyan, fontWeight: FontWeight.w800))),
-        ],
-      ),
+        const SizedBox(height: 14),
+        Row(children: [
+          Expanded(
+            child: ArtButton(label: no.isEmpty ? 'cancel'.tr : no, ghost: true,
+                onTap: () => Navigator.pop(ctx, false)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: ArtButton(label: yes.isEmpty ? 'yes'.tr : yes,
+                onTap: () => Navigator.pop(ctx, true)),
+          ),
+        ]),
+      ],
     ),
   );
   return r == true;
 }
 
 Future<void> showGlassSheet(BuildContext context, {required String title, required Widget child}) {
-  return showModalBottomSheet<void>(
+  return showArtSheet<void>(
     context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    builder: (ctx) => Directionality(
-      textDirection: L10n.rtl ? TextDirection.rtl : TextDirection.ltr,
-      child: ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-          child: Container(
-            constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.88),
-            padding: EdgeInsets.fromLTRB(20, 14, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
-            decoration: BoxDecoration(
-              color: const Color(0xCC0E1626),
-              border: Border(top: BorderSide(color: Colors.white.o(0.25))),
-            ),
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Center(child: Container(width: 44, height: 4, decoration: BoxDecoration(color: Colors.white.o(0.3), borderRadius: BorderRadius.circular(4)))),
-              const SizedBox(height: 14),
-              Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 12),
-              Flexible(child: SingleChildScrollView(child: child)),
-            ]),
-          ),
+    tag: 'sheet:$title',
+    builder: (ctx) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Center(
+          child: Container(width: 44, height: 4,
+              decoration: BoxDecoration(color: DS.line, borderRadius: BorderRadius.circular(4))),
         ),
-      ),
+        const SizedBox(height: 14),
+        Text(title, style: DS.h2),
+        const SizedBox(height: 12),
+        Flexible(child: SingleChildScrollView(child: child)),
+      ],
     ),
   );
 }
+
 
 class Avatar extends StatelessWidget {
   final String name;
