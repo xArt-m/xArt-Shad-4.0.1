@@ -14,7 +14,9 @@ lib/                         Flutter UI (presentation only)
   localization/art_strings.dart  English / فارسی / العربية strings for all new surfaces
   onboarding/art_onboarding.dart  cinematic 7-stage scene + short later entry
   ai/art_client.dart         typed client for the orchestrator (offline)
-  ai/ai_chat_page.dart       AI tab: chat, agent reports, operation preview, memory
+  ai/art_actions.dart        controlled service layer: Art may only change the app here
+  ai/ai_chat_page.dart       AI tab: fixed Art header with real states, chat, agent
+                             reports, action confirmations, stop-answer
   settings/art_settings_page.dart  rebuilt Settings (Light/Dark, 3 languages, AI, audit, limits)
   pages/*.dart               existing feature pages (accounts, contacts, messaging, reports)
 
@@ -23,6 +25,7 @@ python/xart/                 Core (all business logic, offline)
   db.py                      SQLite WAL engine: dedup, state machine, filters, audit, limits
   ai.py                      Art orchestrator + Campaign/Account agents + intent + memory
   limits.py                  Shad limits engine (official limits only, no bypass)
+                             ai_account_update / ai_model_status live in bridge.py
   store.py / util.py         settings, texts, sessions, helpers
 tests/                       Python test suite executed in CI
 ```
@@ -101,6 +104,36 @@ Four DB-backed audience filters (`ShadDB.audience_filter`):
 
 `order` (`newest` / `oldest` / `no_chat` / `random`) is also applied in the core, so
 the chips are functional, not decorative.
+
+## 4b. Art → app control (service layer)
+
+The orchestrator never edits state. It returns a validated action object:
+
+```json
+{"type": "set_theme", "value": "dark"}      // settings
+{"type": "set_account_name", "value": "acc1", "use_default": true}  // sensitive
+```
+
+* Non-destructive settings actions are applied immediately by `ArtActionService`
+  (Dart) through `AppState`, then audited.
+* Sensitive actions (account profile, reset appearance) return
+  `requires_confirmation: true` with a one-time token; `Art.confirm()` returns
+  `{kind: "action", requires_client_execution: true}` and **no** state is reported as
+  applied. The Dart layer applies it and reports the real result.
+* Account profile edits go to `ai_account_update`, which probes the real client for a
+  profile-editing capability and returns `applied: false` + `reason`
+  (`unsupported_by_client`, `no_session`, `no_value`, `too_long`) instead of faking it.
+
+## 4c. Layer/contrast rules (enforced after the white-haze defect)
+
+* `GlassCard` blurs only on request (`blur: false` by default) — no full-surface
+  `BackdropFilter` stacks.
+* Light mode glass is opaque with a hairline border; the page is `#EDEFF4`, so text
+  contrast never depends on what is behind a card.
+* Console pages are wrapped in an opaque dark surface in both themes.
+* No full-frame white overlay exists anywhere; the door transition uses a bounded
+  radial glow.
+* Every image/avatar has an `errorBuilder`; no blank or white stage is possible.
 
 ## 5. Limits engine (no bypass)
 

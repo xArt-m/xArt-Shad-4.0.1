@@ -14,11 +14,13 @@ Command set (runs in CI on the build machine, `ubuntu-latest`, Python 3.13):
 
 ```
 python tests/test_bridge.py                     # PYTHON SELF-TEST OK
-python tests/test_db.py                         # Ran 8 tests  ... OK
-python tests/test_ai.py                         # Ran 8 tests  ... OK
-python tests/test_limits.py                     # Ran 10 tests ... OK
-python tests/test_filters.py                    # Ran 9 tests  ... OK
-python tests/test_intelligence_integration.py   # Ran 3 tests  ... OK
+python tests/test_db.py                         # 8 tests
+python tests/test_ai.py                         # 8 tests
+python tests/test_limits.py                     # 10 tests
+python tests/test_filters.py                    # 9 tests
+python tests/test_actions.py                    # 7 tests
+python tests/test_localization.py               # 7 tests
+python tests/test_intelligence_integration.py   # 3 tests
 ```
 
 Local run of the same files (Python 3.11.2, this workspace):
@@ -29,10 +31,24 @@ Local run of the same files (Python 3.11.2, this workspace):
 | `test_ai.py` | 8 tests, OK |
 | `test_limits.py` | 10 tests, OK |
 | `test_filters.py` | 9 tests, OK |
+| `test_actions.py` | 7 tests, OK |
+| `test_localization.py` | 7 tests, OK |
 | `test_intelligence_integration.py` | 3 tests, OK — `BENCHMARK_10K_ELAPSED_MS=6.142` |
 | `test_bridge.py` | `PYTHON SELF-TEST OK` |
 
-Total: **38 automated tests + the bridge self-test**, all passing.
+Total: **52 automated tests + the bridge self-test**, all passing.
+
+### New in this round
+* `test_localization.py` — static guards that **fail on the `%s` bug**: no printf
+  placeholders in any language, every `A.f()` key must contain a slot, every key used
+  in Dart must exist, all three tables must have identical keys, empty names must not
+  leave a hole, and the localized fallback must exist.
+* `test_actions.py` — Art's app-control actions: every settings command maps to a real
+  `{type, value}` action, sensitive actions require confirmation, the core never claims
+  an account edit happened (it returns `requires_client_execution`), account updates
+  report `applied: false` with a reason when the client cannot edit, and
+  `ai_model_status` reports the truth (GGUF detected with its real byte size but
+  `llm_active: false`).
 
 ### What these tests actually prove
 
@@ -69,11 +85,11 @@ Total: **38 automated tests + the bridge self-test**, all passing.
 | Item | Value |
 |---|---|
 | Branch | `arena/c3cb02f0-xart-shad-4-0-1` |
-| Workflow run (final) | `52798383446` — success (Analyze, Build APK, package check, upload, release) |
-| Commit | `d577c440557976e752125c1c0d565e0d0659b997` |
-| APK | `app-release.apk`, **77 453 165 bytes** |
-| SHA-256 (final) | `0701ac9bde6de7219435a88a52d5886d00e2dfc9ca349915346816803ff91a92` |
-| Previous run | `52796899812` (superseded), SHA-256 `d26906528bc5673c3efbd9f1d7af14dfafe16a1cb1720e1cb8ba88cc23641b94` |
+| Workflow run (final) | `52810420432` — success (tests, Analyze, Build APK, package check, upload, release) |
+| Commit | `7cbf1d33386b58342f1cd2416d365a7c10fef13e` |
+| APK | `app-release.apk`, **77 518 589 bytes** |
+| SHA-256 (final) | `2008be1a3c1ffb31ce7b78fffb905450a84aeec2866612d319ec62ebf0499681` |
+| Superseded runs | `52798383446` / `52796899812` |
 | Release | https://github.com/xArt-m/xArt-Shad-4.0.1/releases/tag/v5.0.2 |
 | Version | `5.0.2+502` (unchanged), package id unchanged, in-place update |
 
