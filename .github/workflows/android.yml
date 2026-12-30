@@ -31,6 +31,13 @@ jobs:
       - name: Python layer self-test (fake darkob)
         run: python tests/test_bridge.py
 
+      - name: Database, AI, limits and integration tests
+        run: |
+          python tests/test_db.py
+          python tests/test_ai.py
+          python tests/test_limits.py
+          python tests/test_intelligence_integration.py
+
       - name: Inspect darkob requirements (info only)
         continue-on-error: true
         run: |

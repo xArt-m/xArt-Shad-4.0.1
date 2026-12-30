@@ -1,0 +1,741 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../core/i18n.dart';
+import '../core/state.dart';
+import '../design_system/ds.dart';
+import '../localization/art_strings.dart';
+import 'art_client.dart';
+
+/// The independent AI tab: a glass chat with Art (Mother AI).
+/// Art answers in the language the user writes in, shows the reports of both
+/// specialist agents, and asks for confirmation before any sensitive operation.
+class ArtChatPage extends StatefulWidget {
+  final String initialPrompt;
+  const ArtChatPage({super.key, this.initialPrompt = ''});
+
+  @override
+  State<ArtChatPage> createState() => _ArtChatPageState();
+}
+
+class _ArtChatPageState extends State<ArtChatPage> {
+  final List<ArtMessage> _msgs = [];
+  final TextEditingController _in = TextEditingController();
+  final ScrollController _scroll = ScrollController();
+  final FocusNode _focus = FocusNode();
+  bool _busy = false;
+  String _selectedAccount = '';
+  bool _detailsOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    app.addListener(_onApp);
+    _hello();
+    if (widget.initialPrompt.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _send(widget.initialPrompt));
+    }
+  }
+
+  @override
+  void dispose() {
+    app.removeListener(_onApp);
+    _in.dispose();
+    _scroll.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _onApp() {
+    if (mounted) setState(() {});
+  }
+
+  /// Local greeting — no backend call, no fake data.
+  void _hello() {
+    final name = (app.lang == 'fa'
+            ? 'سلام {0}! من Art هستم.'
+            : app.lang == 'ar'
+                ? 'مرحباً {0}! أنا Art.'
+                : 'Hello {0}! I am Art.')
+        .replaceAll('{0}', app.userName.isEmpty ? A.t('art') : app.userName);
+    _msgs.add(ArtMessage(text: name, fromArt: true, at: DateTime.now().millisecondsSinceEpoch));
+  }
+
+  void _scrollDown() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scroll.hasClients) return;
+      _scroll.animateTo(
+        _scroll.position.maxScrollExtent + 120,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
+  Future<void> _send([String? preset]) async {
+    final text = (preset ?? _in.text).trim();
+    if (text.isEmpty || _busy) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _msgs.add(ArtMessage.user(text));
+      _in.clear();
+      _busy = true;
+    });
+    _scrollDown();
+    // The Python core is the only source of truth; UI shows a pending state.
+    final idx = _msgs.length;
+    setState(() => _msgs.add(ArtMessage(
+          text: '',
+          fromArt: true,
+          at: DateTime.now().millisecondsSinceEpoch,
+          pending: true,
+        )));
+    _scrollDown();
+    try {
+      final ans = await ArtClient.ask(text, account: _selectedAccount);
+      if (!mounted) return;
+      setState(() {
+        _msgs[idx] = ArtMessage.art(ans);
+        _busy = false;
+      });
+      if (ans.plan != null) _showPreview(ans);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _msgs[idx] = ArtMessage(
+          text: '${A.t('error_generic')}: ${e.toString()}',
+          fromArt: true,
+          at: DateTime.now().millisecondsSinceEpoch,
+          failed: true,
+        );
+        _busy = false;
+      });
+    }
+    _scrollDown();
+  }
+
+  /// Operation preview + explicit confirmation (never auto-executes).
+  Future<void> _showPreview(ArtAnswer ans) async {
+    final plan = ans.plan!;
+    final lang = L10n.lang;
+    final limits = await ArtClient.limits(lang: lang).catchError((_) => <Map<String, dynamic>>[]);
+    if (!mounted) return;
+    final mine = limits.where((l) => l['account'] == plan.account).toList();
+    final limitText = mine.isEmpty
+        ? A.t('no_limits')
+        : (mine.first['blocked'] == true
+            ? (mine.first['explanation'] ?? 'UNKNOWN').toString()
+            : A.t('no_limits'));
+
+    final go = await showArtSheet<bool>(
+      context: context,
+      builder: (ctx) => GlassCard(
+        radius: DS.rLg,
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              const ArtAvatar(size: 30, speaking: true),
+              const SizedBox(width: 10),
+              Expanded(child: Text(A.t('op_preview'), style: DS.h2)),
+              ArtPill(plan.account, icon: Icons.person_outline_rounded),
+            ]),
+            const SizedBox(height: 14),
+            _previewRow(A.t('msg_type'), plan.isVerify ? A.t('verify_msg') : A.t('main_msg')),
+            _previewRow(A.t('eligible'), '${plan.eligible}'),
+            _previewRow(A.t('filtered_out'), '${plan.sentCurrent + plan.sentOther}'),
+            _previewRow(A.t('already_done'), '${plan.sentCurrent}'),
+            _previewRow(A.t('unknown_state'), '${plan.unknown}'),
+            _previewRow(A.t('known_limits'), limitText, wrap: true),
+            _previewRow(A.t('possible_errors'),
+                plan.isVerify ? 'requires MAIN_SENT · no duplicate verify' : 'duplicate · restriction · session',
+                wrap: true),
+            const SizedBox(height: 6),
+            Text('${A.t('summary')}: ${ans.reply}', style: DS.caption),
+            const SizedBox(height: 16),
+            Row(children: [
+              Expanded(
+                child: ArtButton(
+                  label: A.t('reject'),
+                  ghost: true,
+                  onTap: () => Navigator.of(ctx).pop(false),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: ArtButton(
+                  label: A.t('confirm'),
+                  icon: Icons.check_rounded,
+                  onTap: plan.eligible == 0 ? null : () => Navigator.of(ctx).pop(true),
+                ),
+              ),
+            ]),
+          ],
+        ),
+      ),
+    );
+
+    if (go != true) {
+      setState(() => _msgs.add(ArtMessage(
+            text: A.t('reject'),
+            fromArt: true,
+            at: DateTime.now().millisecondsSinceEpoch,
+          )));
+      return;
+    }
+    try {
+      final res = await ArtClient.confirm(plan.confirmToken);
+      await ArtClient.auditAdd('campaign_confirmed', 'account=${plan.account} eligible=${plan.eligible}');
+      if (!mounted) return;
+      setState(() => _msgs.add(ArtMessage(
+            text: res['executed'] == true
+                ? '${A.t('summary')}: ${res['executed']}'
+                : '${A.t('summary')}: ${res['reason'] ?? res['executed'] ?? res}',
+            fromArt: true,
+            at: DateTime.now().millisecondsSinceEpoch,
+          )));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _msgs.add(ArtMessage(
+            text: '${A.t('error_generic')}: $e',
+            fromArt: true,
+            at: DateTime.now().millisecondsSinceEpoch,
+            failed: true,
+          )));
+    }
+    _scrollDown();
+  }
+
+  Widget _previewRow(String label, String value, {bool wrap = false}) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(width: 132, child: Text(label, style: DS.caption)),
+            Expanded(
+              child: Text(
+                value,
+                maxLines: wrap ? 4 : 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: DS.fg),
+              ),
+            ),
+          ],
+        ),
+      );
+
+  Future<void> _stopOperation() async {
+    HapticFeedback.mediumImpact();
+    try {
+      final ans = await ArtClient.ask(
+        app.lang == 'fa' ? 'عملیات را متوقف کن' : (app.lang == 'ar' ? 'أوقف العملية' : 'stop the operation'),
+        account: _selectedAccount,
+      );
+      setState(() => _msgs.add(ArtMessage.art(ans)));
+      if (ans.isStopRequest && ans.confirmToken.isNotEmpty) {
+        await ArtClient.confirm(ans.confirmToken);
+        if (!mounted) return;
+        setState(() => _msgs.add(ArtMessage(
+              text: A.t('stopped'),
+              fromArt: true,
+              at: DateTime.now().millisecondsSinceEpoch,
+            )));
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _msgs.add(ArtMessage(
+            text: '${A.t('error_generic')}: $e',
+            fromArt: true,
+            at: DateTime.now().millisecondsSinceEpoch,
+            failed: true,
+          )));
+    }
+    _scrollDown();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: DS.bg,
+      resizeToAvoidBottomInset: true,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _header(),
+            Expanded(child: _list()),
+            _composer(),
+            SizedBox(height: MediaQuery.of(context).padding.bottom + 74),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _header() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 56, 14, 8),
+      child: Row(children: [
+        const ArtAvatar(size: 40, speaking: true),
+        const SizedBox(width: 11),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Text(A.t('art'), style: DS.h2),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: DS.fg.withValues(alpha: 0.09),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text('AI', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: DS.fg2)),
+              ),
+            ]),
+            Text(A.t('art_sub'), style: DS.caption, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ]),
+        ),
+        PopupMenuButton<String>(
+          tooltip: A.t('clear_chat'),
+          color: DS.bg2,
+          icon: Icon(Icons.more_horiz_rounded, color: DS.fg2),
+          onSelected: (v) {
+            if (v == 'clear') {
+              setState(() {
+                _msgs.clear();
+                _hello();
+              });
+            } else if (v == 'memory') {
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ArtMemoryPage()));
+            } else if (v == 'stop') {
+              _stopOperation();
+            }
+          },
+          itemBuilder: (_) => [
+            PopupMenuItem(value: 'stop', child: Text(A.t('stop_op'))),
+            PopupMenuItem(value: 'memory', child: Text(A.t('memory'))),
+            PopupMenuItem(value: 'clear', child: Text(A.t('clear_chat'))),
+          ],
+        ),
+      ]);
+    );
+  }
+
+  Widget _list() {
+    return ListView.builder(
+      controller: _scroll,
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      itemCount: _msgs.length,
+      itemBuilder: (context, i) {
+        final m = _msgs[i];
+        return _bubble(m);
+      },
+    );
+  }
+
+  Widget _bubble(ArtMessage m) {
+    final rtl = L10n.rtl;
+    final align = m.fromArt
+        ? (rtl ? Alignment.centerRight : Alignment.centerLeft)
+        : (rtl ? Alignment.centerLeft : Alignment.centerRight);
+    final maxW = MediaQuery.of(context).size.width * 0.82;
+    return Align(
+      alignment: align,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Column(
+          crossAxisAlignment: m.fromArt ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+          children: [
+            if (m.fromArt)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 5, left: 2),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  const ArtAvatar(size: 20, ring: false),
+                  const SizedBox(width: 6),
+                  Text(A.t('art'), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: DS.fg2)),
+                ]),
+              ),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxW),
+              child: Container(
+                padding: EdgeInsets.symmetric(horizontal: 14, vertical: m.pending ? 12 : 11),
+                decoration: BoxDecoration(
+                  color: m.fromArt
+                      ? (DS.light ? Colors.white : const Color(0xFF101014))
+                      : DS.fg,
+                  borderRadius: BorderRadius.only(
+                    topLeft: const Radius.circular(18),
+                    topRight: const Radius.circular(18),
+                    bottomLeft: Radius.circular(m.fromArt ? 5 : 18),
+                    bottomRight: Radius.circular(m.fromArt ? 18 : 5),
+                  ),
+                  border: Border.all(color: DS.line, width: 0.8),
+                  boxShadow: DS.softShadow,
+                ),
+                child: m.pending
+                    ? Row(mainAxisSize: MainAxisSize.min, children: [
+                        const TypingDots(),
+                        const SizedBox(width: 8),
+                        Flexible(child: Text(A.t('thinking'), style: DS.caption)),
+                      ])
+                    : Text(
+                        m.text.isEmpty ? '—' : m.text,
+                        style: TextStyle(
+                          fontSize: 14,
+                          height: 1.45,
+                          color: m.fromArt
+                              ? (m.failed ? DS.err : DS.fg)
+                              : (DS.light ? Colors.white : Colors.black),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+              ),
+            ),
+            if (m.fromArt && m.reports.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: GestureDetector(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    showArtSheet<void>(
+                      context: context,
+                      builder: (_) => _ReportsSheet(reports: m.reports),
+                    );
+                  },
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.hub_outlined, size: 13, color: DS.fg3),
+                    const SizedBox(width: 5),
+                    Text('${A.t('reports')} (${m.reports.length}) · ${A.t('details')}',
+                        style: TextStyle(fontSize: 11, color: DS.fg3, fontWeight: FontWeight.w600)),
+                  ]),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _composer() {
+    final accounts = app.accounts;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (accounts.length > 1)
+            SizedBox(
+              height: 30,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: accounts.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 6),
+                itemBuilder: (_, i) {
+                  final name = (accounts[i]['account'] ?? '').toString();
+                  final on = name == _selectedAccount;
+                  return GestureDetector(
+                    onTap: () => setState(() => _selectedAccount = on ? '' : name),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: on ? DS.fg : Colors.transparent,
+                        borderRadius: BorderRadius.circular(15),
+                        border: Border.all(color: on ? DS.fg : DS.line),
+                      ),
+                      child: Text(
+                        name,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: on ? (DS.light ? Colors.white : Colors.black) : DS.fg2,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          Row(children: [
+            Expanded(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: DS.light ? Colors.white : const Color(0xFF121216),
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: DS.line, width: 0.9),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: TextField(
+                  controller: _in,
+                  focusNode: _focus,
+                  minLines: 1,
+                  maxLines: 4,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) => _send(),
+                  style: TextStyle(color: DS.fg, fontSize: 14.5),
+                  decoration: InputDecoration(
+                    border: InputBorder.none,
+                    hintText: A.t('ask_art'),
+                    hintStyle: TextStyle(color: DS.fg3, fontSize: 14),
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 13),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            GestureDetector(
+              onTap: _busy ? null : () => _send(),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: _busy ? DS.charcoal : DS.fg,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  _busy ? Icons.hourglass_top_rounded : Icons.arrow_upward_rounded,
+                  size: 20,
+                  color: _busy ? DS.fg3 : (DS.light ? Colors.white : Colors.black),
+                ),
+              ),
+            ),
+          ]),
+          if (_busy)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, left: 4),
+              child: Row(children: [
+                SizedBox(
+                  width: 11,
+                  height: 11,
+                  child: CircularProgressIndicator(strokeWidth: 1.6, color: DS.fg3),
+                ),
+                const SizedBox(width: 7),
+                Text(A.t('working'), style: DS.caption),
+                const Spacer(),
+                GestureDetector(
+                  onTap: _stopOperation,
+                  child: Text(A.t('cancel'), style: TextStyle(fontSize: 12, color: DS.err, fontWeight: FontWeight.w700)),
+                ),
+              ]),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Bottom sheet listing the raw reports of the specialist agents.
+class _ReportsSheet extends StatelessWidget {
+  final List<ArtReport> reports;
+  const _ReportsSheet({required this.reports});
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassCard(
+      radius: DS.rLg,
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Expanded(child: Text(A.t('reports'), style: DS.h2)),
+              IconButton(
+                icon: Icon(Icons.close_rounded, size: 18, color: DS.fg2),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ]),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: reports.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                itemBuilder: (_, i) {
+                  final r = reports[i];
+                  return Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: DS.fg.withValues(alpha: DS.light ? 0.04 : 0.05),
+                      borderRadius: BorderRadius.circular(DS.rMd),
+                      border: Border.all(color: DS.line, width: 0.7),
+                    ),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(children: [
+                        ArtPill(r.agentLabel),
+                        const Spacer(),
+                        Text('${(r.confidence * 100).round()}% ${A.t('confidence')}',
+                            style: TextStyle(fontSize: 10.5, color: DS.fg3, fontWeight: FontWeight.w700)),
+                      ]),
+                      const SizedBox(height: 8),
+                      Text(r.task, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: DS.fg)),
+                      const SizedBox(height: 4),
+                      Text(_pretty(r.result), style: DS.caption),
+                      const SizedBox(height: 6),
+                      Text('request_id: ${r.requestId}', style: TextStyle(fontSize: 10, color: DS.fg3)),
+                      if (r.warnings.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Text('${A.t('warnings')}: ${r.warnings.join(' · ')}',
+                              style: TextStyle(fontSize: 11, color: DS.warn)),
+                        ),
+                      if (r.requiresConfirmation)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: ArtPill(A.t('requires_confirm'), color: DS.warn, icon: Icons.lock_clock),
+                        ),
+                    ]),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static String _pretty(dynamic v) {
+    if (v == null) return 'UNKNOWN';
+    if (v is Map) {
+      final parts = <String>[];
+      v.forEach((k, val) {
+        final s = val is Map || val is List ? (val is List ? '${val.length} items' : '{…}') : '$val';
+        parts.add('$k: $s');
+      });
+      return parts.take(8).join(' · ');
+    }
+    if (v is List) return '${v.length} items';
+    return v.toString();
+  }
+}
+
+/// Memory management: what Art remembers, with the ability to delete it.
+class ArtMemoryPage extends StatefulWidget {
+  const ArtMemoryPage({super.key});
+  @override
+  State<ArtMemoryPage> createState() => _ArtMemoryPageState();
+}
+
+class _ArtMemoryPageState extends State<ArtMemoryPage> {
+  Map<String, dynamic> _long = {};
+  Map<String, dynamic> _short = {};
+  bool _loading = true;
+  String _error = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final d = await ArtClient.memory();
+      if (!mounted) return;
+      setState(() {
+        _long = ((d['long'] as Map?) ?? {}).cast<String, dynamic>();
+        _short = ((d['short'] as Map?) ?? {}).cast<String, dynamic>();
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: DS.bg,
+      appBar: AppBar(
+        backgroundColor: DS.bg,
+        elevation: 0,
+        title: Text(A.t('memory'), style: DS.h2),
+        actions: [
+          IconButton(
+            tooltip: A.t('clear_all'),
+            icon: Icon(Icons.delete_sweep_outlined, color: DS.err),
+            onPressed: () async {
+              await ArtClient.clearMemory();
+              await _load();
+            },
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+              children: [
+                if (_error.isNotEmpty)
+                  GlassCard(child: Text('${A.t('error_generic')}: $_error', style: TextStyle(color: DS.err))),
+                ArtSection(title: A.t('long_memory'), children: [
+                  GlassCard(
+                    padding: EdgeInsets.zero,
+                    child: _long.isEmpty
+                        ? ArtEmpty(icon: Icons.psychology_alt_outlined, text: A.t('no_memory'))
+                        : Column(
+                            children: [
+                              for (var i = 0; i < _long.length; i++) ...[
+                                ArtRow(
+                                  icon: Icons.bookmark_border_rounded,
+                                  title: _long.keys.elementAt(i),
+                                  subtitle: _long.values.elementAt(i).toString(),
+                                  trailing: IconButton(
+                                    icon: Icon(Icons.close_rounded, size: 16, color: DS.fg3),
+                                    onPressed: () async {
+                                      await ArtClient.setMemory(_long.keys.elementAt(i), null);
+                                      await _load();
+                                    },
+                                  ),
+                                ),
+                                if (i != _long.length - 1) const ArtDivider(),
+                              ],
+                            ],
+                          ),
+                  ),
+                ]),
+                ArtSection(title: A.t('short_memory'), children: [
+                  GlassCard(
+                    padding: const EdgeInsets.all(14),
+                    child: _short.isEmpty
+                        ? ArtEmpty(icon: Icons.timer_outlined, text: A.t('no_memory'))
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              for (final e in _short.entries)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 3),
+                                  child: Row(children: [
+                                    SizedBox(width: 110, child: Text(e.key, style: DS.caption)),
+                                    Expanded(
+                                      child: Text(
+                                        e.value == null || e.value.toString().isEmpty ? '—' : e.value.toString(),
+                                        style: TextStyle(fontSize: 12.5, color: DS.fg),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ]),
+                                ),
+                              const SizedBox(height: 6),
+                              Text(A.t('temp'), style: TextStyle(fontSize: 10.5, color: DS.fg3)),
+                            ],
+                          ),
+                  ),
+                ]),
+                const SizedBox(height: 8),
+                Text(A.t('ai_confirm_note'), style: DS.caption),
+              ],
+            ),
+    );
+  }
+}

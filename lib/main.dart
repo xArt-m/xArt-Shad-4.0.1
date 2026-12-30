@@ -13,6 +13,7 @@ import 'pages/messaging.dart';
 import 'pages/onboarding.dart';
 import 'pages/settings.dart';
 import 'pages/terms_page.dart';
+import 'onboarding/art_onboarding.dart';
 import 'shells/obsidian_shell.dart';
 import 'widgets/island.dart';
 
@@ -101,7 +102,9 @@ class _SplashGateState extends State<_SplashGate> with SingleTickerProviderState
       onboarded = p.getBool('onboarding_done_v5') ?? false;
       termsOk = p.getBool('terms_accepted_v5') ?? false;
     } catch (_) {}
-    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    // First entry: full cinematic scene. Later entries: short professional gate.
+    final wait = onboarded ? 900 : 1100;
+    await Future<void>.delayed(Duration(milliseconds: wait));
     if (!mounted) return;
     setState(() {
       if (!onboarded) {
@@ -123,7 +126,8 @@ class _SplashGateState extends State<_SplashGate> with SingleTickerProviderState
   @override
   Widget build(BuildContext context) {
     if (_stage == 1) {
-      return OnboardingPage(onDone: () => setState(() => _stage = 2));
+      // Cinematic Art onboarding (name -> guidance -> terms -> door -> home).
+      return ArtOnboarding(onDone: () => setState(() => _stage = 3));
     }
     if (_stage == 2) {
       return TermsPage(onAccepted: () => setState(() => _stage = 3));
@@ -152,7 +156,10 @@ class _SplashGateState extends State<_SplashGate> with SingleTickerProviderState
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(28),
-                  child: Image.asset('assets/icon/logo.png', fit: BoxFit.cover),
+                  child: Image.asset(
+                    app.userName.isEmpty ? 'assets/icon/logo.png' : 'assets/art/art_portrait.png',
+                    fit: BoxFit.cover,
+                  ),
                 ),
               ),
               const SizedBox(height: 18),

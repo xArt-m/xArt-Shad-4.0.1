@@ -32,6 +32,8 @@ class AppState extends ChangeNotifier {
   double glass = 0.10;
   bool notifications = true;
   String themeId = 'midnight';
+  /// Display name captured by Art during the cinematic onboarding (non-sensitive).
+  String userName = '';
   String shellId = 'prism';
   bool liteMode = false;
 
@@ -87,6 +89,7 @@ class AppState extends ChangeNotifier {
     try {
       final p = await SharedPreferences.getInstance();
       lang = p.getString('lang') ?? 'en';
+      userName = p.getString('art_user_name') ?? '';
       glass = p.getDouble('glass') ?? 0.10;
       notifications = p.getBool('notifications') ?? true;
       themeId = p.getString('themeId') ?? 'obsidian';
@@ -113,6 +116,12 @@ class AppState extends ChangeNotifier {
     L10n.lang = v;
     langN.value = v;
     (await SharedPreferences.getInstance()).setString('lang', v);
+    notifyListeners();
+  }
+
+  Future<void> setUserName(String v) async {
+    userName = v.trim();
+    (await SharedPreferences.getInstance()).setString('art_user_name', userName);
     notifyListeners();
   }
 
