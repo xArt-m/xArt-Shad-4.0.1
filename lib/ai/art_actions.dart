@@ -49,7 +49,8 @@ class ArtActionService {
           return ArtActionResult.ok('theme=default');
 
         case 'open_ai':
-          if (context == null) return ArtActionResult.ok('already here');
+          // The AI tab is the caller in this flow; nothing else to do.
+          return ArtActionResult.ok('ai tab is active');
 
         case 'open_settings':
           if (context == null) return ArtActionResult.ok('no navigator');
