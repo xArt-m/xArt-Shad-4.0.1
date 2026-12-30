@@ -8,6 +8,7 @@ import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/bridge.dart';
 import '../design_system/ds.dart';
+import '../pages/terms_page.dart';
 import '../localization/art_strings.dart';
 import '../onboarding/art_onboarding.dart';
 import '../pages/accounts.dart';
@@ -265,7 +266,19 @@ class _ArtSettingsPageState extends State<ArtSettingsPage> {
                           const SizedBox(height: 10),
                           ConstrainedBox(
                             constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.55),
-                            child: SingleChildScrollView(child: Text(termsBody(app.lang), style: DS.caption)),
+                            child: SingleChildScrollView(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  for (final r in kTermsRules) ...[
+                                    Text(r.$2, style: DS.body.copyWith(fontWeight: FontWeight.w700)),
+                                    const SizedBox(height: 3),
+                                    Text(r.$3, style: DS.caption),
+                                    const SizedBox(height: 10),
+                                  ],
+                                ],
+                              ),
+                            ),
                           ),
                           const SizedBox(height: 12),
                           ArtButton(label: A.t('close'), ghost: true, onTap: () => Navigator.of(context).pop()),

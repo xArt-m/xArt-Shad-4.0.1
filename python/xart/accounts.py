@@ -106,12 +106,20 @@ def resolve(ref, accounts, memory=None, active=""):
         if text == normalize_text(acc):
             return AccountRef(account=acc, reason="exact")
 
-    # ordinal word / number
+    # ordinal word / number ("دومم" = my second one)
     for word, idx in sorted(ORDINALS.items(), key=lambda kv: -len(kv[0])):
         if re.search(r"(^|\s)%s(\s|$)" % re.escape(normalize_text(word)), text):
             if 1 <= idx <= len(ids):
                 return AccountRef(account=ids[idx - 1], reason="ordinal", index=idx - 1)
             return AccountRef(reason="ordinal_out_of_range", index=idx - 1)
+    # Persian possessive ordinals: «اولم», «دومم», «سومم» («my first/second»)
+    m = re.search(r"(?:^|\s)(اول|دوم|سوم|چهارم|پنجم)(?:م|مم|مو|موو)(?:\s|$)", text)
+    if m and m.group(1) in ORDINALS:
+        idx = ORDINALS[m.group(1)]
+        if 1 <= idx <= len(ids):
+            return AccountRef(account=ids[idx - 1], reason="ordinal", index=idx - 1)
+        return AccountRef(reason="ordinal_out_of_range", index=idx - 1)
+
     m = re.search(r"(?:حساب|اکانت|account|الحساب)\s*([0-9]+)", text)
     if m:
         idx = int(m.group(1))

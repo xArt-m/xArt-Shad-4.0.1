@@ -338,6 +338,31 @@ def build_registry(db, store, brains, accounts_provider, operation_status=None,
     reg.register("update_account_bio", update_bio, permission="sensitive",
                  description="تغییر بیو حساب (نیازمند تأیید)")
 
+    def update_default_profile(a):
+        """Bulk default name/bio. Returns a plan with its *scope* spelled out and
+        needs confirmation: Art never applies a group change silently."""
+        accs = [str(x.get("account")) for x in _accounts() if x.get("account")]
+        if not accs:
+            raise ToolError("NO_ACCOUNTS", "هیچ حسابی ثبت نشده است.")
+        name = str(a.get("display_name") or "")
+        bio = str(a.get("bio") or "")
+        if not name and not bio:
+            d = store.jload("profile_defaults.json", {})
+            name = d.get("display_name", "")
+            bio = d.get("bio", "")
+        if not name and not bio:
+            raise ToolError("NO_TEXT", "متن نام یا بیو مشخص نیست.")
+        return {"plan": {"type": "set_default_profile", "value": "",
+                         "accounts": accs, "scope": "all",
+                         "display_name": name, "bio": bio,
+                         "executed": False, "requires_client_execution": True},
+                "accounts": accs, "count": len(accs),
+                "requires_confirmation": True,
+                "note": "اجرای واقعی توسط لایه سرویس اپ و فقط پس از تأیید"}
+
+    reg.register("update_default_profile", update_default_profile, permission="sensitive",
+                 description="تنظیم نام/بیوی پیش‌فرض برای همه حساب‌ها (نیازمند تأیید)")
+
     def cancel_op(_a):
         if operation_status is None:
             return {"cancelled": False, "reason": "no_operation_api"}

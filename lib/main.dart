@@ -82,7 +82,11 @@ class _SplashGate extends StatefulWidget {
 }
 
 class _SplashGateState extends State<_SplashGate> with SingleTickerProviderStateMixin {
-  int _stage = 0; // 0 = splash, 1 = onboarding, 2 = license, 3 = shell
+  // 0 = splash, 1 = entry scene, 2 = license, 3 = shell
+  int _stage = 0;
+  /// Whether the current terms version was accepted (read once at boot and kept
+  /// so the entry scene can hand over to the right next stage).
+  bool _termsOk = false;
   late final AnimationController _ac = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
   late final Animation<double> _scale = Tween<double>(begin: 0.72, end: 1.0).animate(CurvedAnimation(parent: _ac, curve: Curves.easeOutBack));
   late final Animation<double> _fade = CurvedAnimation(parent: _ac, curve: Curves.easeOutCubic);
@@ -96,11 +100,10 @@ class _SplashGateState extends State<_SplashGate> with SingleTickerProviderState
 
   Future<void> _decideNext() async {
     bool onboarded = false;
-    bool termsOk = false;
     try {
       final p = await SharedPreferences.getInstance();
       onboarded = p.getBool('onboarding_done_v5') ?? false;
-      termsOk = p.getBool('terms_accepted_v5') ?? false;
+      _termsOk = p.getBool('terms_accepted_v5') ?? false;
     } catch (_) {}
     // First entry: full cinematic scene. Later entries: short professional gate.
     final wait = onboarded ? 900 : 1100;
@@ -109,7 +112,7 @@ class _SplashGateState extends State<_SplashGate> with SingleTickerProviderState
     setState(() {
       if (!onboarded) {
         _stage = 1;
-      } else if (!termsOk) {
+      } else if (!_termsOk) {
         _stage = 2;
       } else {
         _stage = 3;
@@ -129,7 +132,7 @@ class _SplashGateState extends State<_SplashGate> with SingleTickerProviderState
       // Cinematic Art onboarding (name -> guidance -> terms -> door -> home).
       // Consent is never skipped: if the terms of this version are not accepted
       // yet, the gate follows the entry scene instead of being bypassed.
-      return ArtOnboarding(onDone: () => setState(() => _stage = termsOk ? 3 : 2));
+      return ArtOnboarding(onDone: () => setState(() => _stage = _termsOk ? 3 : 2));
     }
     if (_stage == 2) {
       return TermsPage(onAccepted: () => setState(() => _stage = 3));

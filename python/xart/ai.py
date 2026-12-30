@@ -59,6 +59,7 @@ _ACCOUNT_INTENTS = {
     "account_details": "account_details",
     "remove_account": "remove_account",
     "reconnect_account": "reconnect_account",
+    "default_profile": "update_default_profile",
 }
 
 
@@ -107,6 +108,10 @@ _INTENTS = [
     ("open_accounts", ["حساب‌ها رو باز", "اکانت‌ها رو باز", "صفحه حساب‌ها", "صفحه اکانت‌ها",
                       "open accounts", "افتح الحسابات"]),
     ("replay_intro", ["معرفی رو دوباره", "دوباره معرفی", "معرفی رو نشون", "پخش دوباره معرفی", "replay intro", "أعد المقدمة"]),
+    ("default_profile", ["اسم پیش‌فرض", "نام پیش‌فرض", "بیو پیش‌فرض", "بیوی پیش‌فرض",
+                         "بیوگرافی پیش‌فرض", "اطلاعات پیش‌فرض", "پروفایل پیش‌فرض",
+                         "default profile", "default name", "default bio",
+                         "الاسم الافتراضي", "السيرة الافتراضية", "البيو الافتراضي"]),
     ("account_profile", ["اسم و بیو", "نام و بیو", "بیوش", "بیو حساب", "بیو", "bio",
                          "الاسم والسيرة", "نبذة"]),
     # --- account lifecycle (stage E): the fast layer still answers these; the
@@ -216,6 +221,26 @@ _REF_WORDS = {"اول", "اولی", "اولین", "دوم", "دومی", "دوم�
               "همون", "الاول", "الأول", "الثاني", "الثانى", "الثاني", "الأخير", "السابق",
               "هذا", "هذه", "النفس", "one", "two", "three", "first", "second", "third",
               "last", "previous", "same", "this", "that", "current"}
+
+
+def _names_account(text, rows):
+    """Does the sentence actually point at an account (ordinal, name, number)?"""
+    t = normalize_text(text)
+    if not t:
+        return False
+    if re.search(r"\d", t):
+        return True
+    words = set(t.split())
+    if words & {normalize_text(w) for w in (account_ops.THIS | account_ops.PREVIOUS | account_ops.LATEST)}:
+        return True
+    for w in account_ops.ORDINALS:
+        if re.search(r"(^|\s)%s(\s|$)" % re.escape(normalize_text(w)), t):
+            return True
+    for a in rows or []:
+        for f in (a.get("account"), a.get("name"), a.get("username"), a.get("phone_mask")):
+            if f and normalize_text(str(f)) in t:
+                return True
+    return False
 
 
 def split_clauses(text):
@@ -491,16 +516,41 @@ class Art:
 
     # ------------------------------------------------------------ helpers
     def _account(self, text, hint=""):
-        """Resolve account from hint, text (acc name), or last used."""
-        accs = [a["account"] for a in self.account.list_accounts()]
-        if hint:
-            return hint
-        for a in accs:
-            if a and a in (text or ""):
-                return a
-        if self.memory.short.get("last_account") in accs:
-            return self.memory.short["last_account"]
-        return accs[0] if accs else ""
+        """The account a sentence is about — resolved, never guessed.
+
+        Order: a *valid* hint, then a real reference in the text (ordinal, name,
+        «این/قبلی», number) through `accounts.resolve`, then the account used
+        last. A sentence that names an account which does not exist resolves to
+        nothing, so the caller can answer honestly instead of acting on the
+        wrong account.
+        """
+        try:
+            rows = self.account.list_accounts() or []
+        except Exception:
+            rows = []
+        ids = [str(r.get("account")) for r in rows if r.get("account")]
+        # A hint is accepted when the registry cannot contradict it (empty list)
+        # or when it names a real account. A hint that contradicts a populated
+        # registry is ignored: Art never acts on a ghost id.
+        hint_ok = str(hint) if hint and (not ids or str(hint) in ids) else ""
+        active = hint_ok or self.memory.short.get("last_account") or (ids[0] if ids else "")
+        try:
+            ref = account_ops.resolve(text or "", rows, memory=self.memory, active=active)
+        except Exception:
+            return active
+        # An explicit reference in the sentence beats the UI's default account.
+        if ref.ok:
+            return ref.account
+        # No registry at all: the app's hint is all the truth there is.
+        if hint_ok and not ids:
+            return hint_ok
+        # An explicit but impossible reference must stay impossible; a sentence
+        # that never named an account keeps the default one.
+        if ref.reason == "not_found" and not _names_account(text or "", rows):
+            return active
+        if ref.reason in ("not_found", "ambiguous", "ordinal_out_of_range", "no_accounts"):
+            return ""
+        return active
 
     def _msg(self, lang):
         return {

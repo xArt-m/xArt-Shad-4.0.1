@@ -11,15 +11,20 @@ class TermsPage extends StatefulWidget {
   State<TermsPage> createState() => _TermsPageState();
 }
 
+/// The rules are shown on the gate and again in Settings → About, from this one
+/// list, so the text the user accepted cannot drift from the text they can reread.
+const List<(IconData, String, String)> kTermsRules = [
+  (Icons.shield_outlined, 'Local Session Security', 'Your Shad sessions are encrypted locally on this device and are never shared with third-party servers.'),
+  (Icons.chat_bubble_outline_rounded, 'Responsible Messaging', 'Avoid spam, unsolicited flooding, or abusive content. Respect platform rate limits to protect your accounts.'),
+  (Icons.speed_rounded, 'Safe Sending Speeds', 'Use balanced delays between messages. Fast sending increases the risk of temporary account restrictions.'),
+  (Icons.verified_user_outlined, 'Account Ownership', 'Only connect and manage Shad accounts that you own or have explicit permission to operate.'),
+];
+
 class _TermsPageState extends State<TermsPage> {
   bool _accepted = false;
 
-  static const _rules = [
-    (Icons.shield_outlined, 'Local Session Security', 'Your Shad sessions are encrypted locally on this device and are never shared with third-party servers.'),
-    (Icons.chat_bubble_outline_rounded, 'Responsible Messaging', 'Avoid spam, unsolicited flooding, or abusive content. Respect platform rate limits to protect your accounts.'),
-    (Icons.speed_rounded, 'Safe Sending Speeds', 'Use balanced delays between messages. Fast sending increases the risk of temporary account restrictions.'),
-    (Icons.verified_user_outlined, 'Account Ownership', 'Only connect and manage Shad accounts that you own or have explicit permission to operate.'),
-  ];
+  static const _rules = kTermsRules;
+
 
   Future<void> _continue() async {
     if (!_accepted) return;
