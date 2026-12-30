@@ -206,12 +206,45 @@ Exposed to Flutter through `ai_tools`, `ai_tool_call`, `ai_brains`, `ai_scan_acc
 and Arabic digits) → `retrieval` (idf-scored knowledge base) → `planner` (intent→tool,
 localized steps) → `executor` (calls the registered tool, verifies the result shape,
 reports `verified`/`verify_failed`) → `memory` (short/long/operational/knowledge, with
-credential redaction). `llama.py` is the GGUF manager: real file scan, SHA-256, RAM
-matrix and the JNI contract; **no model file is bundled**, so `llm.present=false` and
-`llm.active=false` are reported truthfully and the deterministic engine answers.
+credential redaction). `llm.py` is the model manager: real file scan, SHA-256,
+RAM budget, install/verify/remove, load/unload/benchmark and the JNI contract;
+`llm.present=false` / `llm.active=false` are reported truthfully whenever the model
+is missing or unloaded, and the deterministic engine answers.
 
 **UI wiring**: `HomePage` (real-state start surface) + `HyperIsland` (live status
 centre: engine, accounts, running op, last error) + chat header with a live mood label
 and the engine's real execution stages; onboarding uses one continuous camera and a
 hinged door (two leaves rotating on perspective hinges) plus a pencil that writes the
 greeting.
+
+## 4e. The neural layer (v5.0.2 stage D)
+
+```
+Flutter chat ─► bridge.chat ─► Art.chat
+                                  │  NLU (parse_intent)  ← fast, deterministic, always first
+                                  ├─ confident & known intent → deterministic answer (no model)
+                                  └─ otherwise → MotherBrain.handle
+                                                   │  plan:   ChatML + tool catalogue + working memory
+                                                   │          → strict JSON {tool, args, say}
+                                                   │  validate (registry, permission, account guard)
+                                                   │  tool call (real DB read/write, audited)
+                                                   │  grounded answer + second call to phrase it
+                                                   └─ model absent/timeout/bad JSON → NLU path answers
+```
+
+* **Runtime**: llama.cpp built from source for `arm64-v8a` (`android_overlay/cpp`),
+  `LlamaBridge.kt` → `xart_llama.cpp` (`nativeLoad/Generate/Info/Free`), GGUF shipped in
+  `assets/models` and copied once into `files/xart_data/models` by `ModelProvisioner.kt`.
+* **Model**: Qwen2.5-0.5B-Instruct Q4_K_M (ChatML), 491,400,032 B. 1.5B is installable
+  from device storage through `llm_install`; the manager refuses unvalidated files.
+* **Planner**: `python/xart/llm_brain.py`. The model never touches the DB or network; it
+  emits a tool name + JSON args. Unknown tools are rejected (`rejected_tool`), account ids
+  that do not exist are corrected to the active account or refused (`rejected_account`),
+  `sensitive` tools return a plan for explicit confirmation, and a model reply that echoes
+  JSON is replaced by the deterministic grounded sentence.
+* **Context**: `ArtMemory` keeps the session transcript, the ordered ids of the last list
+  and the last tool+account; that block is injected into the system prompt, which is what
+  makes «دومی رو باز کن» / «همون قبلی» resolvable without phrase matching.
+* **Honesty**: `llm_status` reports `present`, `active`, `reason`
+  (`no_model_file` / `runtime_unavailable` / `ready`), file bytes, SHA-256, context size,
+  `load_ms`, RSS and benchmark numbers — or nothing at all when the model is not loaded.

@@ -13,7 +13,7 @@ Honesty rules used in this document:
 Command set (runs in CI on the build machine, `ubuntu-latest`, Python 3.13):
 
 ```
-python tests/test_bridge.py                     # PYTHON SELF-TEST OK
+python tests/test_bridge.py                     # PYTHON SELF-TEST OK (15 assertions)
 python tests/test_db.py                         # 8 tests
 python tests/test_ai.py                         # 8 tests
 python tests/test_limits.py                     # 10 tests
@@ -24,6 +24,8 @@ python tests/test_intelligence_integration.py   # 3 tests
 python tests/test_brains.py                     # 26 tests  (Sentinel / Insight / Guardian / tools)
 python tests/test_idempotency.py                # 16 tests  (ledger, operations, concurrency)
 python tests/test_local_engine.py               # 19 tests  (offline engine, 3 languages)
+python tests/test_llm.py                        # 25 tests  (model manager, planner, fallback)
+python tests/test_conversation_fa.py            # 15 tests  (10 acceptance sentences + colloquial)
 ```
 
 Local run of the same files (Python 3.11.2, this workspace):
@@ -40,9 +42,13 @@ Local run of the same files (Python 3.11.2, this workspace):
 | `test_brains.py` | 26 tests, OK — 1000-contact scan, unknown≠not-sent, per-account isolation, KB sourcing, no invented ceiling, tool audit |
 | `test_idempotency.py` | 16 tests, OK — 16-thread race for one claim (exactly one winner), duplicate queue item sent once, second run transmits nothing, timeout ⇒ unknown ⇒ no retry, crash recovery |
 | `test_local_engine.py` | 19 tests, OK — chat answers with **every socket blocked**, same facts in fa/en/ar, verification rejects inconsistent tool output, credential redaction |
-| `test_bridge.py` | `PYTHON SELF-TEST OK` |
+| `test_llm.py` | 25 tests, OK — GGUF install/validate/SHA-256/remove, budget, load/unload/benchmark, ChatML, JSON repair, hallucinated tool rejected, sensitive tool needs confirmation, JSON-echo suppressed, honest `no_model_file` |
+| `test_conversation_fa.py` | 15 tests, OK — the ten acceptance sentences, colloquial/misspelled/mixed/incomplete requests, list-order deixis («دومی»), «همون قبلی», ghost-account guard, multi-turn context in the prompt |
+| `test_bridge.py` | `PYTHON SELF-TEST OK` (15 assertions inside one script) |
 
-Total: **114 automated tests + the bridge self-test**, all passing (CI run `52819919044`).
+Total: **179 unittest tests + 15 bridge assertions = 194 automated checks**, all
+passing (local run, and the same files execute in every CI build; the CI run that
+produced the shipped APK is `52829726980`).
 
 ### New in this round
 * `test_localization.py` — static guards that **fail on the `%s` bug**: no printf

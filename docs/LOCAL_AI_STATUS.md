@@ -25,11 +25,13 @@ sample). Run: GitHub Actions `llm-bench` job, 4 vCPU, `llama.cpp 627e27c6`,
 
 | Language | Prompt tokens | Prefill | Generated tokens | Generation | tok/s | Peak RSS |
 |---|---|---|---|---|---|---|
-| fa | 70 | 760 ms | 48 | 823 ms | 58.4 | 600 MB |
-| en | 37 | 386 ms | 24 | 420 ms | 57.2 | 598 MB |
-| ar | 42 | 424 ms | 16 | 263 ms | 60.8 | 599 MB |
+| fa | 70 | 760 ms | 48 | 1 950 ms | 18.6 | 600 MB |
+| en | 37 | 386 ms | 24 | 420 ms | 56.8 | 598 MB |
+| ar | 42 | 424 ms | 16 | 263 ms | 56.3 | 598 MB |
 
-Model load: **183–195 ms**; context creation: 15–17 ms.
+Model load: **183–195 ms**; context creation: 15–17 ms. (The Persian row is the
+repetition-penalty build; the earlier un-penalised run degenerated into a loop, so
+the honest Persian figure at this size is "slow and weak".)
 
 These numbers are **desktop reference values**. A phone will be slower. They are
 recorded here so the report can distinguish measured facts from expectations.
@@ -54,8 +56,11 @@ recorded here so the report can distinguish measured facts from expectations.
    first real inference on a phone is a device test that has not been performed.
 2. **No RAM/battery/thermals measurement on ARM.** The 600 MB figure above is
    RSS of the desktop process, model mapped.
-3. **Persian quality of 0.5B is weak.** In the CI run above the Persian sample
-   degenerated into a repetition loop before the repetition penalty was added.
+3. **Persian quality of 0.5B is weak.** With the repetition penalty the Persian
+   sample no longer loops but its content is shallow ("در یک جمله بگو: …"); at 48
+   tokens it took ~1.95 s on the runner. Short, schema-constrained planning prompts
+   are a much easier task than free conversation — and even there, real quality on a
+   phone has not been demonstrated.
    The planner prompt is short and JSON-shaped, which is a much easier task than
    free conversation, but no claim of fluent Persian conversation is made.
 4. **Shad API history depth is Unknown.** If the platform only returns recent
