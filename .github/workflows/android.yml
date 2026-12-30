@@ -47,6 +47,7 @@ jobs:
           python tests/test_idempotency.py
           python tests/test_local_engine.py
           python tests/test_llm.py
+          python tests/test_conversation_fa.py
 
       - name: Inspect darkob requirements (info only)
         continue-on-error: true

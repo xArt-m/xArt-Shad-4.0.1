@@ -150,7 +150,8 @@ Java_com_xart_shad_LlamaBridge_nativeLoad(JNIEnv *env, jclass, jstring path, jin
 
     llama_sampler_chain_params sp = llama_sampler_chain_default_params();
     g_smpl = llama_sampler_chain_init(sp);
-    llama_sampler_chain_add(g_smpl, llama_sampler_init_penalties(64, 1.15f, 0.0f, 0.0f));
+    llama_sampler_chain_add(g_smpl, llama_sampler_init_penalties(
+        llama_vocab_n_tokens(llama_model_get_vocab(g_model)), 64, 1.15f, 0.0f, 0.0f));
     llama_sampler_chain_add(g_smpl, llama_sampler_init_top_k(40));
     llama_sampler_chain_add(g_smpl, llama_sampler_init_top_p(0.95f, 1));
     llama_sampler_chain_add(g_smpl, llama_sampler_init_temp(0.7f));
@@ -203,7 +204,8 @@ Java_com_xart_shad_LlamaBridge_nativeGenerate(JNIEnv *env, jclass, jstring promp
     llama_sampler_free(g_smpl);
     llama_sampler_chain_params sp = llama_sampler_chain_default_params();
     g_smpl = llama_sampler_chain_init(sp);
-    llama_sampler_chain_add(g_smpl, llama_sampler_init_penalties(64, 1.15f, 0.0f, 0.0f));
+    llama_sampler_chain_add(g_smpl, llama_sampler_init_penalties(
+        llama_vocab_n_tokens(vocab), 64, 1.15f, 0.0f, 0.0f));
     llama_sampler_chain_add(g_smpl, llama_sampler_init_top_k(40));
     llama_sampler_chain_add(g_smpl, llama_sampler_init_top_p(top_p > 0 ? top_p : 0.95f, 1));
     llama_sampler_chain_add(g_smpl, llama_sampler_init_temp(temp > 0 ? temp : 0.7f));
