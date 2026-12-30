@@ -1,3 +1,0 @@
-exit=1
-  error • Expected to find ')' • lib/ai/ai_chat_page.dart:321:9 • expected_token
-  error • The argument for the named parameter 'child' was already specified • lib/onboarding/art_onboarding.dart:221:11 • duplicate_named_argument

@@ -39,6 +39,7 @@ jobs:
           python tests/test_db.py
           python tests/test_ai.py
           python tests/test_limits.py
+          python tests/test_filters.py
           python tests/test_intelligence_integration.py
 
       - name: Inspect darkob requirements (info only)
@@ -101,3 +102,31 @@ jobs:
           name: xArt-Shad-5.0.2
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+
+      # Checksum + installable release, published from inside CI so the APK is
+      # reachable even when the build logs are not.
+      - name: Publish checksum and release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          SUM=$(sha256sum "$APK" | cut -d' ' -f1)
+          SIZE=$(stat -c%s "$APK")
+          mkdir -p docs
+          printf 'file: app-release.apk\nsha256: %s\nbytes: %s\nversion: 5.0.2+502\nrun_id: %s\ncommit: %s\n' \
+            "$SUM" "$SIZE" "$GITHUB_RUN_ID" "$GITHUB_SHA" > docs/apk_sha256.txt
+          cat docs/apk_sha256.txt
+          git config user.name "xart-ci"
+          git config user.email "ci@xart.invalid"
+          git add docs/apk_sha256.txt
+          git commit -m "ci: APK SHA-256 for run ${GITHUB_RUN_ID} [skip ci]" || true
+          git pull --rebase origin "${GITHUB_REF_NAME}" || true
+          git push origin "HEAD:${GITHUB_REF_NAME}" || true
+          if gh release view v5.0.2 >/dev/null 2>&1; then
+            gh release upload v5.0.2 "$APK" --clobber
+          else
+            gh release create v5.0.2 "$APK" \
+              --title "X.Art Shad 5.0.2+502 — Art Mother AI" \
+              --notes "Installable APK built from ${GITHUB_SHA} (run ${GITHUB_RUN_ID}). SHA-256: ${SUM}."
+          fi

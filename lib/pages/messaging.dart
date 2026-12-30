@@ -17,13 +17,13 @@ class _MessagingPageState extends State<MessagingPage> {
   String targetMode = 'all';
   String sendOrder = 'newest';
 
+  /// The four official audience filters are DB-backed (see ShadDB.audience_filter).
   static const _targetModes = [
     ('all', 'All Contacts'),
-    ('no_interaction', 'No Interaction / No PV'),
-    ('not_received_main', 'Main Not Sent'),
-    ('not_received_verify', 'Verify Not Sent'),
-    ('no_verify_with_interaction', 'No Verify • With Chat'),
-    ('no_verify_no_interaction', 'No Verify • No Chat'),
+    ('main_not_sent', 'Main Not Sent'),
+    ('no_pv', 'No PV (no phone)'),
+    ('main_sent_no_verify', 'Main Sent • Verify Missing'),
+    ('verify_not_sent', 'Verify Not Sent'),
   ];
 
   static const _orders = [
@@ -81,8 +81,8 @@ class _MessagingPageState extends State<MessagingPage> {
             const SizedBox(height: 10),
           ],
           if (app.job != null && app.job?['status'] != 'idle') ...[const JobCard(), const SizedBox(height: 14)],
-          if (tab == 0) const SendPanel(kind: 'announce', key: ValueKey('announce')),
-          if (tab == 1) const SendPanel(kind: 'verify', key: ValueKey('verify')),
+          if (tab == 0) SendPanel(kind: 'announce', filter: targetMode, order: sendOrder, key: ValueKey('announce-$targetMode-$sendOrder')),
+          if (tab == 1) SendPanel(kind: 'verify', filter: targetMode, order: sendOrder, key: ValueKey('verify-$targetMode-$sendOrder')),
           if (tab == 2) const TextsPanel(),
         ],
       ),
@@ -188,7 +188,11 @@ class JobCard extends StatelessWidget {
 
 class SendPanel extends StatefulWidget {
   final String kind;
-  const SendPanel({super.key, required this.kind});
+  /// One of the four DB-backed audience filters (see ShadDB.audience_filter).
+  final String filter;
+  /// Send order override applied by the core (newest / oldest / no_chat / random).
+  final String order;
+  const SendPanel({super.key, required this.kind, this.filter = 'all', this.order = 'newest'});
   @override
   State<SendPanel> createState() => _SendPanelState();
 }
@@ -249,7 +253,14 @@ class _SendPanelState extends State<SendPanel> {
       final lim = int.tryParse(_limit.text.trim()) ?? 0;
       final aud = verify ? (audience == 'all' ? <String>[] : _campSel.toList()) : <String>[];
       if (verify && audience == 'prev' && aud.isEmpty) aud.add('all');
-      return await Bridge.map('job_prepare', {'kind': widget.kind, 'accounts': _accs.toList(), 'limit': lim, 'audience': aud});
+      return await Bridge.map('job_prepare', {
+        'kind': widget.kind,
+        'accounts': _accs.toList(),
+        'limit': lim,
+        'audience': aud,
+        'filter': widget.filter,
+        'order': widget.order,
+      });
     } on BridgeError catch (e) {
       if (mounted) showMsg(context, e.message, error: true);
       return null;

@@ -455,6 +455,75 @@ class ShadDB:
         )
         self.conn.commit()
 
+    # ------------------------------------------------------------ audience filters
+    def audience_filter(self, account, mode, guids, main_body="", verify_body=""):
+        """The four official audience filters, computed from the database only.
+
+        mode:
+          main_not_sent        -> no successful main delivery for this main text
+          no_pv                -> contact has no private-chat phone (no PV)
+          main_sent_no_verify  -> main delivered, phone confirmation not yet recorded
+          verify_not_sent      -> phone confirmation for this verify text not sent yet
+        Returns (kept_guids, removed_count_by_reason, matched_missing_phone).
+        """
+        guids = [g for g in guids if g]
+        if not guids:
+            return [], 0, []
+        mh = content_hash(main_body) if main_body else ""
+        vh = content_hash(verify_body) if verify_body else ""
+        placeholders = ",".join("?" for _ in guids)
+        cur = self.conn.cursor()
+
+        def sent_set(kind, h):
+            if not h:
+                return set()
+            rows = cur.execute(
+                f"""SELECT DISTINCT guid FROM message_history
+                    WHERE account=? AND kind=? AND content_hash=? AND status='sent'
+                      AND guid IN ({placeholders})""",
+                [account, kind, h] + guids,
+            ).fetchall()
+            return {r["guid"] for r in rows}
+
+        # "main sent" is message-independent when no body is available: use contact state.
+        if mh:
+            main_sent = sent_set("main", mh)
+        else:
+            rows = cur.execute(
+                f"""SELECT guid FROM contacts WHERE account=?
+                    AND state IN ('MAIN_SENT','CONFIRMATION_PENDING','CONFIRMATION_SENT','CONFIRMED','CONFIRMATION_FAILED')
+                    AND guid IN ({placeholders})""",
+                [account] + guids,
+            ).fetchall()
+            main_sent = {r["guid"] for r in rows}
+
+        verify_sent = sent_set("verify", vh) if vh else set()
+        phone_rows = cur.execute(
+            f"SELECT guid, phone FROM contacts WHERE account=? AND guid IN ({placeholders})",
+            [account] + guids,
+        ).fetchall()
+        phone_map = {r["guid"]: (r["phone"] or "").strip() for r in phone_rows}
+
+        if mode in ("all", "", None):
+            kept = list(guids)
+            missing = []
+        elif mode == "main_not_sent":
+            kept = [g for g in guids if g not in main_sent]
+            missing = []
+        elif mode == "no_pv":
+            kept = [g for g in guids if not phone_map.get(g)]
+            missing = [g for g in kept]
+        elif mode == "main_sent_no_verify":
+            kept = [g for g in guids if g in main_sent and g not in verify_sent]
+            missing = []
+        elif mode == "verify_not_sent":
+            kept = [g for g in guids if g not in verify_sent]
+            missing = [g for g in kept if not phone_map.get(g)]
+        else:
+            raise ValueError("فیلتر نامعتبر: %s" % mode)
+        removed = len(guids) - len(kept)
+        return kept, removed, missing
+
     def batch_classify_cross_account(self, current_account, kind, body, guids):
         """Cross-account Smart Duplicate Intelligence in one fast indexed SQLite query."""
         t0 = time.perf_counter()

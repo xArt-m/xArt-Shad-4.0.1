@@ -633,14 +633,21 @@ class JobState:
                 "log": self.log[-25:], "last_error": self.last_error}
 
 
-def _select_targets(users, s, use_filter=True):
+def _select_targets(users, s, use_filter=True, order=None):
     out = list(users)
     days = int(s.get("only_days", 0) or 0)
     if use_filter and days > 0:
         lim = int(time.time()) - days * 86400
         out = [u for u in out if u["last_online"] >= lim]
-    if s["order"] == "new":
+    mode = order or s["order"]
+    if mode in ("new", "newest"):
         out.sort(key=lambda u: u["last_online"], reverse=True)
+    elif mode in ("old", "oldest"):
+        out.sort(key=lambda u: (u["last_online"] == 0, u["last_online"]))
+    elif mode == "no_chat":
+        out.sort(key=lambda u: (u["last_online"] != 0, u["last_online"]))
+    elif mode == "random":
+        random.shuffle(out)
     else:
         out.sort(key=lambda u: (u["last_online"] == 0, u["last_online"]))
     return out
@@ -655,12 +662,38 @@ def _fill_slim(text, u, style):
     return out, ph
 
 
-def _build_plan_for(acc, kind, limit, audience_hashes, users):
+def _apply_db_filter(acc, kind, plan, mode):
+    """Restrict a prepared plan with one of the four DB-backed filters."""
+    if not mode or mode == "all":
+        return plan
+    db = _get_db()
+    guids = [g for g, _ in plan["items"]]
+    main_body = store.load_msg()
+    verify_body = store.load_tpl()
+    kept, removed, missing_phone = db.audience_filter(acc, mode, guids, main_body, verify_body)
+    keep = set(kept)
+    items = [(g, t) for g, t in plan["items"] if g in keep]
+    info = dict(plan.get("info") or {})
+    info["filter"] = mode
+    info["filter_removed"] = removed
+    info["filter_missing_phone"] = len(missing_phone)
+    info["this_run"] = len(items)
+    out = dict(plan)
+    out["items"] = items
+    out["info"] = info
+    names = []
+    for g, _ in items:
+        names.append(plan["names"][guids.index(g)] if g in guids and guids.index(g) < len(plan["names"]) else "")
+    out["names"] = names
+    return out
+
+
+def _build_plan_for(acc, kind, limit, audience_hashes, users, order=None):
     s = store.load_settings()
     ex = store.load_exclude()
     style = s["phone_fmt"]
     active = [u for u in users if not u["deleted"]]
-    targets = _select_targets(active, s, use_filter=(kind == "announce"))
+    targets = _select_targets(active, s, use_filter=(kind == "announce"), order=order)
     kept = [u for u in targets if not store.is_excluded(u, ex)]
     n_ex = len(targets) - len(kept)
     cap = int(s.get("max_per_run", 0) or 0)
@@ -729,7 +762,14 @@ def m_job_prepare(a):
         c = store.jload("contacts_%s.json" % acc, None)
         if not c:
             raise RuntimeError("مخاطبین حساب %s هنوز همگام‌سازی نشده‌اند؛ ابتدا از صفحه مخاطبین بروزرسانی کنید." % acc)
-        plan = _build_plan_for(acc, kind, a.get("limit", 0), set(a.get("audience", [])), c["users"])
+        plan = _build_plan_for(acc, kind, a.get("limit", 0), set(a.get("audience", [])), c["users"],
+                               order=str(a.get("order") or ""))
+        plan = _apply_db_filter(acc, kind, plan, str(a.get("filter") or "all"))
+        if plan["info"].get("filter") and plan["info"]["filter"] != "all":
+            _get_db().add_audit("audience_filter",
+                                "account=%s mode=%s kept=%d removed=%d" % (
+                                    acc, plan["info"]["filter"], len(plan["items"]),
+                                    plan["info"].get("filter_removed", 0)), account=acc)
         plans.append(plan); infos.append(plan["info"])
     token = "p%d" % int(time.time() * 1000)
     _prepared.clear()
