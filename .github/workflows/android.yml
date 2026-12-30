@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -63,7 +66,24 @@ jobs:
         run: flutter pub get
 
       - name: Analyze
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+        run: |
+          set +e
+          flutter analyze --no-fatal-infos --no-fatal-warnings > /tmp/an.txt 2>&1
+          code=$?
+          cat /tmp/an.txt
+          if [ $code -ne 0 ]; then
+            {
+              echo "exit=$code"
+              grep -E "error •|error:" /tmp/an.txt | head -120
+            } > docs/ci_analyze.txt
+            git config user.name "ci-report"
+            git config user.email "ci-report@xart.invalid"
+            git add docs/ci_analyze.txt
+            git commit -m "ci: analyzer report [skip ci]" || true
+            git pull --rebase origin "${GITHUB_REF_NAME}" || true
+            git push origin "HEAD:${GITHUB_REF_NAME}" || true
+          fi
+          exit $code
 
       - name: Build APK
         run: flutter build apk --release --target-platform android-arm64,android-x64
