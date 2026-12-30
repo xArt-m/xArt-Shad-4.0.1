@@ -69,10 +69,11 @@ Total: **38 automated tests + the bridge self-test**, all passing.
 | Item | Value |
 |---|---|
 | Branch | `arena/c3cb02f0-xart-shad-4-0-1` |
-| Workflow run | `52796899812` — success (Analyze, Build APK, package check, upload, release) |
-| Artifact | `xArt-Shad-5.0.2` (id `18260465377`) |
-| APK | `app-release.apk`, **77 453 517 bytes** |
-| SHA-256 | `d26906528bc5673c3efbd9f1d7af14dfafe16a1cb1720e1cb8ba88cc23641b94` (run `52796899812`) |
+| Workflow run (final) | `52798383446` — success (Analyze, Build APK, package check, upload, release) |
+| Commit | `d577c440557976e752125c1c0d565e0d0659b997` |
+| APK | `app-release.apk`, **77 453 165 bytes** |
+| SHA-256 (final) | `0701ac9bde6de7219435a88a52d5886d00e2dfc9ca349915346816803ff91a92` |
+| Previous run | `52796899812` (superseded), SHA-256 `d26906528bc5673c3efbd9f1d7af14dfafe16a1cb1720e1cb8ba88cc23641b94` |
 | Release | https://github.com/xArt-m/xArt-Shad-4.0.1/releases/tag/v5.0.2 |
 | Version | `5.0.2+502` (unchanged), package id unchanged, in-place update |
 
