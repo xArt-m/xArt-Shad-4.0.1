@@ -1,93 +1,37 @@
-run=52827630832
-[        ] > Task :shared_preferences_android:generateReleaseRFile
-[  +88 ms] > Task :app:stripReleaseDebugSymbols
-[ +795 ms] > Task :app:extractReleasePythonBuildPackages
-[ +198 ms] > Task :app:extractReleaseNativeSymbolTables
-[+1798 ms] > Task :shared_preferences_android:compileReleaseKotlin
-[+1701 ms] > Task :shared_preferences_android:compileReleaseKotlin
-[ +397 ms] > Task :app:mergeReleaseNativeDebugMetadata
-[        ] > Task :app:installReleasePythonRequirements
-[ +399 ms] > Task :shared_preferences_android:compileReleaseKotlin
-[+1599 ms] > Task :app:installReleasePythonRequirements
-[+1999 ms] > Task :shared_preferences_android:compileReleaseJavaWithJavac
-[        ] > Task :shared_preferences_android:mergeReleaseGeneratedProguardFiles
-[        ] > Task :shared_preferences_android:exportReleaseConsumerProguardFiles
-[  +99 ms] > Task :app:mergeReleasePythonSources
-[        ] > Task :app:generateReleasePythonProxies
-[        ] > Task :app:cleanMergeReleaseAssets UP-TO-DATE
-[        ] > Task :shared_preferences_android:writeReleaseAarMetadata
-[        ] > Task :app:mergeReleaseShaders
-[        ] > Task :app:compileReleaseShaders NO-SOURCE
-[        ] > Task :app:generateReleaseAssets UP-TO-DATE
-[        ] > Task :app:checkReleaseAarMetadata
-[ +693 ms] > Task :app:generateReleasePythonMiscAssets
-[ +502 ms] > Task :app:generateReleasePythonRequirementsAssets
-[        ] > Task :app:generateReleasePythonSourceAssets
-[        ] > Task :app:generateReleasePythonBuildAssets
-[        ] > Task :shared_preferences_android:mergeReleaseShaders
-[   +1 ms] > Task :shared_preferences_android:compileReleaseShaders NO-SOURCE
-[        ] > Task :shared_preferences_android:generateReleaseAssets UP-TO-DATE
-[        ] > Task :shared_preferences_android:mergeReleaseAssets
-[+1493 ms] > Task :app:mergeReleaseAssets
-[        ] > Task :app:copyFlutterAssetsRelease
-[        ] > Task :app:generateReleaseResValues
-[  +93 ms] > Task :app:mapReleaseSourceSetPaths
-[        ] > Task :app:generateReleaseResources
-[ +100 ms] > Task :app:packageReleaseResources
-[        ] > Task :app:createReleaseCompatibleScreenManifests
-[        ] > Task :app:extractDeepLinksRelease
-[        ] > Task :shared_preferences_android:extractDeepLinksRelease
-[        ] > Task :app:parseReleaseLocalResources
-[        ] > Task :shared_preferences_android:processReleaseManifest
-[ +199 ms] > Task :app:javaPreCompileRelease
-[        ] > Task :shared_preferences_android:bundleLibCompileToJarRelease
-[ +102 ms] > Task :app:processReleaseMainManifest
-[  +66 ms] > Task :app:processReleaseManifest
-[        ] > Task :shared_preferences_android:prepareReleaseArtProfile
-[        ] > Task :app:mergeReleaseArtProfile
-[        ] > Task :shared_preferences_android:bundleLibRuntimeToJarRelease
-[        ] > Task :app:extractProguardFiles
-[        ] > Task :shared_preferences_android:processReleaseJavaRes
-[        ] > Task :app:mergeReleaseStartupProfile
-[        ] > Task :app:processReleaseManifestForPackage
-[  +96 ms] > Task :app:extractReleaseVersionControlInfo
-[        ] > Task :shared_preferences_android:createFullJarRelease
-[        ] > Task :shared_preferences_android:extractProguardFiles
-[ +198 ms] > Task :app:mergeReleaseResources
-[ +978 ms] > Task :app:compressReleaseAssets
-[ +500 ms] > Task :shared_preferences_android:generateReleaseLintModel
-[        ] > Task :shared_preferences_android:stripReleaseDebugSymbols NO-SOURCE
-[        ] > Task :shared_preferences_android:prepareLintJarForPublish
-[        ] > Task :shared_preferences_android:extractDeepLinksForAarRelease
-[        ] > Task :shared_preferences_android:copyReleaseJniLibsProjectAndLocalJars
-[ +195 ms] > Task :app:processReleaseResources
-[+1796 ms] > Task :shared_preferences_android:extractReleaseAnnotations
-[        ] > Task :shared_preferences_android:mergeReleaseConsumerProguardFiles
-[        ] > Task :shared_preferences_android:mergeReleaseJavaResource
-[        ] > Task :shared_preferences_android:writeReleaseLintModelMetadata
-[        ] > Task :shared_preferences_android:syncReleaseLibJars
-[        ] > Task :shared_preferences_android:bundleReleaseLocalLintAar
-[ +192 ms] > Task :shared_preferences_android:generateReleaseLintVitalModel
-[ +298 ms] > Task :app:collectReleaseDependencies
-[ +101 ms] > Task :app:sdkReleaseDependencyData
-[+1098 ms] > Task :app:compileReleaseKotlin
-[        ] e: file:///home/runner/work/xArt-Shad-4.0.1/xArt-Shad-4.0.1/android/app/src/main/kotlin/com/xart/shad/MainActivity.kt:48:17 Unresolved reference 'ModelProvisioner'.
-[        ] e: file:///home/runner/work/xArt-Shad-4.0.1/xArt-Shad-4.0.1/android/app/src/main/kotlin/com/xart/shad/ModelProvisioner.kt:70:1 Syntax error: Unclosed comment.
-[        ] > Task :app:compileReleaseKotlin FAILED
-[        ] > Task :app:validateSigningRelease
-[  +98 ms] > Task :shared_preferences_android:lintVitalAnalyzeRelease
-[        ] Execution failed for task ':app:compileReleaseKotlin'.
-[        ] Caused by: org.gradle.workers.internal.DefaultWorkerExecutor$WorkExecutionException: A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
-[        ] Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilation error. See log for more details
-[        ] BUILD FAILED in 5m 57s
+run=52828981560
+[        ] > Task :gradle:checkKotlinGradlePluginConfigurationErrors SKIPPED
+[+1998 ms] > Task :gradle:compileKotlin
+[        ] > Task :gradle:compileKotlin UP-TO-DATE
+[        ] > Task :gradle:compileJava NO-SOURCE
+[        ] > Task :gradle:compileGroovy NO-SOURCE
+[        ] > Task :gradle:pluginDescriptors UP-TO-DATE
+[        ] > Task :gradle:processResources UP-TO-DATE
+[        ] > Task :gradle:classes UP-TO-DATE
+[        ] > Task :gradle:jar UP-TO-DATE
+[        ] > Task :app:ReleaseMinSdkCheck
+[+2000 ms] > Task :app:compileFlutterBuildRelease
+[ +701 ms] > Task :app:packJniLibsflutterBuildRelease
+[        ] > Task :app:preBuild UP-TO-DATE
+[        ] > Task :app:preReleaseBuild UP-TO-DATE
+[+1105 ms] > Task :app:configureCMakeRelease[arm64-v8a]
+[+1967 ms] > Task :app:buildCMakeRelease[arm64-v8a]
+[        ] > Task :app:buildCMakeRelease[arm64-v8a] FAILED
+[        ] Execution failed for task ':app:buildCMakeRelease[arm64-v8a]'.
+[        ] Caused by: org.gradle.internal.UncheckedException: com.android.ide.common.process.ProcessException: ninja: Entering directory `/home/runner/work/xArt-Shad-4.0.1/xArt-Shad-4.0.1/build/.cxx/release/1z5t4n6o/arm64-v8a'
+[        ] FAILED: CMakeFiles/xart_llama.dir/xart_llama.cpp.o 
+[        ] Caused by: com.android.ide.common.process.ProcessException: ninja: Entering directory `/home/runner/work/xArt-Shad-4.0.1/xArt-Shad-4.0.1/build/.cxx/release/1z5t4n6o/arm64-v8a'
+[        ] FAILED: CMakeFiles/xart_llama.dir/xart_llama.cpp.o 
+[        ] Caused by: com.android.ide.common.process.ProcessException: Error while executing process /usr/local/lib/android/sdk/cmake/3.22.1/bin/ninja with arguments {-C /home/runner/work/xArt-Shad-4.0.1/xArt-Shad-4.0.1/build/.cxx/release/1z5t4n6o/arm64-v8a xart_llama}
+[        ] Caused by: org.gradle.process.internal.ExecException: Process 'command '/usr/local/lib/android/sdk/cmake/3.22.1/bin/ninja'' finished with non-zero exit value 1
+[        ] 	... 170 more
+[        ] BUILD FAILED in 2m 14s
 [        ] Deprecated Gradle features were used in this build, making it incompatible with Gradle 9.0.
 [        ] You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
 [        ] For more on this, please refer to https://docs.gradle.org/8.12/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
-[        ] 91 actionable tasks: 86 executed, 5 up-to-date
-[        ] Gradle was unable to watch the file system for changes. Unable to watch same file twice via different paths: Already watching path: /home/runner/work/xArt-Shad-4.0.1/xArt-Shad-4.0.1/android.
-[ +478 ms] Running Gradle task 'assembleRelease'... (completed in 358.0s)
-[   +1 ms] "flutter apk" took 358,197ms.
-[   +4 ms] Gradle task assembleRelease failed with exit code 1
+[        ] 9 actionable tasks: 5 executed, 4 up-to-date
+[ +422 ms] Running Gradle task 'assembleRelease'... (completed in 135.1s)
+[   +2 ms] "flutter apk" took 135,492ms.
+[   +7 ms] Gradle task assembleRelease failed with exit code 1
 [        ] 
            #0      throwToolExit (package:flutter_tools/src/base/common.dart:34:3)
            #1      AndroidGradleBuilder.buildGradleApp (package:flutter_tools/src/android/gradle.dart:600:7)
