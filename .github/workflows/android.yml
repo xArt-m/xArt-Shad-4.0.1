@@ -75,7 +75,31 @@ jobs:
           if grep -q '^ERROR|' analyze.txt; then echo 'Analyzer errors found (see annotations above)'; exit 1; fi
 
       - name: Build APK
-        run: flutter build apk --release --target-platform android-arm64,android-x64
+        shell: bash
+        run: |
+          set +e
+          flutter build apk --release --target-platform android-arm64,android-x64 2>&1 | tee build.log
+          st=${PIPESTATUS[0]}
+          python3 - <<'PY'
+          import re
+          lines = open('build.log', encoding='utf-8', errors='replace').read().splitlines()
+          picked = []
+          def add(i):
+              if i not in picked:
+                  picked.append(i)
+          for i, l in enumerate(lines):
+              if re.search(r': Error:', l) or l.startswith('e: ') or 'FAILURE:' in l or ' FAILED' in l:
+                  add(i)
+          for i, l in enumerate(lines):
+              if 'What went wrong' in l:
+                  for j in range(i, min(i + 18, len(lines))):
+                      add(j)
+          for i in sorted(picked)[:45]:
+              msg = lines[i].strip().replace('%', '%25').replace('\r', '')[:300]
+              if msg:
+                  print(f"::error::build.log:{i + 1}: {msg}")
+          PY
+          exit $st
 
       - name: Verify package id and label
         run: |
