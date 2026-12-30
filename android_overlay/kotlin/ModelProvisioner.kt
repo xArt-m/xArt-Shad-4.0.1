@@ -6,7 +6,7 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * Copies the GGUF shipped inside the APK (assets/models/*.gguf) into app storage
+ * Copies the GGUF shipped inside the APK's assets/models folder into app storage
  * once, so llama.cpp can mmap it. Reports exactly what it did; if the APK has no
  * model the result is `bundled = false` and the app stays on the NLU engine.
  */

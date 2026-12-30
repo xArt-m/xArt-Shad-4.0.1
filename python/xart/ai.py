@@ -123,6 +123,47 @@ class ArtMemory:
         self.store = store
         self.short = {"last_intent": "", "last_account": "", "pending": None,
                       "topic": ""}
+        # Session-only working memory for the model: what was said, what the
+        # last tool returned and which items the last list showed. This is what
+        # makes «دومی رو باز کن» / "the previous one" resolvable — and it never
+        # leaves the device or touches the database.
+        self.turns = []
+        self.last_list = []
+        self.last_tool = None
+
+    def add_turn(self, role, text):
+        text = (text or "").strip()
+        if not text:
+            return
+        self.turns.append({"role": role, "text": text[:400]})
+        del self.turns[:-12]
+
+    def recent(self, n=6):
+        return self.turns[-n:]
+
+    def remember_tool(self, tool, data, account=""):
+        """Record the last tool + the ordered items it produced (for ordinals)."""
+        ids = []
+        if isinstance(data, dict):
+            for key in ("accounts", "rows", "items", "contacts", "recipients"):
+                rows = data.get(key)
+                if isinstance(rows, list) and rows:
+                    for row in rows:
+                        if isinstance(row, dict):
+                            ident = row.get("account") or row.get("id") or row.get("phone")
+                        else:
+                            ident = row
+                        if ident not in (None, ""):
+                            ids.append(str(ident))
+                    break
+        if ids:
+            self.last_list = [{"index": i + 1, "id": x} for i, x in enumerate(ids[:20])]
+        self.last_tool = {"tool": tool or "", "account": account or ""}
+        return self.last_list
+
+    def context(self):
+        return {"turns": self.recent(6), "last_list": list(self.last_list),
+                "last_tool": dict(self.last_tool or {})}
 
     def get_long(self):
         data = self.store.jload("art_memory.json", {})
@@ -141,6 +182,7 @@ class ArtMemory:
     def clear_long(self):
         self.store.jsave("art_memory.json", {})
         self.short = {"last_intent": "", "last_account": "", "pending": None, "topic": ""}
+        self.turns, self.last_list, self.last_tool = [], [], None
         return {}
 
 
@@ -246,6 +288,7 @@ class Art:
         self.db = db
         self.store = store
         self.lang = lang
+        self.accounts_provider = accounts_provider
         # three specialist brains
         self.sentinel = Sentinel(db, store)
         self.insight = Insight(db, store, accounts_provider, errors_provider)
@@ -262,12 +305,14 @@ class Art:
         from .llm import ModelManager
         from .llm_brain import MotherBrain
         self.engine = LocalEngine(db, store, self.tools, self.guardian, lang)
+        # Session memory shared by the router and the model, so the planner sees
+        # the same turns / last list the rest of Art sees.
+        self.memory = ArtMemory(store)
         # Real on-device neural layer (GGUF via llama.cpp). Absent ⇒ inactive.
         self.model = ModelManager(store)
-        self.mother = MotherBrain(self.tools, self.model, memory=self.engine.memory,
-                                 lang=lang)
+        self.mother = MotherBrain(self.tools, self.model, memory=self.memory,
+                                  accounts_provider=self._account_ids, lang=lang)
         self.llm_autoload_tried = False
-        self.memory = ArtMemory(store)
         self.executor = executor or (lambda plan: {"executed": False, "reason": "no_executor"})
         self._pending = {}
 
@@ -317,7 +362,7 @@ class Art:
     }
 
     def _should_use_llm(self, intent, conf):
-        """The model plans whenever the cheapa path is not both confident *and*
+        """The model plans whenever the cheap path is not both confident *and*
         one of the intents it maps exactly; the NLU keeps answering the rest."""
         if self.mother is None or not self.mother.available():
             return False
@@ -343,6 +388,22 @@ class Art:
         except Exception:
             return False
 
+    def _account_ids(self):
+        """Account ids the model is allowed to name in tool arguments."""
+        try:
+            rows = self.accounts_provider() or []
+        except Exception:
+            rows = []
+        ids = []
+        for row in rows:
+            if isinstance(row, dict):
+                ident = row.get("account") or row.get("id")
+                if ident:
+                    ids.append(str(ident))
+            elif row:
+                ids.append(str(row))
+        return ids
+
     def _run_llm(self, text, acc, nlu_intent):
         if not self._ensure_llm_loaded():
             return None
@@ -361,6 +422,8 @@ class Art:
                    "confirm_token": "", "data": {}, "reports": []}
         if data is not None:
             payload["data"]["tool_data"] = data
+        if out.get("tool"):
+            self.memory.remember_tool(out.get("tool"), data, data.get("account") if isinstance(data, dict) else acc)
         if out.get("requires_confirmation"):
             token = "art-" + uuid.uuid4().hex[:8]
             payload["confirm_token"] = token
@@ -406,12 +469,14 @@ class Art:
         if acc:
             self.memory.short["last_account"] = acc
         reports, reply_key, extra = [], None, {}
+        self.memory.add_turn("user", text)
 
         # ---- neural layer: the local model plans when the fast path is unsure
         neural = None
         if self._should_use_llm(intent, conf):
             neural = self._run_llm(text, acc, intent)
             if neural is not None:
+                self.memory.add_turn("assistant", neural.get("reply", ""))
                 return neural
 
         if intent == "greeting":
@@ -566,6 +631,7 @@ class Art:
             reply_key = "unknown"
 
         reply = self._msg(lang).get(reply_key, "") if reply_key else self._summary(lang, intent, extra)
+        self.memory.add_turn("assistant", reply)
         return {"request_id": request_id, "lang": lang, "intent": intent,
                 "confidence": conf, "reply": reply, "reports": reports,
                 "requires_confirmation": any(r["requires_confirmation"] for r in reports),

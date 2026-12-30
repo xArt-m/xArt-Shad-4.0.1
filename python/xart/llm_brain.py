@@ -114,10 +114,12 @@ class MotherBrain:
     name = "mother"
     label = "Art Mother · local LLM planner"
 
-    def __init__(self, tools, model, memory=None, lang="fa", fast_confidence=0.86):
+    def __init__(self, tools, model, memory=None, lang="fa", fast_confidence=0.86,
+                 accounts_provider=None):
         self.tools = tools
         self.model = model
         self.memory = memory
+        self.accounts_provider = accounts_provider
         self.lang = lang
         self.fast_confidence = fast_confidence
         self.nlu = NLU()
@@ -136,18 +138,63 @@ class MotherBrain:
             "fast_path": "nlu(conf>=%.2f)" % self.fast_confidence,
         }
 
+    def known_accounts(self, active=""):
+        """Ids the model may address: real accounts + whatever the last list showed."""
+        ids = set()
+        if self.accounts_provider is not None:
+            try:
+                for row in self.accounts_provider() or []:
+                    ident = row.get("account") or row.get("id") if isinstance(row, dict) else row
+                    if ident:
+                        ids.add(str(ident))
+            except Exception:
+                pass
+        for item in (self._memory_context().get("last_list") or []):
+            if item.get("id"):
+                ids.add(str(item["id"]))
+        if active:
+            ids.add(str(active))
+        return ids
+
     # ------------------------------------------------------------ prompt
+    def _memory_context(self):
+        """Working memory (turns + last list + last tool) for reference resolution."""
+        if self.memory is None:
+            return {}
+        try:
+            if hasattr(self.memory, "context"):
+                return self.memory.context() or {}
+            short = getattr(self.memory, "short", None)   # LayeredMemory style
+            if callable(short):
+                turns = short(6) or []
+                return {"turns": [{"role": t.get("role"), "text": t.get("text")}
+                                  for t in turns if isinstance(t, dict)]}
+            return {"turns": short if isinstance(short, list) else []}
+        except Exception:
+            return {}
+
+    def context_block(self, mem):
+        """Human-readable context: gives the model what «دومی» / "previous" refers to."""
+        parts = []
+        turns = mem.get("turns") or []
+        if turns:
+            lines = ["%s: %s" % (t.get("role"), t.get("text")) for t in turns[-6:]]
+            parts.append("Recent conversation (oldest first):\n" + "\n".join(lines))
+        items = mem.get("last_list") or []
+        if items:
+            listing = ", ".join("%d=%s" % (i.get("index"), i.get("id")) for i in items)
+            parts.append("Items from the last list, in display order (use these ids in "
+                         "args.account when the user says «اولی/دومی/سومی», first/second/"
+                         "third, «قبلی»/previous):\n" + listing)
+        last = mem.get("last_tool") or {}
+        if last.get("tool"):
+            parts.append("Last tool used: %s (account: %s). «همون/همین/previous» means "
+                         "that account." % (last.get("tool"), last.get("account") or "-"))
+        return ("\n" + "\n".join(parts)) if parts else ""
+
     def system_prompt(self, lang):
         manifest = self.tools.manifest()
-        ctx = ""
-        if self.memory is not None:
-            try:
-                hist = self.memory.short(6) if hasattr(self.memory, "short") else []
-                if hist:
-                    lines = ["%s: %s" % (h.get("role"), h.get("text")) for h in hist[-6:]]
-                    ctx = "\nRecent conversation:\n" + "\n".join(lines)
-            except Exception:
-                ctx = ""
+        ctx = self.context_block(self._memory_context())
         return (SYSTEM_RULES + "\nTools (JSON):\n" + tool_catalogue(manifest) +
                 "\nAnswer language: %s.%s" % (lang or "fa", ctx))
 
@@ -189,6 +236,19 @@ class MotherBrain:
                     "rejected_tool": tool, "lang": lang, "source": "llm"}
         if account and "account" not in args and tool:
             args["account"] = account
+        allowed = self.known_accounts(account)
+        if tool and args.get("account") not in (None, ""):
+            asked = str(args["account"])
+            if allowed and asked not in allowed:
+                # The model named an account that does not exist: correct it to
+                # the active one, or refuse rather than act on a ghost id.
+                if account and account in allowed:
+                    args["account"] = account
+                else:
+                    return {"tool": "", "args": {}, "say": "", "lang": lang,
+                            "source": "llm", "rejected_account": asked}
+        elif tool and allowed and not account:
+            pass
         return {"tool": tool, "args": args, "say": str(raw.get("say") or "").strip(),
                 "permission": known.get(tool, {}).get("permission"),
                 "lang": lang, "source": "llm"}
@@ -244,7 +304,8 @@ class MotherBrain:
         if plan.get("permission") == "sensitive":
             # Sensitive tools return a plan; the UI must confirm it explicitly.
             try:
-                out = self.tools.call(plan["tool"], plan["args"], account)
+                out = self.tools.call(plan["tool"], plan["args"],
+                                      str(plan["args"].get("account") or account or ""))
             except ToolError as e:
                 return {"reply": e.message, "intent": plan["tool"], "plan": plan,
                         "steps": [{"step": "llm_plan"}, {"step": "tool_error"}],
@@ -256,8 +317,9 @@ class MotherBrain:
                     "steps": [{"step": "llm_plan"}, {"step": "tool_plan_ready"}],
                     "source": "llm", "tool": plan["tool"],
                     "elapsed_ms": round((__import__("time").time() - t0) * 1000, 1)}
+        target = str(plan["args"].get("account") or account or "")
         try:
-            out = self.tools.call(plan["tool"], plan["args"], account)
+            out = self.tools.call(plan["tool"], plan["args"], target)
         except ToolError as e:
             return {"reply": plan["say"] or e.message, "intent": plan["tool"], "plan": plan,
                     "steps": [{"step": "llm_plan"}, {"step": "tool_error", "detail": e.code}],
