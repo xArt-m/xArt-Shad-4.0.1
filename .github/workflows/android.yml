@@ -182,6 +182,26 @@ jobs:
           grep -q "package: name='com.xart.shad'" /tmp/badging.txt
           grep -q "application-label:'xArt Shad'" /tmp/badging.txt
 
+      # Proof that the native runtime and the model really are inside the APK.
+      - name: Verify the APK contains the native runtime and the GGUF
+        run: |
+          set -o pipefail
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          unzip -l "$APK" > /tmp/ziplist.txt
+          {
+            echo "apk: $(sha256sum "$APK" | cut -d" " -f1) ($(stat -c%s "$APK") bytes)"
+            echo "--- native/chaquopy/model entries ---"
+            grep -E "libxart_llama\.so|libpython.*\.so|assets/models/|chaquopy" /tmp/ziplist.txt || true
+          } > docs/apk_contents.txt
+          cat docs/apk_contents.txt
+          grep -q "lib/arm64-v8a/libxart_llama.so" /tmp/ziplist.txt
+          grep -q "assets/models/.*\.gguf" /tmp/ziplist.txt || grep -qi "gguf" /tmp/ziplist.txt
+          git config user.name "xart-ci"; git config user.email "ci@xart.invalid"
+          git add docs/apk_contents.txt
+          git commit -m "ci: APK contents (native runtime + model) [skip ci]" || true
+          git pull --rebase origin "${GITHUB_REF_NAME}" || true
+          git push origin "HEAD:${GITHUB_REF_NAME}" || true
+
       - uses: actions/upload-artifact@v4
         with:
           name: xArt-Shad-5.0.2
