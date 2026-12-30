@@ -18,7 +18,9 @@ import re
 import time
 import uuid
 
+from .brains import Guardian, Insight, Sentinel
 from .db import content_hash, normalize_text
+from .tools import ToolError, build_registry
 
 # ---------------------------------------------------------------- language
 _FA_CHARS = set("گچپژ")
@@ -56,7 +58,9 @@ _INTENTS = [
     ("duplicate_check", ["تکراری", "تكراري", "duplicate", "مكرر", "مكرر", "تکراری‌ها"]),
     ("verify_stats", ["متن تأیید", "متن تایید", "تایید", "تأیید", "verify", "confirmation",
                       "تأكيد", "تاكيد"]),
-    ("main_stats", ["متن اصلی", "متن اصلي", "main message", "main text", "الرسالة الرئيسية", "الرئيسية"]),
+    ("main_stats", ["متن اصلی", "متن اصلي", "main message", "main text", "الرسالة الرئيسية", "الرئيسية",
+                    "وضعیت ارسال", "ارسال ها", "ارسالهای امروز", "ارسال های امروز",
+                    "delivery status", "sent today", "حالة الإرسال"]),
     ("campaign_stats", ["آمار", "امار", "گزارش", "stats", "report", "statistics", "إحصائ", "احصائ", "تقرير"]),
     ("prepare_verify", ["آماده کن", "اماده کن", "prepare", "جهز", "جهّز", "حضّر", "حضر"]),
     ("prepare_campaign", ["کمپین جدید", "کمپین", "campaign", "حملة", "حمله"]),
@@ -78,6 +82,15 @@ _INTENTS = [
     ("open_accounts", ["صفحه اکانت", "صفحه حساب‌ها", "open accounts", "افتح الحسابات"]),
     ("replay_intro", ["معرفی رو دوباره", "پخش دوباره معرفی", "replay intro", "أعد المقدمة"]),
     ("account_profile", ["اسم و بیو", "نام و بیو", "بیوش", "bio", "profile", "پروفایل", "الاسم والسيرة", "نبذة"]),
+    # --- brain-specific questions
+    ("scan_account", ["اسکن کن", "اسکن اکانت", "scan the account", "scan account", "افحص الحساب", "فحص الحساب"]),
+    ("unknown_count", ["نامشخص", "unknown", "غير معروف", "غير مؤكد"]),
+    ("why_restricted", ["چرا محدود", "چرا محدود ش", "محدود شد", "علت محدودیت", "چرا بلاک",
+                        "why restricted", "why blocked", "why was it blocked", "لماذا محظور"]),
+    ("threshold_question", ["چند ارسال", "چندتا ارسال", "سقف ارسال", "how many messages", "how many sends", "كم رسالة"]),
+    ("needs_relogin", ["نیاز به ورود", "ورود مجدد", "relogin", "needs login", "إعادة تسجيل"]),
+    ("health_check", ["سالم", "سلامت", "health", "healthy", "الصحة"]),
+    ("summary_report", ["گزارش کلی", "خلاصه آمار", "summary report", "overall report", "تقرير عام"]),
 ]
 
 
@@ -86,14 +99,18 @@ def parse_intent(text):
     t = normalize_text(text)
     if not t:
         return "unknown", 0.0
-    best, best_hits = "unknown", 0
+    best, best_score, best_hits = "unknown", 0.0, 0
     for intent, keys in _INTENTS:
-        hits = sum(1 for k in keys if normalize_text(k) in t)
-        if hits > best_hits:
-            best, best_hits = intent, hits
+        matched = [k for k in keys if normalize_text(k) in t]
+        if not matched:
+            continue
+        # Longer, more specific phrases beat short generic ones ("گزارش کلی" > "گزارش").
+        score = sum(len(normalize_text(k)) for k in matched)
+        if score > best_score:
+            best, best_score, best_hits = intent, score, len(matched)
     if best_hits == 0:
         return "unknown", 0.3
-    return best, min(0.55 + 0.15 * best_hits, 0.95)
+    return best, min(0.55 + 0.12 * best_hits + min(best_score, 200) / 1000.0, 0.97)
 
 
 # ---------------------------------------------------------------- memory
@@ -135,10 +152,12 @@ def _report(request_id, agent, task, result, confidence, warnings=None,
 
 
 class CampaignAgent:
-    """Campaign Intelligence — real numbers from ShadDB only."""
+    """Assistant 01 — Campaign Intelligence, backed by the Sentinel brain."""
 
-    def __init__(self, db):
+    def __init__(self, db, store=None):
         self.db = db
+        self.sentinel = Sentinel(db, store) if store is not None else None
+        self.store = store
 
     def dashboard(self, account):
         return self.db.get_dashboard_counts(account)
@@ -150,6 +169,11 @@ class CampaignAgent:
     def verify_eligible(self, account, verify_body):
         guids = self._guids(account)
         return self.db.batch_classify_for_message(account, "verify", verify_body, guids)
+
+    def scan(self, account):
+        if self.sentinel is None:
+            raise RuntimeError("Sentinel در دسترس نیست.")
+        return self.sentinel.scan(account, self.store.load_msg(), self.store.load_tpl())
 
     def _guids(self, account):
         rows = self.db.conn.execute(
@@ -164,12 +188,15 @@ class CampaignAgent:
 
 
 class AccountAgent:
-    """Account & System Intelligence — registry + session + error health."""
+    """Assistant 02 — Account & System Intelligence, backed by Insight + Guardian."""
 
-    def __init__(self, accounts_provider, errors_provider, db_health_provider=None):
+    def __init__(self, accounts_provider, errors_provider, db_health_provider=None,
+                 db=None, guardian=None):
         self.accounts_provider = accounts_provider
         self.errors_provider = errors_provider
         self.db_health_provider = db_health_provider
+        self.db = db
+        self.guardian = guardian
 
     def list_accounts(self):
         return self.accounts_provider()
@@ -179,6 +206,11 @@ class AccountAgent:
         if self.db_health_provider:
             out["db"] = self.db_health_provider()
         return out
+
+    def why_restricted(self, account, lang="en"):
+        if self.guardian is None:
+            raise RuntimeError("Guardian در دسترس نیست.")
+        return self.guardian.why_restricted(account, lang)
 
 
 # ---------------------------------------------------------------- Art
@@ -207,11 +239,21 @@ class Art:
     """Central orchestrator: routes intents, synthesizes, gates sensitive ops."""
 
     def __init__(self, db, store, accounts_provider, errors_provider,
-                 db_health_provider=None, executor=None):
+                 db_health_provider=None, executor=None, lang="en"):
         self.db = db
         self.store = store
-        self.campaign = CampaignAgent(db)
-        self.account = AccountAgent(accounts_provider, errors_provider, db_health_provider)
+        self.lang = lang
+        # three specialist brains
+        self.sentinel = Sentinel(db, store)
+        self.insight = Insight(db, store, accounts_provider, errors_provider)
+        self.guardian = Guardian(db, lang)
+        self.campaign = CampaignAgent(db, store)
+        self.account = AccountAgent(accounts_provider, errors_provider, db_health_provider,
+                                    db=db, guardian=self.guardian)
+        self.tools = build_registry(db, store,
+                                    {"sentinel": self.sentinel, "insight": self.insight,
+                                     "guardian": self.guardian},
+                                    accounts_provider)
         self.memory = ArtMemory(store)
         self.executor = executor or (lambda plan: {"executed": False, "reason": "no_executor"})
         self._pending = {}
@@ -250,6 +292,14 @@ class Art:
                 "unknown": "لم أفهم الطلب تماماً. جرّب: «حالة الحساب»، «إحصائيات الرسالة الرئيسية»، «أخطاء اليوم».",
             },
         }.get(lang, {})
+
+    # ------------------------------------------------------------ tools
+    def call_tool(self, name, args=None, account=""):
+        """Single controlled entry point for every tool Art uses."""
+        try:
+            return self.tools.call(name, args, account)
+        except ToolError as e:
+            return {"ok": False, "tool": name, "code": e.code, "error": e.message}
 
     # ------------------------------------------------------------ main entry
     def chat(self, text, account_hint=""):
@@ -335,6 +385,50 @@ class Art:
                 reports.append(_report(request_id, "campaign_agent", intent, plan, 0.9,
                                        requires_confirmation=True))
                 extra = {"plan": plan, "confirm_token": token}
+        elif intent == "scan_account":
+            if not acc:
+                reply_key = "no_account"
+            else:
+                scan = self.sentinel.scan(acc, self.store.load_msg(), self.store.load_tpl())
+                reports.append(_report(request_id, "campaign_agent", "scan_account", scan,
+                                        scan.get("confidence", 0.6), scan.get("warnings")))
+                extra = {"scan": scan, "account": acc}
+        elif intent == "unknown_count":
+            if not acc:
+                reply_key = "no_account"
+            else:
+                rows = self.sentinel.unknown_contacts(acc)
+                reports.append(_report(request_id, "campaign_agent", "unknown_count",
+                                       {"count": len(rows), "contacts": rows[:50]}, 0.9))
+                extra = {"unknown": {"count": len(rows)}}
+        elif intent == "why_restricted":
+            if not acc:
+                reply_key = "no_account"
+            else:
+                ex = self.guardian.why_restricted(acc, lang)
+                reports.append(_report(request_id, "account_agent", "why_restricted", ex,
+                                        0.9 if ex.get("restricted") else 0.6))
+                extra = {"guardian": ex}
+        elif intent == "threshold_question":
+            th = self.guardian.threshold_question(lang)
+            reports.append(_report(request_id, "account_agent", "threshold_question", th, 0.5,
+                                   warnings=["no official threshold is published"]))
+            extra = {"threshold": th}
+        elif intent == "needs_relogin":
+            rows = self.insight.needs_relogin()
+            reports.append(_report(request_id, "account_agent", "needs_relogin",
+                                   {"accounts": rows}, 0.9))
+            extra = {"relogin": rows}
+        elif intent == "health_check":
+            data = self.insight.summary()
+            reports.append(_report(request_id, "account_agent", "health_check", data, 0.9))
+            extra = {"summary": data}
+        elif intent == "summary_report":
+            data = self.insight.summary()
+            accs = self.insight.all_accounts()
+            reports.append(_report(request_id, "account_agent", "summary_report",
+                                   {"summary": data, "accounts": accs["accounts"]}, 0.9))
+            extra = {"summary": data, "all": accs["accounts"]}
         elif intent in ACTION_INTENTS:
             action = dict(ACTION_INTENTS[intent])
             reports.append(_report(request_id, "art", "app_action", action, 0.9))
@@ -416,6 +510,36 @@ class Art:
                     "en": "Campaign preview for %s: eligible %s, already sent %s, other accounts %s, unknown %s. Confirm to run.",
                     "ar": "معاينة الحملة للحساب %s: مؤهلة %s، مرسلة سابقاً %s، حسابات أخرى %s، غير معروفة %s. أكّد للتنفيذ."}[lang]
             return base % (p["account"], p["eligible"], p["sent_current"], p["sent_other"], p["unknown"])
+        if "scan" in extra:
+            sc = extra["scan"]
+            c = sc.get("counts") or {}
+            base = {"fa": "اسکن %s: کل %s | اصلی ارسال‌شده %s | ارسال‌نشده %s | بدون پیوی %s | نامشخص %s | واجد شرایط %s",
+                    "en": "Scan %s: total %s | main sent %s | not sent %s | no PV %s | unknown %s | eligible %s",
+                    "ar": "فحص %s: الإجمالي %s | مرسلة %s | غير مرسلة %s | بلا محادثة %s | غير معروفة %s | مؤهلة %s"}[lang]
+            return base % (sc.get("account", ""), sc.get("total", 0), c.get("main_sent", 0),
+                           c.get("main_not_sent", 0), c.get("no_private_chat", 0),
+                           c.get("main_unknown", 0), sc.get("eligible_not_sent", 0))
+        if "unknown" in extra:
+            return {"fa": "%s مخاطب وضعیت نامشخص دارند و به‌صورت خودکار دوباره ارسال نمی‌شوند." % extra["unknown"]["count"],
+                    "en": "%s contacts have an unknown state and are never re-sent automatically." % extra["unknown"]["count"],
+                    "ar": "%s جهة في حالة غير معروفة ولا يُعاد الإرسال إليها تلقائياً." % extra["unknown"]["count"]}[lang]
+        if "guardian" in extra:
+            g = extra["guardian"]
+            return g.get("explanation") or self._msg(lang).get("unknown", "")
+        if "threshold" in extra:
+            return extra["threshold"].get("explanation") or self._msg(lang).get("unknown", "")
+        if "relogin" in extra:
+            n = len(extra["relogin"])
+            return {"fa": "%s حساب نیاز به ورود مجدد دارد." % n,
+                    "en": "%s account(s) need signing in again." % n,
+                    "ar": "%s حساب يحتاج تسجيل الدخول مجدداً." % n}[lang]
+        if "summary" in extra:
+            m = extra["summary"]
+            base = {"fa": "%s حساب (%s متصل) · %s مخاطب · اصلی ارسال‌شده %s · تأیید %s · نامشخص %s",
+                    "en": "%s accounts (%s connected) · %s contacts · main sent %s · verify %s · unknown %s",
+                    "ar": "%s حسابات (%s متصل) · %s جهة · رئيسية مرسلة %s · تأكيد %s · غير معروفة %s"}[lang]
+            return base % (m.get("accounts", 0), m.get("connected", 0), m.get("contacts", 0),
+                           m.get("main_sent", 0), m.get("verify_sent", 0), m.get("unknown", 0))
         if "action" in extra and extra["action"].get("type", "").startswith("set_"):
             a = extra["action"]
             labels = {"set_theme": ("ظاهر", "theme", "المظهر"),

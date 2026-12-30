@@ -4,7 +4,7 @@ Entry point:  call(method: str, args_json: str) -> str (JSON)
 Every result is  {"ok": true, "data": ...}  or  {"ok": false, "error": "...", "code": "..."}.
 No secret (code / password / auth / private key) is stored in logs or returned.
 """
-import asyncio, builtins, json, os, queue, random, shutil, sys, threading, time, traceback, zipfile, glob
+import asyncio, builtins, json, os, queue, random, shutil, sys, threading, time, traceback, uuid, zipfile, glob
 
 from . import store, VERSION
 from . import limits as limits_engine
@@ -610,12 +610,15 @@ class JobState:
         self.cur_tag = ""
         self.total = sum(len(p["items"]) for p in plan)
         self.ok = self.fail = self.processed = 0
+        self.skip = 0                          # duplicates refused by the ledger
         self.reason = ""
         self.t0 = time.time()
         self.stop = False
         self.log = []
         self.profile = ""
         self.last_error = ""
+        self.op_id = uuid.uuid4().hex          # unique id of this operation
+        self.op_ids = {}                        # account -> operation id
 
     def add_log(self, s):
         self.log.append("%s %s" % (time.strftime("%H:%M:%S"), redact(s, 200)))
@@ -630,7 +633,8 @@ class JobState:
                 "processed": self.processed, "left": max(left, 0), "rate": round(rate, 2), "eta_min": eta,
                 "acc": self.cur_acc, "acc_index": self.acc_index, "acc_count": len(self.plan),
                 "tag": self.cur_tag, "reason": self.reason, "profile": self.profile,
-                "log": self.log[-25:], "last_error": self.last_error}
+                "log": self.log[-25:], "last_error": self.last_error,
+                "op_id": self.op_id, "skipped": self.skip}
 
 
 def _select_targets(users, s, use_filter=True, order=None):
@@ -807,6 +811,16 @@ def m_job_start(a):
     job = _job
     job.profile = PROFILES[store.load_settings()["profile"]][0]
     for p_ in plans:
+        key = "%s|%s|%s" % (p_["acc"], p_.get("kind", "main"), p_.get("hash", ""))
+        reg = db.start_operation("%s-%s" % (job.op_id, p_["acc"]), "announce",
+                                 p_["acc"], key, total=len(p_["items"]))
+        if not reg["started"]:
+            db.add_audit("job_refused_concurrent",
+                         "account=%s key=%s" % (p_["acc"], key), account=p_["acc"])
+            _job = None
+            raise RuntimeError("یک عملیات دیگر روی همین کمپین در حال اجراست؛ ابتدا آن را تمام یا لغو کنید.")
+        job.op_ids[p_["acc"]] = "%s-%s" % (job.op_id, p_["acc"])
+    for p_ in plans:
         db.add_audit("job_started",
                      "account=%s kind=%s count=%d" % (p_["acc"], p_.get("kind", "main"), len(p_["items"])),
                      account=p_["acc"])
@@ -848,6 +862,7 @@ async def _run_job(job):
                     job.stop = True
                     break
                 await _run_send(job, client, plan, s)
+                _finish_plan_op(job, plan, s)
             if i < len(job.plan) - 1 and not job.stop:
                 job.add_log("۱۵ ثانیه تا حساب بعدی…")
                 for _ in range(15):
@@ -859,12 +874,33 @@ async def _run_job(job):
         job.reason = friendly_error(e)
         job.add_log("خطای غیرمنتظره: " + job.reason)
     finally:
+        # No operation may stay "running" after the job ends — otherwise the
+        # partial unique index would block every future campaign.
+        for p in job.plan:
+            op = (getattr(job, "op_ids", None) or {}).get(p["acc"])
+            if op and (db_op := _get_db().operation(op)) is not None and \
+                    db_op["state"] in ("starting", "running", "stopping"):
+                _get_db().finish_operation(
+                    op, "cancelled" if job.stop else ("failed" if job.status == "error" else "done"),
+                    job.reason)
         left = job.total - job.processed
         store.history_add("send ver=%s %s ok=%d fail=%d baghi=%d %s" %
                           (VERSION, ",".join(p["acc"] for p in job.plan), job.ok, job.fail, left, job.reason))
         for p in job.plan:
             if p.get("hash"):
                 store.set_last_run(p["acc"], p["hash"], int(job.t0))
+
+
+def _finish_plan_op(job, plan, s):
+    op = (getattr(job, "op_ids", None) or {}).get(plan["acc"])
+    if not op:
+        return
+    try:
+        _get_db().update_operation(op, done=job.processed, ok=job.ok,
+                                   failed=job.fail, skipped=job.skip,
+                                   total=job.total)
+    except Exception:
+        pass
 
 
 async def _run_send(job, client, plan, s):
@@ -894,6 +930,25 @@ async def _run_send(job, client, plan, s):
                     continue
             except Exception:
                 pass
+            # Idempotency claim: one PRIMARY KEY insert decides who may send.
+            # Two workers, a retried callback or a second queue lose here.
+            op_ids = getattr(job, "op_ids", None) or {}
+            op_id = op_ids.get(plan["acc"], getattr(job, "op_id", ""))
+            try:
+                allowed, ledger = db.reserve_send(plan["acc"], db_kind, text,
+                                                  str(guid), operation_id=op_id,
+                                                  allow_failed=True)
+            except Exception as e:
+                job.fail += 1
+                job.last_error = "ledger: %s" % friendly_error(e)
+                job.add_log("خطای دفترچه ارسال: " + job.last_error)
+                job.processed += 1
+                continue
+            if not allowed:
+                job.skip += 1
+                job.processed += 1
+                job.add_log("تکراری رد شد (%s)" % ((ledger or {}).get("state", "?")))
+                continue
             try:
                 resp = await client.send_message(guid, text)
                 msg_id = ""
@@ -906,6 +961,8 @@ async def _run_send(job, client, plan, s):
                 _record(plan["acc"], plan["kind"], True)
                 try:
                     db.record_send_result(plan["acc"], str(guid), db_kind, text, "sent", server_message_id=msg_id)
+                    db.finalize_send(plan["acc"], db_kind, text, str(guid), "sent",
+                                     server_message_id=msg_id)
                 except Exception:
                     pass
             except asyncio.TimeoutError as e:
@@ -919,6 +976,8 @@ async def _run_send(job, client, plan, s):
                     pass
                 try:
                     db.record_send_result(plan["acc"], str(guid), db_kind, text, "unknown", error=job.last_error)
+                    db.finalize_send(plan["acc"], db_kind, text, str(guid), "unknown",
+                                     error=job.last_error)
                 except Exception:
                     pass
                 job.add_log("نامشخص (Timeout): " + job.last_error)
@@ -929,6 +988,8 @@ async def _run_send(job, client, plan, s):
                 _record(plan["acc"], plan["kind"], False, err=job.last_error)
                 try:
                     db.record_send_result(plan["acc"], str(guid), db_kind, text, "failed", error=job.last_error)
+                    db.finalize_send(plan["acc"], db_kind, text, str(guid), "failed",
+                                     error=job.last_error)
                 except Exception:
                     pass
                 job.add_log("خطا: " + job.last_error)
@@ -1516,6 +1577,42 @@ def m_ai_account_update(a):
         raise
     _get_db().add_audit("account_profile_update", "%s %s -> %s" % (field, acc, "ok" if out.get("applied") else out.get("reason")), account=acc)
     return out
+
+
+def m_ai_tools(a):
+    """Manifest of the real internal tools Art can use (no fake names)."""
+    art = _get_art()
+    return {"tools": art.tools.manifest()}
+
+
+def m_ai_tool_call(a):
+    name = str(a.get("name") or "")
+    if not name:
+        raise ValueError("نام ابزار لازم است.")
+    args = a.get("args") if isinstance(a.get("args"), dict) else {}
+    return _get_art().call_tool(name, args, str(a.get("account") or ""))
+
+
+def m_ai_brains(a):
+    """Live status of the three brains + knowledge base version."""
+    art = _get_art()
+    return {
+        "brains": [
+            {"id": "sentinel", "label": art.sentinel.label,
+             "role": "account & message intelligence"},
+            {"id": "insight", "label": art.insight.label, "role": "account analytics"},
+            {"id": "guardian", "label": art.guardian.label, "role": "platform & policy"},
+        ],
+        "knowledge_base": art.guardian.kb_status(),
+        "engine": "nlu_core",
+        "llm_bundled": False,
+    }
+
+
+def m_ai_scan_account(a):
+    """Trigger a real account scan (read-only toward the platform)."""
+    acc = _check_acc(a.get("account") or "")
+    return _get_art().call_tool("scan_account", {"account": acc}, acc)
 
 
 def m_shutdown(a):

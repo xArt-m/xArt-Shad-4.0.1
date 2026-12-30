@@ -1,0 +1,256 @@
+"""Art's internal tool registry.
+
+Every capability Art may use is a registered tool with:
+  * a declared permission level (`read` | `write` | `sensitive`),
+  * input validation,
+  * a structured result (`{"ok": true, "data": ...}`),
+  * standardised errors (`ToolError`) and an audit row.
+
+The orchestrator may only call tools that exist here. No fake tool names, and a
+`sensitive` tool never mutates platform state directly — it returns a plan that
+must be confirmed and executed by the app service layer.
+"""
+from . import limits
+
+
+class ToolError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class Tool:
+    def __init__(self, name, fn, permission="read", description="", validate=None):
+        self.name = name
+        self.fn = fn
+        self.permission = permission
+        self.description = description
+        self.validate = validate or (lambda a: a)
+
+
+class ToolRegistry:
+    def __init__(self, db=None):
+        self.db = db
+        self._tools = {}
+
+    # ---------------------------------------------------------------- registry
+    def register(self, name, fn, permission="read", description="", validate=None):
+        if permission not in ("read", "write", "sensitive"):
+            raise ValueError("permission نامعتبر: %s" % permission)
+        self._tools[name] = Tool(name, fn, permission, description, validate)
+
+    def names(self):
+        return sorted(self._tools)
+
+    def manifest(self):
+        return [{"name": t.name, "permission": t.permission, "description": t.description}
+                for t in sorted(self._tools.values(), key=lambda x: x.name)]
+
+    # ---------------------------------------------------------------- execution
+    def call(self, name, args=None, account=""):
+        args = dict(args or {})
+        tool = self._tools.get(name)
+        if tool is None:
+            raise ToolError("NO_TOOL", "ابزار ناشناخته: %s" % name)
+        try:
+            args = tool.validate(args)
+        except ToolError:
+            raise
+        except Exception as e:
+            raise ToolError("BAD_INPUT", "ورودی نامعتبر: %s" % e)
+        try:
+            data = tool.fn(args)
+        except ToolError:
+            raise
+        except Exception as e:
+            self._audit("tool_error", "%s: %s" % (name, e), account)
+            raise ToolError(type(e).__name__, str(e))
+        self._audit("tool_call", "%s (%s)" % (name, tool.permission), account or str(args.get("account") or ""))
+        return {"ok": True, "tool": name, "permission": tool.permission, "data": data}
+
+    def _audit(self, action, detail, account=""):
+        if self.db is None:
+            return
+        try:
+            self.db.add_audit(action, detail, account=account)
+        except Exception:
+            pass
+
+
+def _need_account(args):
+    acc = str(args.get("account") or "").strip()
+    if not acc:
+        raise ToolError("NO_ACCOUNT", "حساب مشخص نیست.")
+    args["account"] = acc
+    return args
+
+
+def build_registry(db, store, brains, accounts_provider, operation_status=None):
+    """Wire the real capabilities. `brains` = {"sentinel","insight","guardian"}."""
+    sentinel = brains["sentinel"]
+    insight = brains["insight"]
+    guardian = brains["guardian"]
+    reg = ToolRegistry(db)
+
+    # ---------------------------------------------------------------- read-only
+    reg.register("list_accounts", lambda a: {"accounts": accounts_provider()},
+                 description="فهرست حساب‌های ثبت‌شده و وضعیت اتصال آن‌ها")
+
+    def account_status(a):
+        acc = _need_account(a)["account"]
+        return insight.account_report(acc, limit_row=db.active_limit(acc))
+
+    reg.register("get_account_status", account_status,
+                 description="وضعیت یک حساب: اتصال، نشست، محدودیت، خطای آخر")
+
+    def account_statistics(a):
+        acc = _need_account(a)["account"]
+        return {"report": insight.account_report(acc),
+                "campaign": sentinel.campaign_statistics(acc),
+                "states": db.counts_by_state(acc)}
+
+    reg.register("get_account_statistics", account_statistics,
+                 description="آمار کامل یک حساب از دیتابیس محلی")
+
+    def scan_account(a):
+        acc = _need_account(a)["account"]
+        return sentinel.scan(acc, store.load_msg(), store.load_tpl())
+
+    reg.register("scan_account", scan_account, permission="write",
+                 description="اسکن حساب و تعیین وضعیت هر مخاطب (بدون Backup)")
+
+    def analyze_history(a):
+        acc = _need_account(a)["account"]
+        return sentinel.analyze_history(acc, str(a.get("kind") or "main"))
+
+    reg.register("analyze_message_history", analyze_history,
+                 description="تحلیل تاریخچه ارسال یک متن مشخص")
+
+    def campaign_stats(a):
+        acc = _need_account(a)["account"]
+        return sentinel.campaign_statistics(acc)
+
+    reg.register("get_campaign_statistics", campaign_stats,
+                 description="آمار کمپین اصلی/تأیید یک حساب")
+
+    def recipient_status(a):
+        acc = _need_account(a)["account"]
+        guid = str(a.get("guid") or "").strip()
+        if not guid:
+            raise ToolError("NO_GUID", "شناسه مخاطب لازم است.")
+        return sentinel.recipient_status(acc, guid)
+
+    reg.register("get_recipient_status", recipient_status,
+                 description="وضعیت یک مخاطب مشخص")
+
+    def defaults(_a):
+        d = store.jload("profile_defaults.json", {})
+        return {"default_account_name": d.get("display_name", ""),
+                "default_account_bio": d.get("bio", ""),
+                "configured": bool(d)}
+
+    reg.register("get_default_profile", defaults,
+                 description="مقادیر پیش‌فرض نام/بیو که کاربر تأیید کرده است")
+
+    def ai_status(_a):
+        kb = guardian.kb_status()
+        return {"engine": "nlu_core", "brains": [sentinel.label, insight.label, guardian.label],
+                "knowledge_base": kb, "offline": True,
+                "llm_bundled": False}
+
+    reg.register("get_ai_status", ai_status,
+                 description="وضعیت هسته هوش، مغزها و پایگاه دانش")
+
+    def operation_status(_a):
+        return operation_status() if operation_status else {"status": "idle", "known": False}
+
+    reg.register("get_operation_status", operation_status,
+                 description="وضعیت عملیات ارسال جاری")
+
+    def app_settings(_a):
+        return dict(store.load_settings())
+
+    reg.register("get_app_settings", app_settings,
+                 description="تنظیمات فعلی برنامه (غیرحساس)")
+
+    def limits_status(a):
+        acc = _need_account(a)["account"]
+        return guardian.can_continue(acc)
+
+    reg.register("get_limit_status", limits_status,
+                 description="وضعیت محدودیت رسمی یک حساب")
+
+    def explain_error(a):
+        text = str(a.get("error") or "")
+        if not text:
+            raise ToolError("NO_ERROR", "متن خطا لازم است.")
+        return guardian.explain_error(text, str(a.get("lang") or "en"))
+
+    reg.register("explain_error", explain_error,
+                 description="تحلیل خطای سرویس با پایگاه دانش محلی")
+
+    # ---------------------------------------------------------------- sensitive
+    def update_name(a):
+        acc = _need_account(a)["account"]
+        return {"plan": {"type": "set_account_name", "value": acc,
+                         "use_default": bool(a.get("use_default", True)),
+                         "text": str(a.get("text") or "")},
+                "requires_confirmation": True,
+                "note": "اجرای واقعی توسط لایه سرویس اپ و فقط پس از تأیید"}
+
+    reg.register("update_account_name", update_name, permission="sensitive",
+                 description="تغییر نام نمایشی حساب (نیازمند تأیید)")
+
+    def update_bio(a):
+        acc = _need_account(a)["account"]
+        return {"plan": {"type": "set_account_bio", "value": acc,
+                         "use_default": bool(a.get("use_default", True)),
+                         "text": str(a.get("text") or "")},
+                "requires_confirmation": True,
+                "note": "اجرای واقعی توسط لایه سرویس اپ و فقط پس از تأیید"}
+
+    reg.register("update_account_bio", update_bio, permission="sensitive",
+                 description="تغییر بیو حساب (نیازمند تأیید)")
+
+    def cancel_op(_a):
+        if operation_status is None:
+            return {"cancelled": False, "reason": "no_operation_api"}
+        return {"cancelled": True, "status": operation_status()}
+
+    reg.register("cancel_operation", cancel_op, permission="sensitive",
+                 description="توقف عملیات جاری")
+
+    def update_settings(a):
+        key = str(a.get("key") or "")
+        allowed = {"profile", "max_per_run", "only_days", "order", "fail_streak",
+                   "auto_slow", "phone_fmt", "lang", "notifications"}
+        if key not in allowed:
+            raise ToolError("BAD_KEY", "کلید تنظیم مجاز نیست: %s" % key)
+        s = store.load_settings()
+        s[key] = a.get("value")
+        store.save_settings(s)
+        db.add_audit("settings_updated", "%s -> %s" % (key, a.get("value")))
+        return {"saved": True, "settings": s}
+
+    reg.register("update_app_settings", update_settings, permission="write",
+                 description="به‌روزرسانی تنظیمات مجاز برنامه")
+
+    def generate_report(a):
+        acc = str(a.get("account") or "").strip()
+        if acc:
+            rep = insight.account_report(acc, limit_row=db.active_limit(acc))
+            return {"scope": "account", "report": rep}
+        return {"scope": "all", "summary": insight.summary(),
+                "accounts": insight.all_accounts()["accounts"]}
+
+    reg.register("generate_report", generate_report,
+                 description="ساخت گزارش از داده واقعی (یک حساب یا همه)")
+
+    def threshold_check(_a):
+        return guardian.threshold_question("fa")
+
+    reg.register("check_send_threshold", threshold_check,
+                 description="پاسخ صادقانه درباره سقف ارسال (عددی ساخته نمی‌شود)")
+
+    return reg

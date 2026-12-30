@@ -1,0 +1,127 @@
+{
+  "version": "2026-12-1",
+  "entries": [
+    {
+      "id": "auth.session_expired",
+      "category": "authentication",
+      "patterns": [
+        "session expired",
+        "unauthorized",
+        "login required",
+        "نشست منقضی",
+        "احراز هویت"
+      ],
+      "certainty": "documented",
+      "explain": {
+        "en": "The saved session is no longer valid. Sign in again from Accounts; nothing is sent while the session is invalid.",
+        "fa": "نشست ذخیره‌شده دیگر معتبر نیست. از صفحه حساب‌ها دوباره وارد شوید؛ تا معتبرشدن نشست چیزی ارسال نمی‌شود.",
+        "ar": "الجلسة المحفوظة لم تعد صالحة. سجّل الدخول مجدداً من صفحة الحسابات؛ لا يُرسل شيء والجلسة غير صالحة."
+      },
+      "source": "Shad client behavior (darkob 1.20.0)"
+    },
+    {
+      "id": "limit.flood",
+      "category": "official_limits",
+      "patterns": [
+        "flood",
+        "too many requests",
+        "rate limit",
+        "محدودیت",
+        "الحد الأقصى"
+      ],
+      "certainty": "documented",
+      "explain": {
+        "en": "Shad reported a send-limit (flood) error. The official wait must pass before any further sending on that account.",
+        "fa": "شاد خطای محدودیت ارسال (Flood) اعلام کرده است. تا پایان زمان انتظار رسمی، ارسال بیشتری روی آن حساب انجام نمی‌شود.",
+        "ar": "أبلغ شاد عن خطأ حد الإرسال (Flood). يجب انقضاء مدة الانتظار الرسمية قبل أي إرسال آخر على ذلك الحساب."
+      },
+      "source": "official service response"
+    },
+    {
+      "id": "delivery.unknown",
+      "category": "delivery_status",
+      "patterns": [
+        "timeout",
+        "no response",
+        "unknown"
+      ],
+      "certainty": "documented",
+      "explain": {
+        "en": "A timeout does not prove failure or success. The recipient stays in an unknown state and is never re-sent automatically.",
+        "fa": "Timeout نه اثبات موفقیت است نه شکست. مخاطب در وضعیت نامشخص می‌ماند و به‌صورت خودکار دوباره ارسال نمی‌شود.",
+        "ar": "المهلة لا تثبت النجاح أو الفشل. تبقى الجهة في حالة غير معروفة ولا يُعاد الإرسال تلقائياً."
+      },
+      "source": "internal policy (dedup engine)"
+    },
+    {
+      "id": "policy.thresholds",
+      "category": "platform_policies",
+      "patterns": [
+        "how many",
+        "چند تا",
+        "چندتا",
+        "كم"
+      ],
+      "certainty": "uncertain",
+      "explain": {
+        "en": "Shad does not publish a fixed sending threshold. No number is guaranteed; the app only records real errors and respects stated waits.",
+        "fa": "شاد سقف ارسال مشخصی اعلام نکرده است. هیچ عددی تضمینی نیست؛ برنامه فقط خطاهای واقعی را ثبت می‌کند و انتظارهای اعلام‌شده را رعایت می‌کند.",
+        "ar": "لا يعلن شاد حداً ثابتاً للإرسال. لا يوجد رقم مضمون؛ يسجل التطبيق الأخطاء الحقيقية فقط ويحترم مدد الانتظار المعلنة."
+      },
+      "source": "absence of an official published threshold"
+    },
+    {
+      "id": "network.error",
+      "category": "api_errors",
+      "patterns": [
+        "timeout",
+        "connection",
+        "socket",
+        "network",
+        "شبکه",
+        "اتصال"
+      ],
+      "certainty": "documented",
+      "explain": {
+        "en": "This is a network/transport error, not an account penalty. Retry only after the connection is stable.",
+        "fa": "این خطای شبکه/انتقال است، نه جریمه حساب. فقط پس از پایدارشدن اتصال دوباره تلاش کنید.",
+        "ar": "هذا خطأ شبكة/نقل وليس عقوبة على الحساب. أعد المحاولة بعد استقرار الاتصال فقط."
+      },
+      "source": "internal classification"
+    },
+    {
+      "id": "platform.structure",
+      "category": "platform",
+      "patterns": [
+        "شاد چیست",
+        "what is shad",
+        "shad platform"
+      ],
+      "certainty": "documented",
+      "explain": {
+        "en": "Shad is an Iranian messaging platform. X.Art Shad is an unofficial client: it uses the official login path and official APIs only.",
+        "fa": "شاد یک پیام‌رسان ایرانی است. X.Art Shad کلاینت غیررسمی است و فقط از مسیر ورود و APIهای رسمی استفاده می‌کند.",
+        "ar": "شاد منصة مراسلة إيرانية. X.Art Shad عميل غير رسمي يستخدم مسار الدخول وواجهات API الرسمية فقط."
+      },
+      "source": "project documentation"
+    },
+    {
+      "id": "security.secrets",
+      "category": "security",
+      "patterns": [
+        "رمز",
+        "کد تایید",
+        "otp",
+        "password",
+        "2fa"
+      ],
+      "certainty": "documented",
+      "explain": {
+        "en": "Login codes and passwords are never stored in chat memory, logs or the database. Sessions are protected by Android Keystore.",
+        "fa": "کد ورود و رمز هرگز در حافظه گفتگو، لاگ یا دیتابیس ذخیره نمی‌شود. نشست‌ها با Android Keystore محافظت می‌شوند.",
+        "ar": "لا تُخزَّن رموز الدخول في ذاكرة المحادثة أو السجلات أو قاعدة البيانات. الجلسات محمية بـ Android Keystore."
+      },
+      "source": "security design"
+    }
+  ]
+}

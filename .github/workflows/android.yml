@@ -43,6 +43,8 @@ jobs:
           python tests/test_actions.py
           python tests/test_localization.py
           python tests/test_intelligence_integration.py
+          python tests/test_brains.py
+          python tests/test_idempotency.py
 
       - name: Inspect darkob requirements (info only)
         continue-on-error: true

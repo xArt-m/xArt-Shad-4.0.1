@@ -19,6 +19,7 @@ import sqlite3
 import time
 
 VALID_STATES = (
+    # message lifecycle
     "MAIN_PENDING",
     "MAIN_SENT",
     "MAIN_FAILED",
@@ -27,7 +28,18 @@ VALID_STATES = (
     "CONFIRMATION_FAILED",
     "CONFIRMED",
     "UNKNOWN",
+    # scan / audience states (independent, never merged with each other)
+    "NOT_SCANNED",
+    "MAIN_NOT_SENT",
+    "NO_PRIVATE_CHAT",
+    "MAIN_STATUS_UNKNOWN",
+    "CONFIRMATION_RECEIVED",
+    "CONFIRMATION_NOT_RECEIVED",
 )
+
+# States that mean "the main message is proven delivered".
+MAIN_SENT_STATES = ("MAIN_SENT", "CONFIRMATION_PENDING", "CONFIRMATION_SENT",
+                    "CONFIRMED", "CONFIRMATION_RECEIVED", "CONFIRMATION_FAILED")
 
 _WS_RE = re.compile(r"\s+")
 _AR_FA_MAP = str.maketrans({
@@ -153,6 +165,44 @@ class ShadDB:
 
             CREATE INDEX IF NOT EXISTS idx_msg_dedup
                 ON message_history (account, guid, kind, content_hash, status);
+
+            -- Idempotency ledger: one row per (account, kind, text, contact).
+            -- The UNIQUE constraint is what physically prevents a duplicate send,
+            -- even with several workers, queues or a callback re-entering.
+            CREATE TABLE IF NOT EXISTS send_ledger (
+                account TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                guid TEXT NOT NULL,
+                state TEXT NOT NULL, -- reserved|sent|failed|unknown
+                operation_id TEXT DEFAULT '',
+                attempts INTEGER NOT NULL DEFAULT 1,
+                server_message_id TEXT DEFAULT '',
+                error TEXT DEFAULT '',
+                reserved_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (account, kind, content_hash, guid)
+            );
+
+            CREATE TABLE IF NOT EXISTS operations (
+                id TEXT PRIMARY KEY,          -- uuid, unique per started operation
+                kind TEXT NOT NULL,           -- announce|verify|scan|...
+                account TEXT NOT NULL,
+                campaign_key TEXT NOT NULL,   -- account|kind|content_hash
+                state TEXT NOT NULL,          -- starting|running|stopping|done|failed|cancelled
+                total INTEGER NOT NULL DEFAULT 0,
+                done INTEGER NOT NULL DEFAULT 0,
+                ok INTEGER NOT NULL DEFAULT 0,
+                failed INTEGER NOT NULL DEFAULT 0,
+                skipped INTEGER NOT NULL DEFAULT 0,
+                reason TEXT DEFAULT '',
+                started_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_ops_account ON operations (account, started_at);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_ops_one_active
+                ON operations (campaign_key) WHERE state IN ('starting','running','stopping');
 
             CREATE TABLE IF NOT EXISTS delivery_receipts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -381,6 +431,148 @@ class ShadDB:
         self.conn.commit()
         return new_state
 
+    # ------------------------------------------------------------ idempotency
+    def reserve_send(self, account, kind, body, guid, operation_id="", allow_failed=False, now=None):
+        """Atomically claim the right to send one message to one contact.
+
+        Returns ``(True, row)`` when this call owns the claim, ``(False, row)``
+        when a previous claim exists. Because the claim is a single PRIMARY KEY
+        insert, two workers (or a retried callback) can never both own it — the
+        loser is rejected by SQLite, not by a Python `if`.
+        """
+        now = _now() if now is None else int(now)
+        h = content_hash(body)
+        cur = self.conn.cursor()
+        try:
+            cur.execute(
+                "INSERT INTO send_ledger (account, kind, content_hash, guid, state,"
+                " operation_id, attempts, reserved_at, updated_at)"
+                " VALUES (?,?,?,?,'reserved',?,1,?,?)",
+                (account, kind, h, guid, operation_id, now, now),
+            )
+            self.conn.commit()
+            return True, self._ledger_row(account, kind, h, guid)
+        except sqlite3.IntegrityError:
+            self.conn.rollback()
+        row = self._ledger_row(account, kind, h, guid)
+        if row is None:
+            return False, None
+        if allow_failed and row["state"] == "failed" and row["state"] != "reserved":
+            cur.execute(
+                "UPDATE send_ledger SET state='reserved', attempts=attempts+1,"
+                " operation_id=?, updated_at=? WHERE account=? AND kind=?"
+                " AND content_hash=? AND guid=? AND state='failed'",
+                (operation_id, now, account, kind, h, guid),
+            )
+            self.conn.commit()
+            if cur.rowcount == 1:
+                return True, self._ledger_row(account, kind, h, guid)
+        return False, row
+
+    def finalize_send(self, account, kind, body, guid, state, server_message_id="", error=""):
+        """Write the real outcome onto the claim. `unknown` stays unknown forever."""
+        if state not in ("sent", "failed", "unknown"):
+            raise ValueError("Invalid ledger state: %s" % state)
+        h = content_hash(body)
+        self.conn.execute(
+            "UPDATE send_ledger SET state=?, server_message_id=?, error=?, updated_at=?"
+            " WHERE account=? AND kind=? AND content_hash=? AND guid=?",
+            (state, str(server_message_id or ""), str(error or ""), _now(),
+             account, kind, h, guid),
+        )
+        self.conn.commit()
+        return self._ledger_row(account, kind, h, guid)
+
+    def release_send(self, account, kind, body, guid):
+        """Drop a claim only when nothing was transmitted (e.g. gate rejected)."""
+        h = content_hash(body)
+        self.conn.execute(
+            "DELETE FROM send_ledger WHERE account=? AND kind=? AND content_hash=?"
+            " AND guid=? AND state='reserved'", (account, kind, h, guid))
+        self.conn.commit()
+
+    def _ledger_row(self, account, kind, h, guid):
+        row = self.conn.execute(
+            "SELECT * FROM send_ledger WHERE account=? AND kind=? AND content_hash=? AND guid=?",
+            (account, kind, h, guid)).fetchone()
+        return dict(row) if row else None
+
+    def ledger_counts(self, account, kind, body):
+        h = content_hash(body)
+        rows = self.conn.execute(
+            "SELECT state, COUNT(*) c FROM send_ledger WHERE account=? AND kind=? AND"
+            " content_hash=? GROUP BY state", (account, kind, h)).fetchall()
+        return {r["state"]: r["c"] for r in rows} or {}
+
+    # ------------------------------------------------------------ operations
+    def start_operation(self, op_id, kind, account, campaign_key, total=0):
+        """Register an operation. A second concurrent op on the same campaign is
+        refused by the partial UNIQUE index, so two queues cannot run together."""
+        now = _now()
+        try:
+            self.conn.execute(
+                "INSERT INTO operations (id, kind, account, campaign_key, state, total,"
+                " started_at, updated_at) VALUES (?,?,?,?,'running',?,?,?)",
+                (op_id, kind, account, campaign_key, int(total), now, now),
+            )
+            self.conn.commit()
+            return {"started": True, "id": op_id}
+        except sqlite3.IntegrityError:
+            self.conn.rollback()
+            active = self.active_operation(campaign_key=campaign_key)
+            return {"started": False, "reason": "already_running",
+                    "active": active}
+
+    def update_operation(self, op_id, **fields):
+        allowed = {"state", "total", "done", "ok", "failed", "skipped", "reason"}
+        sets, vals = [], []
+        for k, v in fields.items():
+            if k in allowed:
+                sets.append("%s=?" % k)
+                vals.append(v)
+        if not sets:
+            return None
+        sets.append("updated_at=?")
+        vals.append(_now())
+        vals.append(op_id)
+        self.conn.execute("UPDATE operations SET %s WHERE id=?" % ", ".join(sets), vals)
+        self.conn.commit()
+        return self.operation(op_id)
+
+    def operation(self, op_id):
+        row = self.conn.execute("SELECT * FROM operations WHERE id=?", (op_id,)).fetchone()
+        return dict(row) if row else None
+
+    def active_operation(self, account=None, campaign_key=None):
+        q = "SELECT * FROM operations WHERE state IN ('starting','running','stopping')"
+        args = []
+        if account:
+            q += " AND account=?"
+            args.append(account)
+        if campaign_key:
+            q += " AND campaign_key=?"
+            args.append(campaign_key)
+        row = self.conn.execute(q + " ORDER BY started_at DESC LIMIT 1", args).fetchone()
+        return dict(row) if row else None
+
+    def finish_operation(self, op_id, state="done", reason=""):
+        return self.update_operation(op_id, state=state, reason=reason)
+
+    def recover_stale_operations(self, max_age_s=3600):
+        """After a crash no operation may stay 'running' and block the next one."""
+        cutoff = _now() - int(max_age_s)
+        cur = self.conn.execute(
+            "UPDATE operations SET state='failed', reason='stale_after_crash', updated_at=?"
+            " WHERE state IN ('starting','running','stopping') AND updated_at<?",
+            (_now(), cutoff))
+        self.conn.commit()
+        # Claims that were reserved but never finalized cannot be re-sent blindly.
+        cur2 = self.conn.execute(
+            "UPDATE send_ledger SET state='unknown', error='interrupted', updated_at=?"
+            " WHERE state='reserved' AND updated_at<?", (_now(), cutoff))
+        self.conn.commit()
+        return {"operations": cur.rowcount, "claims": cur2.rowcount}
+
     # ------------------------------------------------------------ limits & audit
     def record_limit(self, account, kind, matched_text, retry_after_s=0,
                      official=False, now=None):
@@ -455,6 +647,64 @@ class ShadDB:
         )
         self.conn.commit()
 
+    # ------------------------------------------------------------ scan support
+    def set_contact_state(self, account, guid, state):
+        if state not in VALID_STATES:
+            raise ValueError("وضعیت نامعتبر: %s" % state)
+        self.conn.execute(
+            "UPDATE contacts SET state=?, updated_at=? WHERE account=? AND guid=?",
+            (state, _now(), account, guid),
+        )
+
+    def set_contact_states(self, account, mapping):
+        """Bulk state write inside one transaction (scan result commit)."""
+        if not mapping:
+            return 0
+        now = _now()
+        rows = [(st, now, account, g) for g, st in mapping.items() if st in VALID_STATES]
+        self.conn.executemany(
+            "UPDATE contacts SET state=?, updated_at=? WHERE account=? AND guid=?", rows)
+        self.conn.commit()
+        return len(rows)
+
+    def contact_rows(self, account):
+        rows = self.conn.execute(
+            "SELECT guid, display_name, phone, state, last_online FROM contacts WHERE account=?",
+            (account,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def message_status_map(self, account, kind, body):
+        """Best-known delivery status per guid for one exact (normalized) message."""
+        h = content_hash(body)
+        if not h:
+            return {}, ""
+        rows = self.conn.execute(
+            "SELECT guid, status, created_at FROM message_history "
+            "WHERE account=? AND kind=? AND content_hash=? ORDER BY id",
+            (account, kind, h)).fetchall()
+        out = {}
+        for r in rows:
+            g, st = r["guid"], r["status"]
+            if out.get(g) != "sent":
+                out[g] = st
+        return out, h
+
+    def last_operation(self, account=""):
+        if account:
+            row = self.conn.execute(
+                "SELECT * FROM audit_log WHERE account=? AND action LIKE 'job_%' ORDER BY id DESC LIMIT 1",
+                (account,)).fetchone()
+        else:
+            row = self.conn.execute(
+                "SELECT * FROM audit_log WHERE action LIKE 'job_%' ORDER BY id DESC LIMIT 1").fetchone()
+        return dict(row) if row else None
+
+    def counts_by_state(self, account):
+        rows = self.conn.execute(
+            "SELECT state, COUNT(*) c FROM contacts WHERE account=? GROUP BY state",
+            (account,)).fetchall()
+        return {r["state"]: r["c"] for r in rows}
+
     # ------------------------------------------------------------ audience filters
     def audience_filter(self, account, mode, guids, main_body="", verify_body=""):
         """The four official audience filters, computed from the database only.
@@ -473,6 +723,20 @@ class ShadDB:
         vh = content_hash(verify_body) if verify_body else ""
         placeholders = ",".join("?" for _ in guids)
         cur = self.conn.cursor()
+
+        def status_set(kind, h):
+            if not h:
+                return {}
+            rows = cur.execute(
+                f"""SELECT guid, status FROM message_history
+                    WHERE account=? AND kind=? AND content_hash=? AND guid IN ({placeholders})""",
+                [account, kind, h] + guids,
+            ).fetchall()
+            out = {}
+            for r in rows:
+                if out.get(r["guid"]) != "sent":
+                    out[r["guid"]] = r["status"]
+            return out
 
         def sent_set(kind, h):
             if not h:
@@ -508,7 +772,16 @@ class ShadDB:
             kept = list(guids)
             missing = []
         elif mode == "main_not_sent":
-            kept = [g for g in guids if g not in main_sent]
+            # Honest audience: a contact is only "not sent" when this exact main
+            # text has no record at all. Ambiguous/unknown or failed deliveries are
+            # never auto-included (they could duplicate a real send).
+            st = status_set("main", mh) if mh else {}
+            kept = [g for g in guids
+                    if g not in main_sent and g not in st and phone_map.get(g)]
+            missing = []
+        elif mode == "main_failed_retry":
+            st = status_set("main", mh) if mh else {}
+            kept = [g for g in guids if st.get(g) == "failed" and phone_map.get(g)]
             missing = []
         elif mode == "no_pv":
             kept = [g for g in guids if not phone_map.get(g)]

@@ -36,6 +36,8 @@ class FakeJob:
         self.reason = ""
         self.last_error = ""
         self.logs = []
+        self.op_id = "fake-op"
+        self.op_ids = {}
 
     def add_log(self, msg):
         self.logs.append(msg)

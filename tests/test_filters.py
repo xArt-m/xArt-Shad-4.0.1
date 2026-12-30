@@ -33,9 +33,24 @@ class TestAudienceFilters(unittest.TestCase):
         return kept, removed, missing
 
     def test_main_not_sent(self):
+        # Audience separation: a contact without a private chat ("d") cannot be a
+        # main recipient, so it belongs to the no-PV audience only, never to
+        # "not sent". Kept = contacts with a phone and no record for this text.
         kept, removed, _ = self.f("main_not_sent")
-        self.assertEqual(sorted(kept), ["c", "d"])
-        self.assertEqual(removed, 2)
+        self.assertEqual(sorted(kept), ["c"])
+        self.assertEqual(removed, 3)
+
+    def test_main_not_sent_excludes_unknown_and_failed(self):
+        self.db.upsert_contact("acc1", "e", display_name="E", phone="09120000004")
+        self.db.upsert_contact("acc1", "f", display_name="F", phone="09120000005")
+        self.db.record_send_result("acc1", "e", "main", self.MAIN, "unknown", error="Timeout")
+        self.db.record_send_result("acc1", "f", "main", self.MAIN, "failed", error="Flood")
+        kept, _, _ = self.db.audience_filter(
+            "acc1", "main_not_sent", ["a", "b", "c", "d", "e", "f"], self.MAIN, self.VERIFY)
+        self.assertEqual(kept, ["c"])
+        retry, _, _ = self.db.audience_filter(
+            "acc1", "main_failed_retry", ["a", "b", "c", "d", "e", "f"], self.MAIN, self.VERIFY)
+        self.assertEqual(retry, ["f"])
 
     def test_no_pv_is_phone_based(self):
         kept, removed, missing = self.f("no_pv")
@@ -83,13 +98,16 @@ class TestFilterThroughBridge(unittest.TestCase):
         store.jsave("contacts_acc1.json", {"users": [
             {"guid": "u1", "first_name": "Ali", "last_name": "", "phone": "09120000001",
              "username": "ali", "last_online": 100, "deleted": False},
-            {"guid": "u2", "first_name": "Sara", "last_name": "", "phone": "",
+            {"guid": "u2", "first_name": "Sara", "last_name": "", "phone": "09120000002",
              "username": "sara", "last_online": 200, "deleted": False},
+            {"guid": "u3", "first_name": "NoPV", "last_name": "", "phone": "",
+             "username": "nopv", "last_online": 300, "deleted": False},
         ]})
         store.save_msg("سلام به همه")
         db = bridge._get_db()
         db.upsert_contact("acc1", "u1", display_name="Ali", phone="09120000001")
-        db.upsert_contact("acc1", "u2", display_name="Sara", phone="")
+        db.upsert_contact("acc1", "u2", display_name="Sara", phone="09120000002")
+        db.upsert_contact("acc1", "u3", display_name="NoPV", phone="")
         db.record_send_result("acc1", "u1", "main", "سلام به همه", "sent", "x1")
 
     def tearDown(self):
@@ -106,10 +124,11 @@ class TestFilterThroughBridge(unittest.TestCase):
             "kind": "announce", "accounts": ["acc1"], "limit": 0,
             "audience": [], "filter": "main_not_sent", "order": "newest"})))
         self.assertTrue(r["ok"], r.get("error"))
-        self.assertEqual(r["data"]["total"], 1)  # only u2 (u1 already got the main text)
+        # u1 already received the main text, u3 has no private chat: only u2 remains.
+        self.assertEqual(r["data"]["total"], 1)
         info = r["data"]["infos"][0]
         self.assertEqual(info["filter"], "main_not_sent")
-        self.assertEqual(info["filter_removed"], 1)
+        self.assertEqual(info["filter_removed"], 2)
         audit = json.loads(bridge.call("audit_log", "{}"))["data"]["entries"]
         self.assertTrue(any(e["action"] == "audience_filter" for e in audit))
 
