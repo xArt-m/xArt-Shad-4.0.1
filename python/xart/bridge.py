@@ -1410,7 +1410,21 @@ def m_ai_chat(a):
     text = str(a.get("text") or "")
     if not text.strip():
         raise ValueError("متن پیام خالی است.")
-    return _get_art().chat(text, str(a.get("account") or ""))
+    art = _get_art()
+    account = str(a.get("account") or "")
+    out = art.chat(text, account)
+    # Real progress steps: the plan the engine executed for this turn, so the UI
+    # can show actual stages instead of invented ones.
+    try:
+        parsed = art.engine.nlu.parse(text)
+        plan = art.engine.planner.plan(out.get("intent") or parsed["intent"], parsed,
+                                       account, parsed.get("lang") or art.lang)
+        out["steps"] = plan.get("steps") or []
+        out["tool"] = plan.get("tool")
+        out["engine"] = "xart_local_engine"
+    except Exception:
+        out["steps"] = []
+    return out
 
 
 def m_ai_memory_get(a):

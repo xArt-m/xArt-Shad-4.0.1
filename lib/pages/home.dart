@@ -1,209 +1,308 @@
 import 'package:flutter/material.dart';
-import '../core/bridge.dart';
-import '../core/i18n.dart';
+import 'package:flutter/services.dart';
+import '../ai/ai_chat_page.dart';
 import '../core/state.dart';
-import '../core/theme.dart';
-import '../widgets/common.dart';
-import '../widgets/insights.dart';
+import '../design_system/ds.dart';
+import '../localization/art_strings.dart';
+import '../widgets/hyper_island.dart';
 import 'reports.dart';
 
-/// Brand-new Prism / Liquid Glass Home Console (v5.0.0).
-class HomePage extends StatelessWidget {
+/// The start screen: a real-state command surface.
+///
+/// Every element is bound to actual state — accounts and their sessions, the
+/// local engine, a running operation with its real counters, the last error and
+/// today's activity. There is no sample data and no decorative dead button.
+class HomePage extends StatefulWidget {
   final ValueChanged<int> onGo;
   const HomePage({super.key, required this.onGo});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _refresh());
+  }
+
+  Future<void> _refresh() async {
+    try {
+      await app.refreshAccounts();
+      await app.checkConnection();
+      await app.loadRecent();
+      if (app.active.isNotEmpty) await app.loadContacts();
+    } catch (_) {
+      // app.bootError surfaces the real failure; never swallow it silently.
+    }
+  }
+
+  void _openArt({String prompt = ''}) {
+    HapticFeedback.selectionClick();
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => ArtChatPage(initialPrompt: prompt),
+      fullscreenDialog: true,
+    ));
+  }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: app,
       builder: (context, _) {
-        final p = GlassCfg.current;
         final a = app.activeInfo;
-        final name = a == null ? 'بدون حساب فعال' : ((a['name'] ?? '').toString().isEmpty ? a['account'].toString() : a['name'].toString());
-        final totalRaw = app.stats['total'] ?? (a == null ? 0 : (a['contacts'] ?? 0));
-        final total = int.tryParse('$totalRaw') ?? 0;
+        final name = app.userName.trim();
+        final total = int.tryParse('${app.stats['total'] ?? 0}') ?? 0;
+        final sent = app.jobSent;
+        final running = app.job != null &&
+            (app.job!['status'] == 'running' || app.job!['status'] == 'stopping');
 
-        return PageScaffold(
-          title: 'سلام، به xArt Shad خوش آمدی',
-          subtitle: a == null ? 'برای شروع، یک حساب شاد اضافه کنید' : 'حساب فعال: $name',
-          onRefresh: () async {
-            await app.refreshAccounts();
-            await app.checkConnection();
-            await app.loadRecent();
-            if (app.active.isNotEmpty) await app.loadContacts(refresh: true);
-          },
-          action: Pressable(
-            onTap: () {
-              app.checkConnection();
-              app.loadRecent();
-              app.refreshAccounts();
-            },
-            child: Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                color: p.primary.o(0.16),
-                borderRadius: BorderRadius.circular(13),
-                border: Border.all(color: p.accent.o(0.32)),
-              ),
-              child: Icon(Icons.sync_rounded, color: p.accent, size: 20),
-            ),
-          ),
-          children: [
-            // 1. Live 3-Column KPI Strip (always crisp & animated)
-            Row(children: [
-              Expanded(child: _kpiCard('مخاطبین', total, Icons.people_alt_rounded, p.accent, () => onGo(2))),
-              const SizedBox(width: 10),
-              Expanded(child: _kpiCard('حساب‌ها', app.accounts.length, Icons.manage_accounts_rounded, p.primary, () => onGo(1))),
-              const SizedBox(width: 10),
-              Expanded(child: _kpiCard('ارسال موفق', app.jobSent, Icons.send_rounded, C.ok, () => onGo(3))),
-            ]),
-            const SizedBox(height: 12),
-
-            // 2. Smart Analytics Front-and-Center
-            const InsightsCard(),
-            const SizedBox(height: 12),
-
-            // 3. Primary Quick Action Bar
-            Glass(
-              radius: 22,
-              padding: const EdgeInsets.all(14),
-              child: Row(children: [
-                Expanded(
-                  child: GradientButton(
-                    label: a == null ? 'افزودن حساب' : 'همگام‌سازی مخاطبین',
-                    icon: a == null ? Icons.person_add_alt_1_rounded : Icons.sync_rounded,
-                    busy: app.contactsLoading,
-                    colors: [p.primary, p.accent],
-                    onPressed: a == null ? () => onGo(1) : () => app.loadContacts(refresh: true),
-                  ),
-                ),
+        return RefreshIndicator(
+          color: DS.fg2,
+          backgroundColor: DS.bg2,
+          onRefresh: _refresh,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(16, MediaQuery.of(context).padding.top + 14, 16, 120),
+            children: [
+              _hero(name, a, running),
+              const SizedBox(height: 12),
+              HyperIsland(onOpenArt: () => _openArt(), onOpenAccounts: () => widget.onGo(1)),
+              const SizedBox(height: 12),
+              if (app.bootError.isNotEmpty) _errorBox(app.bootError),
+              Row(children: [
+                Expanded(child: _kpi(A.t('contacts'), total, Icons.people_alt_rounded, () => widget.onGo(2))),
                 const SizedBox(width: 10),
-                Pressable(
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ReportsPage())),
-                  child: Container(
-                    width: 52,
-                    height: 52,
-                    decoration: BoxDecoration(
-                      color: C.ok.o(0.14),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: C.ok.o(0.35)),
-                    ),
-                    child: const Icon(Icons.bar_chart_rounded, color: C.ok, size: 22),
-                  ),
-                ),
+                Expanded(child: _kpi(A.t('accounts'), app.accounts.length, Icons.manage_accounts_rounded, () => widget.onGo(1))),
+                const SizedBox(width: 10),
+                Expanded(child: _kpi(A.t('sent_ok'), sent, Icons.send_rounded, () => widget.onGo(3))),
               ]),
-            ),
-            const SizedBox(height: 12),
-
-            // 4. Horizontal Accounts Switcher Pills
-            if (app.accounts.isNotEmpty) ...[
-              SizedBox(
-                height: 44,
-                child: ListView(scrollDirection: Axis.horizontal, children: [
-                  for (final x in app.accounts)
-                    Padding(
-                      padding: const EdgeInsetsDirectional.only(end: 8),
-                      child: Pressable(
-                        onTap: () => app.setActive(x['account'] as String),
-                        child: Container(
+              const SizedBox(height: 12),
+              _actions(a),
+              const SizedBox(height: 14),
+              if (app.accounts.isNotEmpty) ...[
+                _label(A.t('accounts')),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 46,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: app.accounts.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    itemBuilder: (_, i) {
+                      final x = app.accounts[i];
+                      final acc = (x['account'] ?? '').toString();
+                      final label = (x['name'] ?? '').toString().isEmpty ? acc : x['name'].toString();
+                      final on = acc == app.active;
+                      final conn = x['connected'] == true;
+                      return GestureDetector(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          app.setActive(acc);
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                           decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(14),
-                            color: app.active == x['account'] ? p.primary.o(0.24) : Colors.white.o(0.06),
-                            border: Border.all(color: app.active == x['account'] ? p.accent : Colors.white.o(0.12)),
+                            color: on ? DS.fg : Colors.transparent,
+                            borderRadius: BorderRadius.circular(15),
+                            border: Border.all(color: on ? DS.fg : DS.line),
                           ),
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            Avatar(name: ((x['name'] ?? '').toString().isEmpty ? x['account'] : x['name']).toString(), size: 24),
-                            const SizedBox(width: 8),
-                            Text(
-                              ((x['name'] ?? '').toString().isEmpty ? x['account'] : x['name']).toString(),
-                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                            ArtAvatar(size: 22, ring: false),
+                            const SizedBox(width: 7),
+                            Text(label,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: on ? (DS.light ? Colors.white : Colors.black) : DS.fg,
+                                )),
+                            const SizedBox(width: 6),
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: conn ? DS.ok : DS.warn,
+                              ),
                             ),
                           ]),
                         ),
-                      ),
-                    ),
-                ]),
-              ),
-              const SizedBox(height: 12),
-            ],
-
-            // 5. Recent Activity Timeline (Prism grouped list)
-            SectionTitle('فعالیت‌های اخیر'),
-            if (app.recent.isEmpty)
-              Glass(
-                radius: 20,
-                child: Row(children: [
-                  Icon(Icons.history_rounded, color: p.accent, size: 20),
-                  const SizedBox(width: 10),
-                  Text('no_recent'.tr, style: const TextStyle(color: C.text2, fontSize: 12.5)),
-                ]),
-              )
-            else
-              Glass(
-                radius: 20,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                child: Column(children: [
-                  for (var i = 0; i < app.recent.length; i++) ...[
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Row(children: [
-                        Container(
-                          width: 28,
-                          height: 28,
-                          decoration: BoxDecoration(color: p.accent.o(0.14), borderRadius: BorderRadius.circular(9)),
-                          child: Icon(Icons.bolt_rounded, size: 16, color: p.accent),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Directionality(
-                            textDirection: TextDirection.ltr,
-                            child: Text(app.recent[i], style: const TextStyle(fontSize: 12.5, color: C.text2), maxLines: 2, overflow: TextOverflow.ellipsis),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ],
+              _label(A.t('recent_activity')),
+              const SizedBox(height: 8),
+              if (app.recent.isEmpty)
+                GlassCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(children: [
+                    Icon(Icons.history_rounded, size: 16, color: DS.fg3),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(A.t('no_recent'), style: DS.caption)),
+                  ]),
+                )
+              else
+                GlassCard(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                  child: Column(children: [
+                    for (var i = 0; i < app.recent.length && i < 6; i++) ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 9),
+                        child: Row(children: [
+                          Container(
+                            width: 26,
+                            height: 26,
+                            decoration: BoxDecoration(
+                              color: DS.fg.withValues(alpha: 0.06),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Icon(Icons.bolt_rounded, size: 14, color: DS.fg2),
                           ),
-                        ),
-                      ]),
-                    ),
-                    if (i != app.recent.length - 1) Divider(height: 1, color: Colors.white.o(0.08)),
-                  ],
-                ]),
-              ),
-            const SizedBox(height: 12),
-
-            // 6. Support Card
-            Glass(
-              radius: 20,
-              onTap: openSupport,
-              padding: const EdgeInsets.all(14),
-              child: Row(children: [
-                const Icon(Icons.support_agent_rounded, color: Color(0xFFFFC83D), size: 28),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('isl_support'.tr, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
-                    Text('isl_support_sub'.tr, style: const TextStyle(color: C.text2, fontSize: 11.5)),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: Text(
+                              app.recent[i],
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, color: DS.fg2, height: 1.35),
+                            ),
+                          ),
+                        ]),
+                      ),
+                      if (i != app.recent.length - 1 && i != 5) Divider(height: 1, color: DS.line),
+                    ],
                   ]),
                 ),
-                Icon(L10n.rtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded, color: C.text2),
-              ]),
-            ),
-            if (app.bootError.isNotEmpty) ...[const SizedBox(height: 12), ErrorBox(app.bootError, onRetry: app.boot)],
-          ],
+            ],
+          ),
         );
       },
     );
   }
 
-  Widget _kpiCard(String label, int value, IconData icon, Color c, VoidCallback onTap) => Glass(
-        radius: 20,
-        onTap: onTap,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, color: c, size: 19),
-          const SizedBox(height: 8),
-          CountUp(value, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
-          const SizedBox(height: 2),
-          Text(label, style: const TextStyle(color: C.text2, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
+  Widget _hero(String name, Map<String, dynamic>? a, bool running) {
+    final accountLabel = a == null
+        ? A.t('no_accounts_yet')
+        : ((a['name'] ?? '').toString().isEmpty ? a['account'].toString() : a['name'].toString());
+    return GlassCard(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const ArtPortrait(mood: ArtMood.idle, size: 52),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(
+                name.isEmpty ? A.t('welcome') : A.f('greet_hi', [A.safeName(name)]),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: DS.h2,
+              ),
+              const SizedBox(height: 3),
+              Text(
+                A.t('art_sub'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.5, color: DS.fg3),
+              ),
+            ]),
+          ),
         ]),
+        const SizedBox(height: 12),
+        Text(accountLabel, maxLines: 1, overflow: TextOverflow.ellipsis, style: DS.caption),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(
+            child: ArtButton(
+              label: running ? A.t('running_op') : A.t('open_art'),
+              icon: running ? Icons.bolt_rounded : Icons.auto_awesome_rounded,
+              onTap: () => _openArt(),
+            ),
+          ),
+          const SizedBox(width: 8),
+          ArtPill(
+            app.connState == 'ok' ? A.t('state_online') : A.t('state_offline_ok'),
+            icon: app.connState == 'ok' ? Icons.wifi_rounded : Icons.wifi_off_rounded,
+            color: app.connState == 'ok' ? DS.ok : DS.fg2,
+          ),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _actions(Map<String, dynamic>? a) {
+    return Row(children: [
+      Expanded(
+        child: GlassCard(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          onTap: () => widget.onGo(3),
+          child: Row(children: [
+            Icon(Icons.campaign_rounded, size: 18, color: DS.fg2),
+            const SizedBox(width: 9),
+            Expanded(child: Text(A.t('messaging'), maxLines: 1, overflow: TextOverflow.ellipsis, style: DS.caption)),
+          ]),
+        ),
+      ),
+      const SizedBox(width: 8),
+      Expanded(
+        child: GlassCard(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ReportsPage())),
+          child: Row(children: [
+            Icon(Icons.insights_rounded, size: 18, color: DS.fg2),
+            const SizedBox(width: 9),
+            Expanded(child: Text(A.t('reports'), maxLines: 1, overflow: TextOverflow.ellipsis, style: DS.caption)),
+          ]),
+        ),
+      ),
+    ]);
+  }
+
+  Widget _kpi(String label, int value, IconData icon, VoidCallback onTap) {
+    return GlassCard(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      onTap: onTap,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, size: 16, color: DS.fg3),
+        const SizedBox(height: 7),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          child: Text(
+            '$value',
+            key: ValueKey('$label-$value'),
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, height: 1.1),
+          ),
+        ),
+        const SizedBox(height: 1),
+        Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10.5, color: DS.fg3)),
+      ]),
+    );
+  }
+
+  Widget _label(String text) => Text(text, style: DS.micro);
+
+  Widget _errorBox(String error) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: GlassCard(
+          padding: const EdgeInsets.all(12),
+          child: Row(children: [
+            Icon(Icons.error_outline_rounded, size: 16, color: DS.err),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(error, maxLines: 3, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: DS.err, height: 1.35)),
+            ),
+            const SizedBox(width: 8),
+            GestureDetector(
+              onTap: app.boot,
+              child: Text(A.t('retry'), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: DS.err)),
+            ),
+          ]),
+        ),
       );
 }

@@ -43,6 +43,9 @@ class _ArtOnboardingState extends State<ArtOnboarding> with TickerProviderStateM
   late final AnimationController _bubble = AnimationController(vsync: this, duration: const Duration(milliseconds: 620));
   late final AnimationController _door = AnimationController(vsync: this, duration: const Duration(milliseconds: 1700));
   late final AnimationController _flash = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
+  /// Continuous camera: one value for the whole scene, never reset between
+  /// stages, so the view pushes in instead of cutting.
+  late final AnimationController _camera = AnimationController(vsync: this, duration: const Duration(milliseconds: 2400));
 
   int _guideIndex = 0;
   bool _showTermsText = false;
@@ -51,6 +54,7 @@ class _ArtOnboardingState extends State<ArtOnboarding> with TickerProviderStateM
   void initState() {
     super.initState();
     _enter.forward();
+    _camera.animateTo(0.18, duration: const Duration(milliseconds: 4200), curve: Curves.linear);
     _runScene();
   }
 
@@ -72,6 +76,7 @@ class _ArtOnboardingState extends State<ArtOnboarding> with TickerProviderStateM
     _bubble.dispose();
     _door.dispose();
     _flash.dispose();
+    _camera.dispose();
     super.dispose();
   }
 
@@ -153,9 +158,25 @@ class _ArtOnboardingState extends State<ArtOnboarding> with TickerProviderStateM
             );
           },
         ),
-        if (_stage >= 5) _doorway(),
-        // ---- character (continuous single character)
-        Positioned.fill(child: _stageWidget(rtl)),
+        // The doorway is part of the same world: it is always mounted once the
+        // scene starts, so opening it never cuts to another screen.
+        if (_stage >= 4) _doorway(),
+        // ---- one continuous camera move around the whole stage
+        Positioned.fill(
+          child: AnimatedBuilder(
+            animation: Listenable.merge([_camera, _door, _enter]),
+            builder: (context, child) {
+              final t = _camera.value.clamp(0.0, 1.0);
+              final push = 1 + 0.05 * t + 0.16 * _door.value;
+              final lift = -8 * t - 22 * _door.value;
+              return Transform.translate(
+                offset: Offset(0, lift),
+                child: Transform.scale(scale: push, child: child),
+              );
+            },
+            child: _stageWidget(rtl),
+          ),
+        ),
         if (_stage == 6) _welcomeHome(),
       ]),
     );
@@ -171,7 +192,8 @@ class _ArtOnboardingState extends State<ArtOnboarding> with TickerProviderStateM
         final e = fade.value;
         final drift = 6 * math.sin(_float.value * math.pi * 2);
         final stepIn = _stage >= 3 ? 10.0 : 0.0;
-        final stepFade = _stage >= 6 ? 0.0 : 1.0;
+        // The stage Art fades out as the doorway Art walks through it.
+        final stepFade = _stage >= 5 ? (1 - _door.value).clamp(0.0, 1.0) : 1.0;
         return Opacity(
           opacity: e * stepFade,
           child: Transform.translate(
@@ -274,18 +296,10 @@ class _ArtOnboardingState extends State<ArtOnboarding> with TickerProviderStateM
             const SizedBox(height: 16),
             _glassNameField(),
           ] else ...[
+            // The pencil writes the full greeting, character by character.
             _HandwrittenText(
               progress: _write,
-              text: A.f('welcome_to', [A.safeName(_name)]),
-            ),
-            const SizedBox(height: 10),
-            AnimatedOpacity(
-              opacity: _write.value > 0.85 ? 1 : 0,
-              duration: const Duration(milliseconds: 400),
-              child: Text(
-                A.t('my_name_is_art'),
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.72), fontSize: 14.5, fontWeight: FontWeight.w600),
-              ),
+              text: '${A.f('welcome_to', [A.safeName(_name)])} ${A.t('my_name_is_art')}',
             ),
           ],
         ],
@@ -436,84 +450,129 @@ class _ArtOnboardingState extends State<ArtOnboarding> with TickerProviderStateM
     );
   }
 
+  /// A real hinged door: two leaves rotate around their outer edges with
+  /// perspective, the light behind them grows, and Art walks through.
   Widget _doorway() {
-    final w = MediaQuery.of(context).size.width;
+    final size = MediaQuery.of(context).size;
+    final w = size.width;
+    final h = size.height;
+    final doorW = w * 0.62;
+    final doorH = h * 0.60;
     return AnimatedBuilder(
-      animation: Listenable.merge([_door, _flash]),
+      animation: Listenable.merge([_door, _flash, _camera]),
       builder: (context, _) {
-        final open = Curves.easeInOutCubic.transform(_door.value.clamp(0, 1));
+        final raw = _door.value.clamp(0.0, 1.0);
+        // Slight overshoot then settle: wood with weight, not a linear slide.
+        final open = Curves.easeInOutCubic.transform(raw);
+        final angle = 1.62 * open;                 // radians, up to ~93°
+        final glow = 0.08 + 0.72 * open + 0.20 * _flash.value;
         return Positioned(
-          top: MediaQuery.of(context).size.height * 0.16,
-          left: w * 0.5 - (w * 0.30),
-          child: Container(
-            width: w * 0.60,
-            height: MediaQuery.of(context).size.height * 0.62,
-            decoration: BoxDecoration(
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(120)),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.white.withValues(alpha: 0.10 + 0.5 * _flash.value),
-                  blurRadius: 60 + 60 * open,
-                  spreadRadius: 10 * open,
+          top: h * 0.18,
+          left: (w - doorW) / 2,
+          width: doorW,
+          height: doorH,
+          child: Stack(clipBehavior: Clip.none, children: [
+            // --- light corridor behind the door (depth, not a flat glow)
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(96)),
+                  gradient: RadialGradient(
+                    center: const Alignment(0, 0.15),
+                    radius: 1.05,
+                    colors: [
+                      Colors.white.withValues(alpha: glow),
+                      const Color(0xFFB9C7FF).withValues(alpha: glow * 0.28),
+                      Colors.transparent,
+                    ],
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.white.withValues(alpha: glow * 0.55),
+                      blurRadius: 70 + 90 * open,
+                      spreadRadius: 8 * open,
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
-            child: ClipRRect(
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(120)),
-              child: Stack(children: [
-                // light behind the door
-                Positioned.fill(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.bottomCenter,
-                        end: Alignment.topCenter,
-                        colors: [
-                          Colors.white.withValues(alpha: 0.10 + 0.75 * open),
-                          Colors.white.withValues(alpha: 0.02 + 0.35 * open),
-                        ],
-                      ),
-                    ),
+            // --- the frame
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: const BorderRadius.vertical(top: Radius.circular(96)),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.22), width: 1.6),
                   ),
                 ),
-                // two door leaves sliding apart
-                Positioned.fill(
-                  child: Row(children: [
-                    Expanded(
-                      child: Transform.translate(
-                        offset: Offset(-w * 0.30 * open, 0),
-                        child: Container(color: const Color(0xFF08080A)),
-                      ),
-                    ),
-                    Expanded(
-                      child: Transform.translate(
-                        offset: Offset(w * 0.30 * open, 0),
-                        child: Container(color: const Color(0xFF08080A)),
-                      ),
-                    ),
-                  ]),
-                ),
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: Opacity(
-                      opacity: _flash.value * 0.55,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: RadialGradient(
-                            center: const Alignment(0, 0.25),
-                            radius: 0.9,
-                            colors: [Colors.white.withValues(alpha: 0.55), Colors.transparent],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+              ),
+            ),
+            // --- hinged leaves (left leaf hinges on the left edge, right on the right)
+            Positioned.fill(
+              child: Row(children: [
+                Expanded(child: _doorLeaf(open: angle, hingeOnLeft: true)),
+                Expanded(child: _doorLeaf(open: angle, hingeOnLeft: false)),
               ]),
             ),
-          ),
+            // --- Art steps through the opening, growing as the camera follows
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: -h * 0.02 + 30 * open,
+              child: IgnorePointer(
+                child: Opacity(
+                  opacity: (0.15 + 0.85 * open).clamp(0.0, 1.0),
+                  child: Transform.scale(
+                    scale: 1 + 0.25 * open,
+                    child: SizedBox(
+                      height: h * 0.30,
+                      child: Image.asset(
+                        'assets/art/art_portrait.png',
+                        fit: BoxFit.contain,
+                        alignment: Alignment.bottomCenter,
+                        gaplessPlayback: true,
+                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ]),
         );
       },
+    );
+  }
+
+  /// One door leaf rotating around a real hinge with perspective foreshortening.
+  Widget _doorLeaf({required double open, required bool hingeOnLeft}) {
+    return Transform(
+      alignment: hingeOnLeft ? Alignment.centerLeft : Alignment.centerRight,
+      transform: Matrix4.identity()
+        ..setEntry(3, 2, 0.0016)
+        ..rotateY(hingeOnLeft ? open : -open),
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF121216), Color(0xFF07070A)],
+          ),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.10), width: 0.8),
+          boxShadow: [
+            BoxShadow(color: Colors.black.withValues(alpha: 0.65), blurRadius: 24, offset: const Offset(0, 8)),
+          ],
+        ),
+        child: hingeOnLeft
+            ? Align(
+                alignment: Alignment.centerRight,
+                child: Container(width: 1.2, color: Colors.white.withValues(alpha: 0.10)),
+              )
+            : Align(
+                alignment: Alignment.centerLeft,
+                child: Container(width: 1.2, color: Colors.white.withValues(alpha: 0.10)),
+              ),
+      ),
     );
   }
 
@@ -537,7 +596,8 @@ class _ArtOnboardingState extends State<ArtOnboarding> with TickerProviderStateM
   }
 }
 
-/// Simulated handwriting: reveals characters with a moving caret.
+/// Handwriting by a real pencil: characters are inked one by one, a graphite
+/// stroke follows the pen, and the pencil itself tracks the current position.
 class _HandwrittenText extends StatelessWidget {
   final Animation<double> progress;
   final String text;
@@ -548,30 +608,118 @@ class _HandwrittenText extends StatelessWidget {
     return AnimatedBuilder(
       animation: progress,
       builder: (context, _) {
-        final n = (text.length * progress.value).floor().clamp(0, text.length);
-        return Row(children: [
-          Expanded(
-            child: Text(
-              text.substring(0, n),
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-                height: 1.35,
+        final t = progress.value.clamp(0.0, 1.0);
+        final n = (text.length * t).floor().clamp(0, text.length);
+        return LayoutBuilder(builder: (context, c) {
+          final width = c.maxWidth;
+          // Roughly how far along the visible line the pen has travelled.
+          final lineShare = (text.length * t) % 12 / 12;
+          final penX = (width - 18) * lineShare;
+          final wobble = math.sin(t * math.pi * 26) * 1.6 * (t < 0.99 ? 1 : 0);
+          return Stack(clipBehavior: Clip.none, children: [
+            Padding(
+              padding: const EdgeInsets.only(right: 0),
+              child: CustomPaint(
+                foregroundPainter: _InkUnderlinePainter(progress: t, color: Colors.white.withValues(alpha: 0.55)),
+                child: Text(
+                  text.substring(0, n),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    height: 1.42,
+                    letterSpacing: -0.2,
+                  ),
+                ),
               ),
             ),
-          ),
-          if (n < text.length)
-            Container(
-              width: 2,
-              height: 22,
-              margin: const EdgeInsets.only(left: 2),
-              color: Colors.white.withValues(alpha: 0.75),
-            ),
-        ]);
+            if (n < text.length)
+              Positioned(
+                left: penX.clamp(0.0, width),
+                bottom: -2 + wobble,
+                child: Transform.rotate(
+                  angle: 0.42 + wobble * 0.02,
+                  child: const _Pencil(size: 20),
+                ),
+              ),
+          ]);
+        });
       },
     );
   }
+}
+
+/// A small graphite pencil drawn with primitives (no extra asset required).
+class _Pencil extends StatelessWidget {
+  final double size;
+  const _Pencil({this.size = 20});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size * 0.42,
+      height: size,
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Container(
+          width: size * 0.42,
+          height: size * 0.62,
+          decoration: BoxDecoration(
+            color: const Color(0xFFE8C08A),
+            borderRadius: BorderRadius.circular(2),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.25), width: 0.6),
+          ),
+        ),
+        ClipPath(
+          clipper: _PencilTipClipper(),
+          child: Container(width: size * 0.42, height: size * 0.22, color: const Color(0xFF2A2A2E)),
+        ),
+      ]),
+    );
+  }
+}
+
+class _PencilTipClipper extends CustomClipper<Path> {
+  @override
+  Path getClip(Size size) => Path()
+    ..moveTo(0, 0)
+    ..lineTo(size.width, 0)
+    ..lineTo(size.width / 2, size.height)
+    ..close();
+
+  @override
+  bool shouldReclip(covariant CustomClipper<Path> oldClipper) => false;
+}
+
+/// Graphite stroke that grows with the writing and fades at the nib.
+class _InkUnderlinePainter extends CustomPainter {
+  final double progress;
+  final Color color;
+  _InkUnderlinePainter({required this.progress, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (progress <= 0) return;
+    final paint = Paint()
+      ..color = color.withValues(alpha: 0.28)
+      ..strokeWidth = 1.1
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    final path = Path();
+    final w = size.width * progress.clamp(0.0, 1.0);
+    path.moveTo(0, size.height - 3);
+    var x = 0.0;
+    var up = true;
+    while (x < w) {
+      x += 9;
+      path.lineTo(x.clamp(0.0, w), size.height - 3 + (up ? -0.9 : 0.9));
+      up = !up;
+    }
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _InkUnderlinePainter old) =>
+      old.progress != progress || old.color != color;
 }
 
 /// Short, professional entry for every later launch (no full cinematic scene).

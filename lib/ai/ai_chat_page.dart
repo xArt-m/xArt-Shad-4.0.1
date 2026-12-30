@@ -369,6 +369,7 @@ class _ArtChatPageState extends State<ArtChatPage> {
         child: Column(
           children: [
             _header(),
+            _accountStrip(),
             Expanded(child: _list()),
             _composer(),
             SizedBox(height: MediaQuery.of(context).padding.bottom + 74),
@@ -378,13 +379,59 @@ class _ArtChatPageState extends State<ArtChatPage> {
     );
   }
 
+  /// Human name of the current Art state — derived from the real state machine.
+  String get _moodLabel => _moodLabelFor(_mood);
+
+  String _moodLabelFor(ArtMood m) {
+    switch (m) {
+      case ArtMood.idle:
+        return app.userName.isEmpty ? A.t('idle_ready') : '${A.t('idle_ready')} · ${A.safeName(app.userName)}';
+      case ArtMood.listening:
+        return A.t('listening');
+      case ArtMood.thinking:
+        return A.t('thinking');
+      case ArtMood.speaking:
+        return A.t('speaking');
+      case ArtMood.working:
+        return A.t('working');
+      case ArtMood.happy:
+        return A.t('done_ok');
+      case ArtMood.concerned:
+        return A.t('need_help');
+    }
+  }
+
   Widget _header() {
     final online = app.connState == 'ok';
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 52, 10, 8),
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 52, 10, 10),
+      decoration: BoxDecoration(
+        color: DS.bg,
+        border: Border(bottom: BorderSide(color: DS.line, width: 0.7)),
+      ),
       child: Row(children: [
         ArtPortrait(mood: _mood, size: 52),
-        const Spacer(),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(A.t('art'), style: DS.h2),
+              const SizedBox(height: 2),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                child: Text(
+                  _moodLabel,
+                  key: ValueKey('mood-${_mood.name}'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: DS.caption,
+                ),
+              ),
+            ],
+          ),
+        ),
         Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           mainAxisAlignment: MainAxisAlignment.center,
@@ -499,6 +546,36 @@ class _ArtChatPageState extends State<ArtChatPage> {
                       ),
               ),
             ),
+            if (m.fromArt && m.steps.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Wrap(
+                  spacing: 5,
+                  runSpacing: 5,
+                  children: [
+                    for (var i = 0; i < m.steps.length; i++)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: DS.ok.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(color: DS.ok.withValues(alpha: 0.30), width: 0.6),
+                        ),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.check_rounded, size: 10, color: DS.ok),
+                          const SizedBox(width: 4),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(maxWidth: maxW * 0.8),
+                            child: Text(m.steps[i],
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 10, color: DS.ok, fontWeight: FontWeight.w600)),
+                          ),
+                        ]),
+                      ),
+                  ],
+                ),
+              ),
             if (m.fromArt && m.reports.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
@@ -524,46 +601,83 @@ class _ArtChatPageState extends State<ArtChatPage> {
     );
   }
 
-  Widget _composer() {
+  /// In-chat account list: real accounts, real connection state, tap to scope.
+  Widget _accountStrip() {
     final accounts = app.accounts;
+    if (accounts.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+        child: Row(children: [
+          Icon(Icons.info_outline_rounded, size: 13, color: DS.fg3),
+          const SizedBox(width: 6),
+          Expanded(child: Text(A.t('no_accounts_yet'), style: TextStyle(fontSize: 11, color: DS.fg3))),
+        ]),
+      );
+    }
+    return SizedBox(
+      height: 40,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(14, 7, 14, 5),
+        itemCount: accounts.length + 1,
+        separatorBuilder: (_, __) => const SizedBox(width: 6),
+        itemBuilder: (_, i) {
+          if (i == 0) {
+            final on = _selectedAccount.isEmpty;
+            return _accountChip(A.t('all_accounts'), on, () => setState(() => _selectedAccount = ''), null);
+          }
+          final a = accounts[i - 1];
+          final name = (a['account'] ?? '').toString();
+          final label = ((a['name'] ?? '').toString().isEmpty ? name : a['name'].toString());
+          final connected = a['connected'] == true;
+          final on = name == _selectedAccount;
+          return _accountChip(label, on, () => setState(() => _selectedAccount = on ? '' : name),
+              connected ? DS.ok : DS.warn);
+        },
+      ),
+    );
+  }
+
+  Widget _accountChip(String label, bool on, VoidCallback onTap, Color? dot) {
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: on ? DS.fg : Colors.transparent,
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(color: on ? DS.fg : DS.line),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (dot != null) ...[
+            Container(width: 6, height: 6, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
+            const SizedBox(width: 5),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: on ? (DS.light ? Colors.white : Colors.black) : DS.fg2,
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  /// Composer: input + send. Account scoping lives in the pinned strip above.
+  Widget _composer() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (accounts.length > 1)
-            SizedBox(
-              height: 30,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: accounts.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 6),
-                itemBuilder: (_, i) {
-                  final name = (accounts[i]['account'] ?? '').toString();
-                  final on = name == _selectedAccount;
-                  return GestureDetector(
-                    onTap: () => setState(() => _selectedAccount = on ? '' : name),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: on ? DS.fg : Colors.transparent,
-                        borderRadius: BorderRadius.circular(15),
-                        border: Border.all(color: on ? DS.fg : DS.line),
-                      ),
-                      child: Text(
-                        name,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: on ? (DS.light ? Colors.white : Colors.black) : DS.fg2,
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
           Row(children: [
             Expanded(
               child: Container(

@@ -90,6 +90,10 @@ class ArtAnswer {
   final bool requiresConfirmation;
   final String confirmToken;
   final Map<String, dynamic> data;
+  /// Real stages the local engine executed for this turn (localized).
+  final List<String> steps;
+  /// Registered tool that produced the answer, if any.
+  final String tool;
 
   const ArtAnswer({
     required this.requestId,
@@ -101,6 +105,8 @@ class ArtAnswer {
     required this.requiresConfirmation,
     required this.confirmToken,
     required this.data,
+    this.steps = const [],
+    this.tool = '',
   });
 
   ArtPlan? get plan {
@@ -134,7 +140,23 @@ class ArtAnswer {
         requiresConfirmation: j['requires_confirmation'] == true,
         confirmToken: (j['confirm_token'] ?? '').toString(),
         data: ((j['data'] as Map?) ?? const {}).cast<String, dynamic>(),
+        steps: ((j['steps'] as List?) ?? const []).map((e) => e.toString()).toList(),
+        tool: (j['tool'] ?? '').toString(),
       );
+
+  /// Live status of the on-device engine (offline, LLM truth, memory, KB).
+  static Future<Map<String, dynamic>> engineStatus() => Bridge.map('engine_status', {});
+
+  /// Direct engine call (plan -> tools -> verification -> answer).
+  static Future<Map<String, dynamic>> engineChat(String text, {String account = ''}) =>
+      Bridge.map('engine_chat', {'text': text, 'account': account});
+
+  /// The real tool manifest Art may use.
+  static Future<List<Map<String, dynamic>>> tools() async {
+    final d = await Bridge.map('ai_tools', {});
+    final list = (d['tools'] as List?) ?? const [];
+    return list.map((e) => (e as Map).cast<String, dynamic>()).toList();
+  }
 }
 
 /// Thin, honest client for the offline orchestrator running in the Python core.
@@ -185,6 +207,8 @@ class ArtMessage {
   final List<ArtReport> reports;
   final bool pending;
   final bool failed;
+  /// Real engine stages executed for this answer (empty when unknown).
+  final List<String> steps;
   ArtMessage({
     required this.text,
     required this.fromArt,
@@ -193,6 +217,7 @@ class ArtMessage {
     this.reports = const [],
     this.pending = false,
     this.failed = false,
+    this.steps = const [],
   });
 
   ArtMessage copyWith({bool? pending, bool? failed, String? text, ArtAnswer? answer}) => ArtMessage(
@@ -203,6 +228,7 @@ class ArtMessage {
         reports: answer?.reports ?? reports,
         pending: pending ?? this.pending,
         failed: failed ?? this.failed,
+        steps: answer?.steps ?? steps,
       );
 
   factory ArtMessage.user(String text) =>
@@ -214,5 +240,6 @@ class ArtMessage {
         at: DateTime.now().millisecondsSinceEpoch,
         answer: a,
         reports: a.reports,
+        steps: a.steps,
       );
 }
