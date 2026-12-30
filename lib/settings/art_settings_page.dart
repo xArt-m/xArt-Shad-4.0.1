@@ -617,10 +617,16 @@ class AIModelPage extends StatefulWidget {
   State<AIModelPage> createState() => _AIModelPageState();
 }
 
+/// Real model manager: shows the GGUF actually on disk, the native llama.cpp
+/// runtime state, and performs load / unload / benchmark / install / remove.
+/// It never displays "active" unless the model is loaded and the library works.
 class _AIModelPageState extends State<AIModelPage> {
   Map<String, dynamic> _status = {};
+  Map<String, dynamic> _bench = {};
+  bool _busy = false;
   bool _loading = true;
   String _err = '';
+  final TextEditingController _path = TextEditingController();
 
   @override
   void initState() {
@@ -628,13 +634,20 @@ class _AIModelPageState extends State<AIModelPage> {
     _load();
   }
 
+  @override
+  void dispose() {
+    _path.dispose();
+    super.dispose();
+  }
+
   Future<void> _load() async {
     try {
-      final d = await Bridge.map('ai_model_status');
+      final d = await Bridge.map('llm_status');
       if (!mounted) return;
       setState(() {
         _status = d;
         _loading = false;
+        _err = '';
       });
     } catch (e) {
       if (!mounted) return;
@@ -645,25 +658,68 @@ class _AIModelPageState extends State<AIModelPage> {
     }
   }
 
-  String _gb(int bytes) {
-    if (bytes <= 0) return '0 MB';
-    final gb = bytes / (1024 * 1024 * 1024);
-    if (gb >= 1) return '${gb.toStringAsFixed(2)} GB';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(0)} MB';
+  Future<void> _call(String method, [Map<String, dynamic>? args]) async {
+    setState(() => _busy = true);
+    try {
+      final d = await Bridge.map(method, args);
+      final st = d['status'];
+      if (!mounted) return;
+      setState(() {
+        if (st is Map) _status = st.cast<String, dynamic>();
+        _err = '';
+      });
+      await _load();
+    } catch (e) {
+      if (mounted) setState(() => _err = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _benchmark() async {
+    setState(() => _busy = true);
+    try {
+      final d = await Bridge.map('llm_benchmark');
+      if (!mounted) return;
+      setState(() => _bench = d);
+    } catch (e) {
+      if (mounted) setState(() => _err = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _mb(num? bytes) {
+    final b = bytes?.toDouble() ?? 0;
+    if (b <= 0) return '—';
+    return '${(b / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
   @override
   Widget build(BuildContext context) {
-    final models = ((_status['models'] as List?) ?? const []).map((e) => (e as Map).cast<String, dynamic>()).toList();
-    final present = _status['llm_present'] == true;
-    final active = _status['llm_active'] == true;
+    final files = ((_status['files'] as List?) ?? const [])
+        .map((e) => (e as Map).cast<String, dynamic>())
+        .toList();
+    final runtime = (_status['runtime'] as Map?)?.cast<String, dynamic>() ?? {};
+    final loaded = (_status['loaded'] as Map?)?.cast<String, dynamic>();
+    final present = _status['present'] == true;
+    final active = _status['active'] == true;
+    final candidates = ((_status['candidates'] as List?) ?? const [])
+        .map((e) => (e as Map).cast<String, dynamic>())
+        .toList();
+
     return Scaffold(
       backgroundColor: DS.bg,
       appBar: AppBar(
         backgroundColor: DS.bg,
         elevation: 0,
         title: Text(A.t('model_manage'), style: DS.h2),
-        actions: [IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: _load)],
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: _busy ? null : _load,
+          ),
+        ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -675,44 +731,144 @@ class _AIModelPageState extends State<AIModelPage> {
                 GlassCard(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [
-                      const ArtAvatar(size: 34, speaking: true),
+                      const ArtAvatar(size: 34, speaking: active),
                       const SizedBox(width: 10),
                       Expanded(child: Text(A.t('model_active'), style: DS.h2)),
                       ArtPill(
-                        (_status['engine'] ?? 'nlu_core').toString(),
-                        color: DS.ok,
-                        icon: Icons.bolt_rounded,
+                        active ? A.t('model_loaded') : (present ? A.t('model_inactive') : A.t('model_none')),
+                        color: active ? DS.ok : (present ? DS.warn : DS.err),
+                        icon: active ? Icons.memory_rounded : Icons.memory_outlined,
                       ),
                     ]),
                     const SizedBox(height: 10),
-                    _line(A.t('model_runtime'), (_status['runtime'] ?? '—').toString()),
-                    _line(A.t('model_llm'), present ? (active ? A.t('model_loaded') : A.t('model_absent')) : A.t('model_none'),
-                        danger: !present),
-                    _line(A.t('model_size'), _gb((_status['used_bytes'] as num?)?.toInt() ?? 0)),
-                    _line(
-                      A.t('model_storage'),
-                      '${_gb((_status['free_bytes'] as num?)?.toInt() ?? 0)} free / ${_gb((_status['total_bytes'] as num?)?.toInt() ?? 0)}',
-                    ),
+                    _line(A.t('model_runtime'), runtime['available'] == true ? 'llama.cpp · ${runtime['library']}' : A.t('model_runtime_missing'),
+                        danger: runtime['available'] != true),
+                    if (present) ...[
+                      _line(A.t('model_llm'), (files.first['file'] ?? '').toString()),
+                      _line(A.t('model_size'), _mb((files.first['bytes'] as num?)),
+                          ),
+                      _line('SHA-256', '${(files.first['sha256'] ?? '').toString().split('').take(16).join()}…'),
+                      _line(A.t('model_context'), loaded == null ? '—' : '${loaded['ctx']} tok · ${loaded['threads']} threads'),
+                      _line(A.t('model_load_time'), loaded == null ? '—' : '${loaded['load_ms']} ms'),
+                      _line(A.t('model_ram'), loaded == null
+                          ? '—'
+                          : '${(((loaded['rss_kb'] as num?)?.toDouble() ?? 0) / 1024).toStringAsFixed(0)} MB'),
+                    ] else
+                      _line(A.t('model_llm'), A.t('model_none'), danger: true),
                   ]),
                 ),
                 const SizedBox(height: 12),
-                if (models.isNotEmpty)
+                Row(children: [
+                  Expanded(
+                    child: ArtButton(
+                      label: active ? A.t('llm_unload') : A.t('llm_load'),
+                      icon: active ? Icons.power_settings_new_rounded : Icons.play_arrow_rounded,
+                      busy: _busy,
+                      onTap: present && runtime['available'] == true
+                          ? () => _call(active ? 'llm_unload' : 'llm_load')
+                          : null,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ArtButton(
+                      label: A.t('llm_bench'),
+                      icon: Icons.speed_rounded,
+                      ghost: true,
+                      busy: _busy,
+                      onTap: active ? _benchmark : null,
+                    ),
+                  ),
+                ]),
+                if (_bench['rows'] != null) ...[
+                  const SizedBox(height: 12),
+                  GlassCard(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(A.t('llm_bench_result'), style: DS.h2),
+                      const SizedBox(height: 8),
+                      for (final r in ((_bench['rows'] as List?) ?? const []))
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 3),
+                          child: Text(
+                            '${(r as Map)['lang']}  ·  ${r['tokens_out']} tok  ·  ${r['gen_ms']} ms  ·  '
+                            '${r['tok_per_s']} tok/s  ·  ${(((r['rss_kb'] as num?)?.toDouble() ?? 0) / 1024).toStringAsFixed(0)} MB',
+                            style: TextStyle(fontSize: 11.5, color: DS.fg2),
+                          ),
+                        ),
+                    ]),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                GlassCard(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Text(A.t('llm_install'), style: DS.h2),
+                    const SizedBox(height: 6),
+                    Text(A.t('llm_install_hint'), style: DS.caption),
+                    const SizedBox(height: 8),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: DS.light ? Colors.white : const Color(0xFF121216),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: DS.line),
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: TextField(
+                        controller: _path,
+                        style: TextStyle(fontSize: 13, color: DS.fg),
+                        decoration: InputDecoration(
+                          border: InputBorder.none,
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                          hintText: '/sdcard/Download/model.gguf',
+                          hintStyle: TextStyle(color: DS.fg3, fontSize: 12.5),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ArtButton(
+                      label: A.t('llm_install_action'),
+                      icon: Icons.download_rounded,
+                      ghost: true,
+                      busy: _busy,
+                      onTap: () {
+                        final p = _path.text.trim();
+                        if (p.isNotEmpty) _call('llm_install', {'path': p});
+                      },
+                    ),
+                    if (files.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      ArtButton(
+                        label: A.t('llm_remove'),
+                        icon: Icons.delete_outline_rounded,
+                        danger: true,
+                        busy: _busy,
+                        onTap: () => _call('llm_remove', {'file': files.first['file']}),
+                      ),
+                    ],
+                  ]),
+                ),
+                const SizedBox(height: 12),
+                if (candidates.isNotEmpty)
                   GlassCard(
                     padding: EdgeInsets.zero,
                     child: Column(children: [
-                      for (var i = 0; i < models.length; i++) ...[
+                      for (var i = 0; i < candidates.length; i++) ...[
                         ArtRow(
-                          icon: Icons.insert_drive_file_outlined,
-                          title: (models[i]['file'] ?? '').toString(),
-                          subtitle: _gb((models[i]['bytes'] as num?)?.toInt() ?? 0),
+                          icon: Icons.memory_rounded,
+                          title: '${candidates[i]['name']} · ${candidates[i]['quant']}',
+                          subtitle: '~${candidates[i]['approx_mb']} MB · RAM ~${candidates[i]['ram_mb']} MB · '
+                              '${(candidates[i]['license'] ?? '').toString()}',
                         ),
-                        if (i != models.length - 1) const ArtDivider(),
+                        if (i != candidates.length - 1) const ArtDivider(),
                       ],
                     ]),
                   ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 GlassCard(
-                  child: Text((_status['llm_note'] ?? A.t('model_note')).toString(), style: DS.caption),
+                  child: Text(
+                    (_status['note'] ?? (_status['reason'] == 'no_model_file' ? A.t('llm_no_model') : '')).toString(),
+                    style: DS.caption,
+                  ),
                 ),
                 const SizedBox(height: 10),
                 Text(A.t('model_honest'), style: DS.micro),
@@ -724,11 +880,11 @@ class _AIModelPageState extends State<AIModelPage> {
   Widget _line(String label, String value, {bool danger = false}) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(children: [
-          SizedBox(width: 130, child: Text(label, style: DS.caption)),
+          SizedBox(width: 120, child: Text(label, style: DS.caption)),
           Expanded(
             child: Text(
               value,
-              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: danger ? DS.warn : DS.fg),
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: danger ? DS.err : DS.fg),
             ),
           ),
         ]),

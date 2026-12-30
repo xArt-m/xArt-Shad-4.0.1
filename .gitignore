@@ -21,3 +21,7 @@ vault/
 *.keystore
 key.properties
 __pycache__/
+
+# Stage D — never commit fetched sources or model weights
+android/app/src/main/cpp/llama.cpp/
+android/app/src/main/assets/models/*.gguf

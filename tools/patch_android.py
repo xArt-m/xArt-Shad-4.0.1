@@ -87,6 +87,64 @@ if "abiFilters" not in a:
     m = re.search(r'defaultConfig\s*\{', a)
     if not m: die("defaultConfig not found")
     a = a[:m.end()] + "\n" + abi + a[m.end():]
+# ---- native build (llama.cpp runtime -> libxart_llama.so)
+ndk_line = ('    ndkVersion = "27.0.12077973"' if akts else '    ndkVersion "27.0.12077973"')
+if "ndkVersion" not in a:
+    m = re.search(r'^android\s*\{', a, re.M)
+    if not m: die("android block not found")
+    a = a[:m.end()] + "\n" + ndk_line + a[m.end():]
+
+ext_block = (
+    '    externalNativeBuild {\n'
+    '        cmake {\n'
+    '            path = file("src/main/cpp/CMakeLists.txt")\n'
+    '            version = "3.22.1"\n'
+    '        }\n'
+    '    }\n'
+    '    packagingOptions {\n'
+    '        jniLibs { useLegacyPackaging = false }\n'
+    '    }\n'
+) if akts else (
+    '    externalNativeBuild {\n'
+    '        cmake {\n'
+    '            path "src/main/cpp/CMakeLists.txt"\n'
+    '            version "3.22.1"\n'
+    '        }\n'
+    '    }\n'
+)
+if "externalNativeBuild" not in a:
+    m = re.search(r'^android\s*\{', a, re.M)
+    a = a[:m.end()] + "\n" + ext_block + a[m.end():]
+
+cmake_args = ('        externalNativeBuild {\n'
+              '            cmake {\n'
+              '                arguments += listOf("-DANDROID_STL=c++_shared")\n'
+              '                cppFlags += listOf("-O2")\n'
+              '            }\n'
+              '        }\n') if akts else (
+              '        externalNativeBuild {\n'
+              '            cmake {\n'
+              '                arguments "-DANDROID_STL=c++_shared"\n'
+              '                cppFlags "-O2"\n'
+              '            }\n'
+              '        }\n')
+if "ANDROID_STL" not in a:
+    m = re.search(r'defaultConfig\s*\{', a)
+    a = a[:m.end()] + "\n" + cmake_args + a[m.end():]
+
+# keep the .gguf asset uncompressed so llama.cpp can mmap the extracted copy
+a = a.replace('apply from: "modelassets.gradle"', '')
+if "modelassets.gradle" not in a:
+    a = a.rstrip() + ("\n\napply(from = \"modelassets.gradle\")\n" if akts
+                      else '\n\napply from: "modelassets.gradle"\n')
+wr(os.path.join(APP, "modelassets.gradle"), '''// Model asset packaging (Groovy, shared by Groovy/Kotlin app scripts)
+android {
+    androidResources {
+        noCompress += ["gguf"]
+    }
+}
+''')
+
 # chaquopy configuration lives in a Groovy script (valid from Kotlin DSL too)
 apply_line = 'apply(from = "chaquopy.gradle")' if akts else 'apply from: "chaquopy.gradle"'
 if "chaquopy.gradle" not in a:
@@ -119,9 +177,18 @@ shutil.rmtree(os.path.join(APP, "src/main/kotlin"), ignore_errors=True)
 shutil.rmtree(os.path.join(APP, "src/main/java"), ignore_errors=True)
 kdir = os.path.join(APP, "src/main/kotlin/com/xart/shad")
 os.makedirs(kdir, exist_ok=True)
-for f in ("MainActivity.kt", "SessionVault.kt", "KeepAliveService.kt"):
+for f in ("MainActivity.kt", "SessionVault.kt", "KeepAliveService.kt",
+          "LlamaBridge.kt", "ModelProvisioner.kt"):
     shutil.copy(os.path.join(ROOT, "android_overlay/kotlin", f), os.path.join(kdir, f))
 shutil.copy(os.path.join(ROOT, "android_overlay/AndroidManifest.xml"), os.path.join(APP, "src/main/AndroidManifest.xml"))
+
+cpp_dst = os.path.join(APP, "src/main/cpp")
+os.makedirs(cpp_dst, exist_ok=True)
+for f in ("CMakeLists.txt", "xart_llama.cpp"):
+    shutil.copy(os.path.join(ROOT, "android_overlay/cpp", f), os.path.join(cpp_dst, f))
+model_assets = os.path.join(APP, "src/main/assets/models")
+os.makedirs(model_assets, exist_ok=True)
+print("native sources copied to", cpp_dst)
 
 pydst = os.path.join(APP, "src/main/python")
 shutil.rmtree(pydst, ignore_errors=True)

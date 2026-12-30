@@ -178,7 +178,23 @@ HELP = {
 }
 
 
+TOOL_TO_INTENT = {
+    "get_campaign_statistics": "main_stats",
+    "get_account_status": "account_status",
+    "get_account_statistics": "account_stats",
+    "scan_account": "scan_account",
+    "generate_report": "summary_report",
+    "list_accounts": "list_accounts",
+    "explain_restriction": "why_restricted",
+    "check_send_threshold": "threshold_question",
+    "get_ai_status": "ai_status",
+    "get_limit_status": "why_restricted",
+}
+
+
 def format_answer(intent, lang, account, data):
+    """Accepts either an NLU intent name or a registry tool name."""
+    intent = TOOL_TO_INTENT.get(intent, intent)
     lang = lang if lang in ("fa", "en", "ar") else "en"
     try:
         if intent == "scan_account":

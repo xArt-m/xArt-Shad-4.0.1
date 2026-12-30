@@ -43,6 +43,10 @@ class MainActivity : FlutterActivity() {
             if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
             vault = SessionVault(applicationContext, sessionsDir())
             vault.unsealAll()
+            // Provision the bundled GGUF once, before Python looks for a model.
+            try {
+                ModelProvisioner.ensure(applicationContext, File(dataDir(), "models"))
+            } catch (_: Throwable) { }
             val mod = Python.getInstance().getModule("xart.bridge")
             mod.callAttr("init", homeDir().absolutePath, dataDir().absolutePath)
             bridge = mod

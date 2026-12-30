@@ -89,14 +89,21 @@ class TestActionIntents(unittest.TestCase):
         self.assertFalse(d["llm_present"])
         self.assertFalse(d["llm_active"])
         self.assertGreater(d["total_bytes"], 0)
-        # a GGUF dropped into the data dir must be detected with its real size
-        path = os.path.join(self.tmp.name, "d", "toy.gguf")
-        with open(path, "wb") as f:
-            f.write(b"\0" * 2048)
+        # A GGUF in the model dir (where the app installs it) must be detected
+        # with its real size — and must still not claim to be active.
+        models = os.path.join(self.tmp.name, "d", "models")
+        os.makedirs(models, exist_ok=True)
+        with open(os.path.join(models, "toy.gguf"), "wb") as f:
+            f.write(b"GGUF" + b"\x03\x00\x00\x00" + b"\0" * 2040)
         d2 = json.loads(bridge.call("ai_model_status", "{}"))["data"]
         self.assertTrue(d2["llm_present"])
         self.assertEqual(d2["used_bytes"], 2048)
         self.assertFalse(d2["llm_active"])  # present but not loaded => still honest
+        # A file outside the model dir is not a model: nothing is invented.
+        with open(os.path.join(self.tmp.name, "d", "stray.gguf"), "wb") as f:
+            f.write(b"\0" * 64)
+        d3 = json.loads(bridge.call("ai_model_status", "{}"))["data"]
+        self.assertEqual(d3["used_bytes"], 2048)
 
     def test_memory_never_stores_secrets_via_chat(self):
         self.chat("اسم من رضا")

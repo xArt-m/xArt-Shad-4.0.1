@@ -14,6 +14,8 @@ must ask the user first, then call confirm().
 No secret (password / OTP / 2FA / session token) is ever stored in memory,
 logs, or returned.
 """
+import json
+import os
 import re
 import time
 import uuid
@@ -257,7 +259,14 @@ class Art:
                                     accounts_provider,
                                     operation_status=operation_status)
         from .local_engine import LocalEngine
+        from .llm import ModelManager
+        from .llm_brain import MotherBrain
         self.engine = LocalEngine(db, store, self.tools, self.guardian, lang)
+        # Real on-device neural layer (GGUF via llama.cpp). Absent ⇒ inactive.
+        self.model = ModelManager(store)
+        self.mother = MotherBrain(self.tools, self.model, memory=self.engine.memory,
+                                 lang=lang)
+        self.llm_autoload_tried = False
         self.memory = ArtMemory(store)
         self.executor = executor or (lambda plan: {"executed": False, "reason": "no_executor"})
         self._pending = {}
@@ -297,6 +306,88 @@ class Art:
             },
         }.get(lang, {})
 
+    # ------------------------------------------------------------ neural layer
+    # Intents the keyword layer answers reliably; everything else is language the
+    # model should interpret. The NLU stays as the cheap fast path, never removed.
+    _FAST_INTENTS = {
+        "greeting", "help", "main_stats", "campaign_stats", "verify_stats",
+        "account_status", "account_stats", "unknown_count", "why_restricted",
+        "threshold_question", "summary_report", "scan_account", "needs_relogin",
+        "list_accounts", "health_check", "ai_status", "stop_job", "duplicate_check",
+    }
+
+    def _should_use_llm(self, intent, conf):
+        """The model plans whenever the cheapa path is not both confident *and*
+        one of the intents it maps exactly; the NLU keeps answering the rest."""
+        if self.mother is None or not self.mother.available():
+            return False
+        if intent == "unknown":
+            return True
+        if intent in self._FAST_INTENTS and conf >= 0.72:
+            return False
+        return True
+
+    def _ensure_llm_loaded(self):
+        if self.mother is None or self.mother.available():
+            return True
+        if self.llm_autoload_tried:
+            return False
+        self.llm_autoload_tried = True
+        try:
+            st = self.model.status()
+            files = st.get("files") or []
+            if not files or not st.get("runtime", {}).get("available"):
+                return False
+            rep = self.model.load()
+            return bool(rep.get("ok"))
+        except Exception:
+            return False
+
+    def _run_llm(self, text, acc, nlu_intent):
+        if not self._ensure_llm_loaded():
+            return None
+        try:
+            out = self.mother.handle(text, acc, fast_intent=nlu_intent)
+        except Exception as e:
+            out = None
+            self.last_llm_error = str(e)
+        if out is None:
+            return None
+        lang = out.get("plan", {}).get("lang") or detect_language(text)
+        data = out.get("data")
+        payload = {"reply": out.get("reply", ""), "intent": out.get("intent") or "llm",
+                   "confidence": 0.9 if out.get("tool") else 0.7, "lang": lang,
+                   "requires_confirmation": bool(out.get("requires_confirmation")),
+                   "confirm_token": "", "data": {}, "reports": []}
+        if data is not None:
+            payload["data"]["tool_data"] = data
+        if out.get("requires_confirmation"):
+            token = "art-" + uuid.uuid4().hex[:8]
+            payload["confirm_token"] = token
+            payload["data"]["plan"] = {"account": acc, "kind": "custom", "action": out.get("tool")}
+            self._pending[token] = {"plan": {"type": out.get("tool")}, "meta": out.get("plan")}
+        replies = out.get("steps") or []
+        payload["steps"] = [x.get("step") if isinstance(x, dict) else str(x) for x in replies]
+        payload["tool"] = out.get("tool", "")
+        payload["engine"] = "local_llm"
+        payload["source"] = "llm"
+        payload["llm"] = {
+            "model": os.path.basename(self.model.loaded["path"]) if self.model.loaded else "",
+            "gen_ms": None,
+            "trace": self.mother.last_trace[-2:],
+        }
+        payload["reports"] = [{
+            "request_id": "art-" + uuid.uuid4().hex[:8],
+            "source_agent": "mother_llm",
+            "task": out.get("tool") or "conversation",
+            "result": out.get("data") if out.get("data") is not None else {"reply": out.get("reply", "")},
+            "confidence": 0.9,
+            "timestamp": int(__import__("time").time()),
+            "warnings": [],
+            "requires_confirmation": bool(out.get("requires_confirmation")),
+        }]
+        return payload
+
     # ------------------------------------------------------------ tools
     def call_tool(self, name, args=None, account=""):
         """Single controlled entry point for every tool Art uses."""
@@ -315,6 +406,13 @@ class Art:
         if acc:
             self.memory.short["last_account"] = acc
         reports, reply_key, extra = [], None, {}
+
+        # ---- neural layer: the local model plans when the fast path is unsure
+        neural = None
+        if self._should_use_llm(intent, conf):
+            neural = self._run_llm(text, acc, intent)
+            if neural is not None:
+                return neural
 
         if intent == "greeting":
             reply_key = "greeting"

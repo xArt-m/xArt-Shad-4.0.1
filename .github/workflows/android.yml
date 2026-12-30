@@ -46,6 +46,7 @@ jobs:
           python tests/test_brains.py
           python tests/test_idempotency.py
           python tests/test_local_engine.py
+          python tests/test_llm.py
 
       - name: Inspect darkob requirements (info only)
         continue-on-error: true
@@ -59,6 +60,16 @@ jobs:
               print([l for l in z.read(meta).decode().splitlines() if l.startswith(('Requires-Dist','Requires-Python'))])
           PY
 
+      - name: Install NDK and CMake (native llama.cpp runtime)
+        run: |
+          set -e
+          SDKMAN="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMAN" ]; then SDKMAN=$(ls $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | head -1); fi
+          yes | "$SDKMAN" --licenses > /dev/null 2>&1 || true
+          "$SDKMAN" "ndk;27.0.12077973" "cmake;3.22.1" > /tmp/sdk.log 2>&1 || tail -20 /tmp/sdk.log
+          ls "$ANDROID_HOME/ndk"
+          ls "$ANDROID_HOME/cmake"
+
       - name: Generate Android project
         run: flutter create --platforms=android --org com.xart --project-name xart_shad .
 
@@ -67,6 +78,62 @@ jobs:
 
       - name: Patch Android project (package, Chaquopy, Kotlin, icons)
         run: python tools/patch_android.py
+
+      # ---- real llama.cpp runtime (built into libxart_llama.so by CMake)
+      - name: Fetch llama.cpp sources
+        run: |
+          set -e
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp android/app/src/main/cpp/llama.cpp
+          echo "llama.cpp commit: $(git -C android/app/src/main/cpp/llama.cpp rev-parse HEAD)"
+          test -f android/app/src/main/cpp/llama.cpp/CMakeLists.txt
+
+      # ---- real GGUF model, shipped inside the APK (assets/models)
+      - name: Download local GGUF model
+        run: |
+          set -e
+          mkdir -p android/app/src/main/assets/models
+          python - <<'PY'
+          import json, os, sys, urllib.request
+          repo = "Qwen/Qwen2.5-0.5B-Instruct-GGUF"
+          want = ["qwen2.5-0.5b-instruct-q4_k_m.gguf",
+                  "qwen2.5-0_5b-instruct-q4_k_m.gguf",
+                  "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf"]
+          api = "https://huggingface.co/api/models/%s" % repo
+          files = []
+          try:
+              with urllib.request.urlopen(api, timeout=60) as r:
+                  data = json.load(r)
+              files = [f["rfilename"] for f in data.get("siblings", [])]
+              print("repo files:", [f for f in files if f.endswith(".gguf")])
+          except Exception as e:
+              print("api listing failed:", e)
+          pick = next((w for w in want if w in files), None)
+          if pick is None:
+              pick = next((f for f in files if f.lower().endswith("q4_k_m.gguf")), None)
+          if pick is None:
+              print("no Q4_K_M gguf in repo", files); sys.exit(1)
+          url = "https://huggingface.co/%s/resolve/main/%s" % (repo, pick)
+          dst = os.path.join("android/app/src/main/assets/models",
+                             "qwen2.5-0.5b-instruct-q4_k_m.gguf")
+          print("downloading", url)
+          urllib.request.urlretrieve(url, dst)
+          size = os.path.getsize(dst)
+          magic = open(dst, "rb").read(4)
+          assert magic == b"GGUF", magic
+          print("model bytes:", size)
+          open("docs/llm_model.info", "w").write(
+              "repo=%s\nfile=%s\nbytes=%d\nsha256=%s\n" % (
+                  repo, pick, size, __import__("hashlib").sha256(open(dst, "rb").read()).hexdigest()))
+          PY
+          sha256sum android/app/src/main/assets/models/*.gguf
+          {
+            echo "# Local model build facts"
+            echo
+            echo "- llama.cpp commit: \`$(git -C android/app/src/main/cpp/llama.cpp rev-parse HEAD)\`"
+            echo "- llama.cpp tag/date: $(git -C android/app/src/main/cpp/llama.cpp log -1 --format=%cd --date=short)"
+            cat docs/llm_model.info | sed 's/^/- /'
+          } > docs/LLM_BUILD.md
+          cat docs/LLM_BUILD.md
 
       - name: Get packages
         run: flutter pub get
@@ -124,7 +191,7 @@ jobs:
           cat docs/apk_sha256.txt
           git config user.name "xart-ci"
           git config user.email "ci@xart.invalid"
-          git add docs/apk_sha256.txt
+          git add docs/apk_sha256.txt docs/LLM_BUILD.md
           git commit -m "ci: APK SHA-256 for run ${GITHUB_RUN_ID} [skip ci]" || true
           git pull --rebase origin "${GITHUB_REF_NAME}" || true
           git push origin "HEAD:${GITHUB_REF_NAME}" || true
@@ -135,3 +202,111 @@ jobs:
               --title "X.Art Shad 5.0.2+502 — Art Mother AI" \
               --notes "Installable APK built from ${GITHUB_SHA} (run ${GITHUB_RUN_ID}). SHA-256: ${SUM}."
           fi
+
+  llm-bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Build llama.cpp (CPU, reference runtime)
+        run: |
+          set -e
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp /tmp/llama.cpp
+          echo "llama.cpp $(git -C /tmp/llama.cpp rev-parse HEAD)" > /tmp/llama_commit.txt
+          cmake -S /tmp/llama.cpp -B /tmp/build -DCMAKE_BUILD_TYPE=Release \
+                -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_CURL=OFF \
+                -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=ON
+          cmake --build /tmp/build --target llama-cli -j"$(nproc)"
+          /tmp/build/bin/llama-cli --version || true
+
+      - name: Download the same GGUF shipped in the APK
+        run: |
+          set -e
+          mkdir -p /tmp/models
+          python - <<'PY'
+          import json, os, urllib.request
+          repo = "Qwen/Qwen2.5-0.5B-Instruct-GGUF"
+          with urllib.request.urlopen("https://huggingface.co/api/models/%s" % repo, timeout=60) as r:
+              files = [f["rfilename"] for f in json.load(r).get("siblings", [])]
+          pick = next((f for f in files if f.lower().endswith("q4_k_m.gguf")), None)
+          assert pick, files
+          url = "https://huggingface.co/%s/resolve/main/%s" % (repo, pick)
+          urllib.request.urlretrieve(url, "/tmp/models/model.gguf")
+          print("model", pick, os.path.getsize("/tmp/models/model.gguf"))
+          open("/tmp/models/name.txt", "w").write(pick)
+          PY
+
+      - name: Measure load time, latency in 3 languages and peak RSS
+        run: |
+          set -e
+          python -m pip install --quiet psutil
+          python - <<'PY'
+          import json, re, subprocess, time, os, psutil, hashlib
+          model = "/tmp/models/model.gguf"
+          name = open("/tmp/models/name.txt").read().strip()
+          rows = []
+          # load-time probe: first token latency with an empty-ish prompt
+          for lang, prompt in (
+              ("fa", "<|im_start|>system\nتو Art هستی، دستیار محلی X.Art Shad.<|im_end|>\n<|im_start|>user\nدر یک جمله بگو چه کارهایی می‌توانی انجام دهی.<|im_end|>\n<|im_start|>assistant\n"),
+              ("en", "<|im_start|>system\nYou are Art, X.Art Shad's local assistant.<|im_end|>\n<|im_start|>user\nIn one sentence, what can you do?<|im_end|>\n<|im_start|>assistant\n"),
+              ("ar", "<|im_start|>system\nأنت Art، مساعد X.Art Shad المحلي.<|im_end|>\n<|im_start|>user\nفي جملة واحدة، ماذا تستطيع أن تفعل؟<|im_end|>\n<|im_start|>assistant\n"),
+          ):
+              t0 = time.time()
+              p = subprocess.run(["/tmp/build/bin/llama-cli", "-m", model, "-p", prompt,
+                                  "-n", "48", "-c", "2048", "-t", str(min(4, os.cpu_count() or 4)),
+                                  "--temp", "0.2", "--no-display-prompt", "-no-cnv"],
+                                 capture_output=True, text=True, timeout=900)
+              wall = time.time() - t0
+              out = p.stdout
+              tok_s = re.findall(r"([0-9.]+) tokens per second", out + p.stderr)
+              rows.append({"lang": lang, "wall_s": round(wall, 2),
+                           "tok_per_s": float(tok_s[-1]) if tok_s else None,
+                           "sample": out.strip().splitlines()[-1][:200] if out.strip() else "",
+                           "rc": p.returncode})
+          peak = 0.0
+          for lang, prompt in (("en", "<|im_start|>user\nhello<|im_end|>\n<|im_start|>assistant\n"),):
+              proc = subprocess.Popen(["/tmp/build/bin/llama-cli", "-m", model, "-p", prompt,
+                                       "-n", "16", "-c", "2048", "-t", "4", "-no-cnv",
+                                       "--no-display-prompt"],
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+              ps = psutil.Process(proc.pid)
+              while proc.poll() is None:
+                  try:
+                      peak = max(peak, ps.memory_info().rss / (1024 * 1024))
+                  except Exception:
+                      break
+                  time.sleep(0.1)
+          digest = hashlib.sha256(open(model, "rb").read()).hexdigest()
+          data = {
+              "runtime": "llama.cpp (CPU, x86_64 runner — reference, not a phone)",
+              "llama_commit": open("/tmp/llama_commit.txt").read().split()[-1],
+              "model_file": name,
+              "model_bytes": os.path.getsize(model),
+              "model_sha256": digest,
+              "cpu_count": os.cpu_count(),
+              "peak_rss_mb": round(peak, 1),
+              "runs": rows,
+          }
+          os.makedirs("docs", exist_ok=True)
+          open("docs/llm_bench.json", "w").write(json.dumps(data, indent=2, ensure_ascii=False))
+          print(json.dumps(data, indent=2, ensure_ascii=False)[:2000])
+          PY
+
+      - name: Commit benchmark evidence
+        run: |
+          set -e
+          git config user.name "xart-ci"
+          git config user.email "ci@xart.invalid"
+          git add docs/llm_bench.json
+          git commit -m "ci: local LLM benchmark [skip ci]" || true
+          git pull --rebase origin "${GITHUB_REF_NAME}" || true
+          git push origin "HEAD:${GITHUB_REF_NAME}" || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: llm-bench
+          path: docs/llm_bench.json

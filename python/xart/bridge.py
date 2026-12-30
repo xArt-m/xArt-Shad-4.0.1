@@ -1505,42 +1505,36 @@ def m_limits_clear(a):
 
 
 def m_ai_model_status(a):
-    """Honest status of the local AI layer.
+    """Honest status of the local AI layer (kept for older clients).
 
-    The bundled engine is the offline NLU/core orchestrator (no neural weights).
-    A GGUF model is optional: if the user installs one into the data dir it is
-    detected and reported with its real size; otherwise the state is `absent`.
+    Delegates to the real model manager: GGUF files on disk, the llama.cpp
+    runtime state and the load report. `llm_present`/`llm_active` are never true
+    unless a real file is installed and actually loaded.
     """
-    data_dir = _state.get("data") or ""
-    models = []
-    for pat in ("*.gguf", "models/*.gguf", "*.gguf.part"):
-        for f in sorted(glob.glob(os.path.join(data_dir, pat))):
-            try:
-                st = os.stat(f)
-                models.append({"file": os.path.basename(f), "bytes": st.st_size})
-            except OSError:
-                continue
-    used = sum(m["bytes"] for m in models)
+    art = _get_art()
+    st = art.model.status()
+    files = st.get("files") or []
     try:
-        du = shutil.disk_usage(data_dir or ".")
-        free = du.free
-        total = du.total
+        du = shutil.disk_usage(store.ROOT)
+        free, total = du.free, du.total
     except Exception:
         free, total = 0, 0
+    used = sum(int(f.get("bytes") or 0) for f in files)
     return {
-        "engine": "nlu_core",
-        "engine_label": "Offline NLU orchestrator (intent + memory + app tools)",
-        "llm_present": bool(models),
-        "llm_active": False,
-        "models": models,
+        "engine": "llama.cpp+langgraph-free" if st.get("active") else "nlu_core",
+        "runtime": "llama.cpp" if st.get("runtime", {}).get("available") else "deterministic_nlu",
+        "llm_present": bool(st.get("present")),
+        "llm_active": bool(st.get("active")),
+        "llm_note": st.get("note") or "",
+        "models": files,
         "used_bytes": used,
         "free_bytes": free,
         "total_bytes": total,
-        "runtime": "python-on-device (Chaquopy)",
-        "llm_note": "No GGUF weights are bundled. Enabling a neural model requires "
-                    "downloading weights on a device with enough RAM and testing on real hardware.",
+        "reason": st.get("reason"),
+        "details": st,
+        "brains": [art.sentinel.label, art.insight.label, art.guardian.label],
+        "knowledge_base": art.guardian.kb_status(),
     }
-
 
 def m_ai_account_update(a):
     """Change a real account field through the official client, or say why not.
@@ -1652,6 +1646,95 @@ def m_ai_scan_account(a):
     """Trigger a real account scan (read-only toward the platform)."""
     acc = _check_acc(a.get("account") or "")
     return _get_art().call_tool("scan_account", {"account": acc}, acc)
+
+
+def m_llm_status(a):
+    """Real state of the local model + native runtime (never a fake 'active')."""
+    art = _get_art()
+    st = art.model.status()
+    st["mother"] = art.mother.status()
+    try:
+        st["installed_bundled"] = sorted(
+            f for f in os.listdir(os.path.join(store.ROOT, "models")) if f.endswith(".gguf"))
+    except Exception:
+        st["installed_bundled"] = []
+    return st
+
+
+def m_llm_load(a):
+    """Load the GGUF into RAM (idempotent; reports load_ms and RSS)."""
+    art = _get_art()
+    rep = art.model.load(name=a.get("file") or None,
+                         n_ctx=int(a.get("ctx") or 0) or None,
+                         n_threads=int(a.get("threads") or 0) or None)
+    art.llm_autoload_tried = True
+    return {"load": rep, "status": art.model.status()}
+
+
+def m_llm_unload(a):
+    art = _get_art()
+    return {"unload": art.model.unload(), "status": art.model.status()}
+
+
+def m_llm_install(a):
+    """Install a GGUF that the user picked (GUID path or app storage path)."""
+    src = str(a.get("path") or "")
+    if not src:
+        raise ValueError("مسیر فایل مدل لازم است.")
+    if not os.path.isfile(src):
+        raise ValueError("فایل پیدا نشد: %s" % src)
+    art = _get_art()
+    rep = art.model.install(src, candidate_id=a.get("candidate_id") or None,
+                            expected_sha256=str(a.get("sha256") or ""))
+    db = _get_db()
+    db.add_audit("llm_model_installed", "%s bytes=%s sha256=%s" %
+                 (rep["installed"], rep["bytes"], rep["sha256"][:16]))
+    return {"install": rep, "status": art.model.status()}
+
+
+def m_llm_remove(a):
+    name = str(a.get("file") or "")
+    if not name:
+        raise ValueError("نام فایل مدل لازم است.")
+    art = _get_art()
+    out = art.model.remove(name)
+    _get_db().add_audit("llm_model_removed", name)
+    return {"remove": out, "status": art.model.status()}
+
+
+def m_llm_benchmark(a):
+    """Measure the loaded model on this device: load, 3 languages, tok/s, RSS."""
+    art = _get_art()
+    model = art.model
+    if not model.active():
+        return {"ok": False, "reason": "model_not_loaded", "status": model.status()}
+    prompts = [
+        ("fa", "سلام! در یک جمله بگو چه کارهایی می‌توانی انجام دهی."),
+        ("en", "Hello! In one short sentence, what can you do?"),
+        ("ar", "مرحباً! في جملة واحدة، ماذا تستطيع أن تفعل؟"),
+    ]
+    rows = []
+    for lang, p in prompts:
+        t0 = time.time()
+        out = model.generate(p, max_tokens=48, temp=0.2, top_p=0.9,
+                             stops=("<|im_end|>",))
+        rows.append({"lang": lang, "ok": out.get("ok"),
+                     "wall_ms": round((time.time() - t0) * 1000, 1),
+                     "gen_ms": out.get("gen_ms"), "tokens_out": out.get("tokens_out"),
+                     "tok_per_s": out.get("tok_per_s"), "rss_kb": out.get("rss_kb"),
+                     "sample": (out.get("text") or "")[:180]})
+    return {"ok": True, "rows": rows, "status": model.status()}
+
+
+def m_llm_generate(a):
+    """Raw generation for diagnostics; refuses when no model is loaded."""
+    art = _get_art()
+    if not art.model.active():
+        return {"ok": False, "error": "model_not_loaded"}
+    return art.model.generate(str(a.get("prompt") or ""),
+                              max_tokens=int(a.get("max_tokens") or 96),
+                              temp=float(a.get("temp") or 0.4),
+                              stops=("<|im_end|>",))
 
 
 def m_shutdown(a):
