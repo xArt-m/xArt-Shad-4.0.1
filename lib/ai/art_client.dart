@@ -160,6 +160,17 @@ class ArtClient {
 
   static Future<Map<String, dynamic>> memory() => Bridge.map('ai_memory_get');
 
+  /// Suggestions that come from the real state of the app (stage E, §9).
+  static Future<Map<String, dynamic>> suggestions() => Bridge.map('art_suggestions');
+
+  /// Full post-login verification of one account / of every account.
+  static Future<Map<String, dynamic>> verifyAccount(String account) =>
+      Bridge.map('account_verify', {'account': account});
+
+  static Future<Map<String, dynamic>> verifyAll() => Bridge.map('accounts_verify');
+
+  static Future<Map<String, dynamic>> profiles() => Bridge.map('accounts_profiles');
+
   static Future<void> setMemory(String key, dynamic value) async {
     await Bridge.call('ai_memory_set', {'key': key, 'value': value});
   }

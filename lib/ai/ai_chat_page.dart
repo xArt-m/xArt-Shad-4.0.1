@@ -50,7 +50,7 @@ class _ArtChatPageState extends State<ArtChatPage> {
 
   Future<void> _loadSuggestions() async {
     try {
-      final d = await Bridge.map('art_suggestions');
+      final d = await ArtClient.suggestions();
       final list = ((d['suggestions'] as List?) ?? [])
           .map((e) => (e as Map).cast<String, dynamic>())
           .toList();
