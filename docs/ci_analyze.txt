@@ -1,2 +1,2 @@
 exit=1
-  error • The method 'engineStatus' isn't defined for the type 'ArtClient' • lib/widgets/hyper_island.dart:47:33 • undefined_method
+  error • Invalid constant value • lib/settings/art_settings_page.dart:734:59 • invalid_constant
