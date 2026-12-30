@@ -1,0 +1,6 @@
+file: app-release.apk
+sha256: d26906528bc5673c3efbd9f1d7af14dfafe16a1cb1720e1cb8ba88cc23641b94
+bytes: 77453517
+version: 5.0.2+502
+run_id: 52796899812
+commit: 56514aba3413dc0afe894417b8f435ea246099b6
