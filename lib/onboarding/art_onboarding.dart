@@ -217,8 +217,10 @@ class _ArtOnboardingState extends State<ArtOnboarding> with TickerProviderStateM
           top: h * 0.10,
           left: 22,
           right: 22,
-          child: FadeTransition(opacity: CurvedAnimation(parent: _enter, curve: const Interval(0.5, 1))),
-          child: _board(rtl),
+          child: FadeTransition(
+            opacity: CurvedAnimation(parent: _enter, curve: const Interval(0.5, 1)),
+            child: _board(rtl),
+          ),
         ),
       // ---- guidance bubbles
       if (_stage == 3)

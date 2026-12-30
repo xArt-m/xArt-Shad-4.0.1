@@ -318,7 +318,7 @@ class _ArtChatPageState extends State<ArtChatPage> {
             PopupMenuItem(value: 'clear', child: Text(A.t('clear_chat'))),
           ],
         ),
-      ]);
+      ]),
     );
   }
 
