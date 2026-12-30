@@ -56,7 +56,23 @@ jobs:
         run: flutter pub get
 
       - name: Analyze
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+        shell: bash
+        run: |
+          flutter analyze --machine > analyze.txt 2>&1 || true
+          python3 - <<'PY'
+          import os
+          root = os.getcwd()
+          for raw in open('analyze.txt', encoding='utf-8', errors='replace'):
+              p = raw.rstrip('\n').split('|')
+              if len(p) < 7 or p[0] not in ('ERROR', 'WARNING'):
+                  continue
+              f = p[2]
+              if f.startswith(root + '/'):
+                  f = f[len(root) + 1:]
+              msg = '|'.join(p[6:]).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print(f"::{p[0].lower()} file={f},line={p[3]},col={p[4]}::[{p[1]}] {msg}")
+          PY
+          if grep -q '^ERROR|' analyze.txt; then echo 'Analyzer errors found (see annotations above)'; exit 1; fi
 
       - name: Build APK
         run: flutter build apk --release --target-platform android-arm64,android-x64
