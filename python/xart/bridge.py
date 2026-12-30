@@ -4,7 +4,7 @@ Entry point:  call(method: str, args_json: str) -> str (JSON)
 Every result is  {"ok": true, "data": ...}  or  {"ok": false, "error": "...", "code": "..."}.
 No secret (code / password / auth / private key) is stored in logs or returned.
 """
-import asyncio, builtins, json, os, queue, random, sys, threading, time, traceback, zipfile, glob
+import asyncio, builtins, json, os, queue, random, sys, threading, time, traceback, uuid, zipfile, glob
 
 from . import store, VERSION
 from .util import *
@@ -539,6 +539,7 @@ def m_get_contacts(a):
     users = run_async(go(), 600)
     slim = [_slim_user(u) for u in users]
     _cache_contacts(acc, slim)
+    threading.Thread(target=_pv_refresh_quiet, args=(acc,), daemon=True).start()
     store.history_add("sync acc=%s contacts=%d" % (acc, len(slim)))
     return {"users": slim, "synced_at": now_s(), "stats": _stats(slim), "cached": False}
 
@@ -615,6 +616,7 @@ class JobState:
         self.log = []
         self.profile = ""
         self.last_error = ""
+        self.op_id = ""
 
     def add_log(self, s):
         self.log.append("%s %s" % (time.strftime("%H:%M:%S"), redact(s, 200)))
@@ -628,7 +630,7 @@ class JobState:
         return {"status": self.status, "total": self.total, "ok": self.ok, "fail": self.fail,
                 "processed": self.processed, "left": max(left, 0), "rate": round(rate, 2), "eta_min": eta,
                 "acc": self.cur_acc, "acc_index": self.acc_index, "acc_count": len(self.plan),
-                "tag": self.cur_tag, "reason": self.reason, "profile": self.profile,
+                "tag": self.cur_tag, "reason": self.reason, "profile": self.profile, "op_id": self.op_id,
                 "log": self.log[-25:], "last_error": self.last_error}
 
 
@@ -654,7 +656,99 @@ def _fill_slim(text, u, style):
     return out, ph
 
 
-def _build_plan_for(acc, kind, limit, audience_hashes, users):
+# ---- delivery journal (duplicate-send root-cause fix) -----------------------
+# Before every send we fsync an "intent" event; after it we record the outcome.
+# If the app dies mid-send, the intent stays unresolved -> the contact is in the
+# UNKNOWN state and is excluded from the next plan (never auto-resent), which
+# removes the double-verify window (retry / late write / ambiguous response).
+def _journal_name(acc, h):
+    return "journal_%s_%s.jsonl" % (acc, h)
+
+def _journal_append(acc, h, ev):
+    try:
+        with open(store.p(_journal_name(acc, h)), "a", encoding="utf-8") as f:
+            f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+    except Exception:
+        pass
+
+def _journal_state(acc, h):
+    """(sent_set, unknown_set): guids whose last intent has no outcome yet."""
+    sent, pending = set(), {}
+    try:
+        with open(store.p(_journal_name(acc, h)), encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except Exception:
+                    continue
+                guid, phase = ev.get("guid"), ev.get("phase")
+                if not guid:
+                    continue
+                if phase == "intent":
+                    pending[guid] = ev
+                elif phase in ("sent", "failed"):
+                    pending.pop(guid, None)
+                    if phase == "sent":
+                        sent.add(guid)
+    except Exception:
+        pass
+    return sent, set(pending.keys())
+
+# ---- private-chat (PV) knowledge, cached from get_chats ---------------------
+def _pv_candidates(acc):
+    c = store.jload("pv_%s.json" % acc, None)
+    if c and isinstance(c.get("guids"), list):
+        return set(c["guids"]), int(c.get("at") or 0)
+    return None, 0
+
+def _collect_guid_strings(o, out, depth=0):
+    if depth > 6:
+        return
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if isinstance(v, str) and k in ("guid", "user_guid", "peer_guid", "userGuid", "chat_guid", "target_guid"):
+                out.add(v)
+            else:
+                _collect_guid_strings(v, out, depth + 1)
+    elif isinstance(o, (list, tuple)):
+        for v in o:
+            _collect_guid_strings(v, out, depth + 1)
+
+async def _refresh_pv(acc):
+    async with _lock(acc):
+        c = await _get_client(acc)
+        raw = await c.get_chats()
+        found = set()
+        _collect_guid_strings(to_plain(raw), found)
+        store.jsave("pv_%s.json" % acc, {"at": int(time.time()), "guids": sorted(found)})
+        return found
+
+def _pv_refresh_quiet(acc):
+    try:
+        run_async(_refresh_pv(acc), 60)
+    except Exception:
+        pass
+
+def _pv_set(acc, users):
+    """Guids of contacts with an existing private chat; None when unknown."""
+    cands, at = _pv_candidates(acc)
+    fresh = cands is not None and (int(time.time()) - at) < 7 * 86400
+    if not fresh:
+        try:
+            cands = run_async(_refresh_pv(acc), 45)
+        except Exception:
+            pass
+    if cands is None:
+        return None
+    contact_guids = {str(u.get("guid")) for u in users}
+    return cands & contact_guids
+
+def _build_plan_for(acc, kind, limit, audience_hashes, users, segment=""):
     s = store.load_settings()
     ex = store.load_exclude()
     style = s["phone_fmt"]
@@ -663,35 +757,66 @@ def _build_plan_for(acc, kind, limit, audience_hashes, users):
     kept = [u for u in targets if not store.is_excluded(u, ex)]
     n_ex = len(targets) - len(kept)
     cap = int(s.get("max_per_run", 0) or 0)
-    info = {"acc": acc, "contacts": len(active), "excluded": n_ex}
 
+    # Segments (exact, non-overlapping, DB/file-backed):
+    #  announce: main_not_sent (default) | no_pv (main_not_sent AND no private chat yet)
+    #  verify:   main_no_verify (got main, no verify yet) | verify_pending (default, + has phone)
+    # UNKNOWN-journal contacts are always excluded from auto-send (anti-duplicate).
     if kind == "announce":
+        if not segment:
+            segment = "main_not_sent"
         msg = store.load_msg()
         h = store.campaign_register(msg)
         done_file = store.sent_name(acc, msg)
-        done = store.read_set(done_file)
-        todo = [u for u in kept if u["guid"] not in done]
-        info.update(already=len(kept) - len(todo), remaining=len(todo), tag="matn=%s" % h, hash=h)
+        jsent, junk = _journal_state(acc, h)
+        done = store.read_set(done_file) | jsent
+        todo0 = [u for u in kept if u["guid"] not in done]
+        unknown = [u for u in todo0 if u["guid"] in junk]
+        todo = [u for u in todo0 if u["guid"] not in junk]
+        info = {"acc": acc, "contacts": len(active), "excluded": n_ex,
+                "already": len(kept) - len(todo0), "unknown": len(unknown),
+                "segment": segment, "pv_available": True, "pv_no": len(todo)}
+        if segment == "no_pv":
+            pv = _pv_set(acc, active)
+            if pv is None:
+                info["pv_available"] = False
+                info["pv_no"] = 0
+                todo = []
+            else:
+                todo = [u for u in todo if u["guid"] not in pv]
+                info["pv_no"] = len(todo)
+        info.update(remaining=len(todo), tag="matn=%s" % h, hash=h)
         text_for = lambda u: _fill_slim(msg, u, style)[0]
     else:
+        if not segment:
+            segment = "verify_pending"
         tpl = store.load_tpl()
+        h = md5_8(tpl)
         done_file = store.ver_name(acc, tpl)
-        done = store.read_set(done_file)
+        jsent, junk = _journal_state(acc, h)
+        done = store.read_set(done_file) | jsent
         got = None
         if audience_hashes:
             got = set()
-            for h, f in store.sent_files(acc):
-                if h in audience_hashes or "all" in audience_hashes:
+            for hh, f in store.sent_files(acc):
+                if hh in audience_hashes or "all" in audience_hashes:
                     got |= store.read_set(f)
-        targets_v = [u for u in kept if (got is None or u["guid"] in got)]
-        todo, nophone, asked = [], 0, 0
-        for u in targets_v:
-            if u["guid"] in done:
-                asked += 1; continue
+        base = [u for u in kept if (got is None or u["guid"] in got)]
+        todo_all = [u for u in base if u["guid"] not in done]
+        unknown = [u for u in todo_all if u["guid"] in junk]
+        todo_all = [u for u in todo_all if u["guid"] not in junk]
+        asked = len(base) - len(todo_all) - len(unknown)
+        nophone, todo = 0, []
+        for u in todo_all:
             if not fmt_phone(u.get("phone")):
-                nophone += 1; continue
+                nophone += 1
+                continue
             todo.append(u)
-        info.update(already=asked, remaining=len(todo), nophone=nophone, tag="tayid=%s" % md5_8(tpl))
+        info = {"acc": acc, "contacts": len(active), "excluded": n_ex,
+                "already": asked, "remaining": len(todo), "nophone": nophone,
+                "unknown": len(unknown), "segment": segment,
+                "candidates_no_verify": len(todo_all),
+                "tag": "tayid=%s" % h, "hash": h}
         text_for = lambda u: _fill_slim(tpl, u, style)[0]
 
     k = len(todo)
@@ -728,7 +853,7 @@ def m_job_prepare(a):
         c = store.jload("contacts_%s.json" % acc, None)
         if not c:
             raise RuntimeError("مخاطبین حساب %s هنوز همگام‌سازی نشده‌اند؛ ابتدا از صفحه مخاطبین بروزرسانی کنید." % acc)
-        plan = _build_plan_for(acc, kind, a.get("limit", 0), set(a.get("audience", [])), c["users"])
+        plan = _build_plan_for(acc, kind, a.get("limit", 0), set(a.get("audience", [])), c["users"], a.get("segment", ""))
         plans.append(plan); infos.append(plan["info"])
     token = "p%d" % int(time.time() * 1000)
     _prepared.clear()
@@ -738,7 +863,7 @@ def m_job_prepare(a):
     sample = [{"name": nm, "text": t} for nm, (gd, t) in list(zip(first["names"], first["items"]))[:5]]
     _, conc, dl = PROFILES[s["profile"]]
     est = int(sum(len(p["items"]) for p in plans) * ((dl[0] + dl[1]) / 2.0) / conc / 60) + 1
-    return {"token": token, "infos": infos, "total": sum(len(p["items"]) for p in plans), "est_min": est,
+    return {"token": token, "infos": infos, "segment": a.get("segment", ""), "unknown_total": sum(int(i.get("unknown", 0) or 0) for i in infos), "total": sum(len(p["items"]) for p in plans), "est_min": est,
             "profile": PROFILES[s["profile"]][0], "profile_id": s["profile"],
             "sample": sample, "message": store.load_msg() if kind == "announce" else store.load_tpl()}
 
@@ -754,6 +879,7 @@ def m_job_start(a):
     if not plans:
         raise RuntimeError("چیزی برای ارسال نیست.")
     _job = JobState(plans)
+    _job.op_id = uuid.uuid4().hex[:16]
     job = _job
     job.profile = PROFILES[store.load_settings()["profile"]][0]
     asyncio.run_coroutine_threadsafe(_run_job(job), LOOP)
@@ -829,14 +955,21 @@ async def _run_send(job, client, plan, s):
                 guid, text = q.get_nowait()
             except asyncio.QueueEmpty:
                 return
+            jh = plan.get("hash")
+            if jh:
+                _journal_append(plan["acc"], jh, {"phase": "intent", "guid": guid, "op": getattr(job, "op_id", ""), "t": int(time.time())})
             try:
                 await client.send_message(guid, text)
                 job.ok += 1
                 st["streak"] = 0
                 st["slow"] = max(1.0, st["slow"] * 0.97)
                 sf.write(guid + "\n"); sf.flush()
+                if jh:
+                    _journal_append(plan["acc"], jh, {"phase": "sent", "guid": guid, "op": getattr(job, "op_id", ""), "t": int(time.time())})
                 _record(plan["acc"], plan["kind"], True)
             except Exception as e:
+                if jh:
+                    _journal_append(plan["acc"], jh, {"phase": "failed", "guid": guid, "op": getattr(job, "op_id", ""), "t": int(time.time())})
                 job.fail += 1
                 st["streak"] += 1
                 job.last_error = friendly_error(e)
@@ -938,6 +1071,19 @@ def m_campaigns(a):
     elif op == "delete_ver":
         for h, f in store.ver_files(acc):
             os.remove(store.p(f))
+    elif op == "resolve_unknown":
+        # Manual resolution of a journal-UNKNOWN contact (sent = it did arrive; failed = may retry).
+        h = a.get("hash", "")
+        guid = a.get("guid", "")
+        outcome = a.get("outcome", "sent")
+        if h and guid:
+            _journal_append(acc, h, {"phase": outcome if outcome in ("sent", "failed") else "failed",
+                                     "guid": guid, "t": int(time.time()), "manual": True})
+            if outcome == "sent":
+                fn = store.sent_name(acc, store.load_msg()) if a.get("kind", "announce") == "announce" else store.ver_name(acc, store.load_tpl())
+                if "_%s." % h in fn:
+                    with open(store.p(fn), "a", encoding="utf-8") as f:
+                        f.write(guid + "\n")
     return {"campaigns": store.account_campaigns(acc),
             "verify": [{"hash": h, "count": store.count_lines(f)} for h, f in store.ver_files(acc)]}
 
@@ -976,7 +1122,7 @@ def m_clear_history(a):
 
 
 _BACKUP = ("message.txt", "verify_template.txt", "settings.json", "history.txt", "campaigns.json",
-           "state.json", "exclude.txt", "ops.jsonl", "message_versions.json", "accounts.json")
+           "state.json", "exclude.txt", "ops.jsonl", "message_versions.json", "accounts.json", "art_memory.json")
 
 
 def m_backup_create(a):
@@ -985,7 +1131,7 @@ def m_backup_create(a):
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(os.listdir(store.ROOT)):
             import re
-            if f in _BACKUP or re.match(r"^(sent|ver)_.+\.txt$", f):
+            if f in _BACKUP or re.match(r"^(sent|ver|journal)_.+\.(txt|jsonl)$", f):
                 z.write(store.p(f), f); n += 1
     return {"files": n, "path": dest, "note": "نشست‌های ورود در بکاپ نیستند."}
 
@@ -997,7 +1143,7 @@ def m_backup_restore(a):
         for name in z.namelist():
             if "/" in name or "\\" in name or ".." in name:
                 continue
-            if name in _BACKUP or re.match(r"^(sent|ver)_.+\.txt$", name):
+            if name in _BACKUP or re.match(r"^(sent|ver|journal)_.+\.(txt|jsonl)$", name):
                 with z.open(name) as src, open(store.p(name), "wb") as out:
                     out.write(src.read()); n += 1
     return {"files": n}
@@ -1056,6 +1202,28 @@ def m_shutdown(a):
     run_async(go(), 20)
     return {}
 
+
+# ------------------------------------------------------------------ Art AI
+def m_art_chat(a):
+    from .art import handle_chat
+    return handle_chat(a.get("text", ""), a.get("ctx") or {})
+
+def m_art_confirm(a):
+    token = a.get("token", "")
+    if token not in _prepared:
+        raise RuntimeError("پیش‌نمایش منقضی شده؛ دوباره از Art درخواست کنید.")
+    m_job_start({"token": token})
+    return {"started": True, "job": m_job_status({})}
+
+def m_art_memory(a):
+    from .art import mem_get, mem_clear, mem_set
+    op = a.get("op", "get")
+    if op == "clear":
+        return {"memory": mem_clear()}
+    if op == "remember":
+        return {"memory": mem_set(display_name=a.get("display_name", ""), lang=a.get("lang", ""),
+                                   last_account=a.get("last_account", ""))}
+    return {"memory": mem_get()}
 
 # ------------------------------------------------------------------ dispatcher
 def call(method, args_json="{}"):

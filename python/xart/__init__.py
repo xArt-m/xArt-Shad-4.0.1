@@ -1,2 +1,2 @@
-"""xArt Shad 4.1.1 - Python layer (darkob bridge)."""
-VERSION = "4.1.1"
+"""xArt Shad 5.0.0 - Python layer (darkob bridge + Art offline AI)."""
+VERSION = "5.0.0"
