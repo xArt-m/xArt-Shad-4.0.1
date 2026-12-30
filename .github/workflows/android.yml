@@ -224,20 +224,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -e
-          APK=build/app/outputs/flutter-apk/app-release.apk
-          SUM=$(sha256sum "$APK" | cut -d' ' -f1)
-          SIZE=$(stat -c%s "$APK")
-          mkdir -p docs
-          printf 'file: app-release.apk\nsha256: %s\nbytes: %s\nversion: 5.0.2+502\nrun_id: %s\ncommit: %s\n' \
-            "$SUM" "$SIZE" "$GITHUB_RUN_ID" "$GITHUB_SHA" > docs/apk_sha256.txt
+          set +e
+          run_publish() {
+            set -e
+            APK=build/app/outputs/flutter-apk/app-release.apk
+            SUM=$(sha256sum "$APK" | cut -d' ' -f1)
+            SIZE=$(stat -c%s "$APK")
+            mkdir -p docs
+            printf 'file: app-release.apk\nsha256: %s\nbytes: %s\nversion: 5.0.2+502\nrun_id: %s\ncommit: %s\n' \
+              "$SUM" "$SIZE" "$GITHUB_RUN_ID" "$GITHUB_SHA" > docs/apk_sha256.txt
 
-          # The model ships as a separate, verifiable bundle (base APK stays light).
-          MODEL=$(ls /tmp/models/*.gguf | head -1)
-          MNAME=$(basename "$MODEL")
-          MSHA=$(sha256sum "$MODEL" | cut -d' ' -f1)
-          MSIZE=$(stat -c%s "$MODEL")
-          python - "$MODEL" "$MNAME" "$MSHA" "$MSIZE" <<'PY'
+            # The model ships as a separate, verifiable bundle (base APK stays light).
+            MODEL=$(ls /tmp/models/*.gguf | head -1)
+            MNAME=$(basename "$MODEL")
+            MSHA=$(sha256sum "$MODEL" | cut -d' ' -f1)
+            MSIZE=$(stat -c%s "$MODEL")
+            python - "$MODEL" "$MNAME" "$MSHA" "$MSIZE" <<'PY'
           import json, os, sys
           model, name, sha, size = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
           repo = os.environ.get("GITHUB_REPOSITORY", "xArt-m/xArt-Shad-4.0.1")
@@ -255,22 +257,48 @@ jobs:
           open("docs/model-manifest.json", "a").write("\n")
           print("manifest:", json.dumps(man, ensure_ascii=False))
           PY
-          cat docs/apk_sha256.txt docs/model-manifest.json
+            cat docs/apk_sha256.txt docs/model-manifest.json
 
-          git config user.name "xart-ci"
-          git config user.email "ci@xart.invalid"
-          git add docs/apk_sha256.txt docs/LLM_BUILD.md docs/model-manifest.json
-          git commit -m "ci: APK SHA-256 and model manifest for run ${GITHUB_RUN_ID} [skip ci]" || true
+            git config user.name "xart-ci"
+            git config user.email "ci@xart.invalid"
+            for f in docs/apk_sha256.txt docs/LLM_BUILD.md docs/model-manifest.json; do
+              [ -f "$f" ] && git add "$f"
+            done
+            git commit -m "ci: APK SHA-256 and model manifest for run ${GITHUB_RUN_ID} [skip ci]" || true
+            git pull --rebase origin "${GITHUB_REF_NAME}" || true
+            git push origin "HEAD:${GITHUB_REF_NAME}" || true
+
+            # Release assets: clobber freely, the checksum file is the reference.
+            gh release view v5.0.2 >/dev/null 2>&1 || \
+              gh release create v5.0.2 --title "X.Art Shad 5.0.2+502 — Art Mother AI" \
+                --notes "APK built from ${GITHUB_SHA} (run ${GITHUB_RUN_ID})."
+            gh release upload v5.0.2 "$MODEL" --clobber
+            gh release upload v5.0.2 docs/model-manifest.json --clobber
+            gh release upload v5.0.2 docs/apk_sha256.txt --clobber
+            gh release upload v5.0.2 "$APK" --clobber
+            gh release view v5.0.2 --json assets --jq '.assets[] | "\(.name) \(.size)"'
+          }
+
+          if run_publish > /tmp/pub.log 2>&1; then
+            tail -20 /tmp/pub.log
+            exit 0
+          fi
+          rc=$?
+          tail -60 /tmp/pub.log
+          {
+            echo "exit=$rc"
+            echo "commit=${GITHUB_SHA}"
+            echo "date=$(date -u +%FT%TZ)"
+            echo "shown=$(date -u +%s%N)"
+            tail -60 /tmp/pub.log
+          } > docs/ci_publish.txt
+          git config user.name "ci-report"
+          git config user.email "ci-report@xart.invalid"
+          git add docs/ci_publish.txt
+          git commit -m "ci: publish failure report [skip ci]" || true
           git pull --rebase origin "${GITHUB_REF_NAME}" || true
           git push origin "HEAD:${GITHUB_REF_NAME}" || true
-
-          if ! gh release view v5.0.2 >/dev/null 2>&1; then
-            gh release create v5.0.2 --title "X.Art Shad 5.0.2+502 — Art Mother AI" \
-              --notes "APK built from ${GITHUB_SHA} (run ${GITHUB_RUN_ID})."
-          fi
-          gh release upload v5.0.2 "$MODEL" --clobber
-          gh release upload v5.0.2 docs/model-manifest.json --clobber
-          gh release upload v5.0.2 "$APK" --clobber
+          exit 1
 
   llm-bench:
     runs-on: ubuntu-latest

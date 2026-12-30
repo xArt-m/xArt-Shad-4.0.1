@@ -8,6 +8,11 @@ on:
     branches: ["**"]
   workflow_dispatch:
 
+# Needed to commit the analyzer report back: workflow logs are not always
+# retrievable, so the report must land in the repository.
+permissions:
+  contents: write
+
 jobs:
   analyze:
     runs-on: ubuntu-latest
@@ -39,12 +44,16 @@ jobs:
               echo "--- raw (first 60 lines) ---"
               head -60 /tmp/an.txt
             } > docs/ci_analyze.txt
+            git config --global --add safe.directory "$PWD"
             git config user.name "ci-report"
             git config user.email "ci-report@xart.invalid"
-            git add docs/ci_analyze.txt
-            git commit -m "ci: analyzer report [skip ci]" || true
-            git pull --rebase origin "${GITHUB_REF_NAME}" || true
-            git push origin "HEAD:${GITHUB_REF_NAME}" || true
+            git add -f docs/ci_analyze.txt
+            git commit -m "ci: analyzer report [skip ci]"
+            echo "commit rc=$?"
+            git fetch origin "${GITHUB_REF_NAME}"
+            git rebase "origin/${GITHUB_REF_NAME}" || git rebase --abort || true
+            git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
+            echo "push rc=$?"
           fi
           exit $code
 
@@ -81,11 +90,13 @@ jobs:
               echo "shown=$(date -u +%s%N)"
               grep -E "^(=== |FAIL:|ERROR:|Ran |OK|FAILED|AssertionError)" /tmp/py.txt | head -300
             } > docs/ci_pytests.txt
+            git config --global --add safe.directory "$PWD"
             git config user.name "ci-report"
             git config user.email "ci-report@xart.invalid"
-            git add docs/ci_pytests.txt
+            git add -f docs/ci_pytests.txt
             git commit -m "ci: python test report [skip ci]" || true
-            git pull --rebase origin "${GITHUB_REF_NAME}" || true
-            git push origin "HEAD:${GITHUB_REF_NAME}" || true
+            git fetch origin "${GITHUB_REF_NAME}"
+            git rebase "origin/${GITHUB_REF_NAME}" || git rebase --abort || true
+            git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}" || true
             exit 1
           fi
