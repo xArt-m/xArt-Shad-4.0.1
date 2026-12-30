@@ -1,19 +1,19 @@
-apk: ed8e4164fc73ff3618b2394e1b32ddc305081887f41de372d12e5a0ff4e2d134 (591071860 bytes)
+apk: 57bfc3903426adbc98f9636aa4b81f3b4822221d496b32baa38e597258401e0a (99294279 bytes)
 --- native/chaquopy/model entries ---
    156744  1981-01-01 01:01   lib/arm64-v8a/libchaquopy_java.so
      3784  1981-01-01 01:01   lib/arm64-v8a/libcrypto_chaquopy.so
   5392048  1981-01-01 01:01   lib/arm64-v8a/libpython3.13.so
      3784  1981-01-01 01:01   lib/arm64-v8a/libsqlite3_chaquopy.so
      3768  1981-01-01 01:01   lib/arm64-v8a/libssl_chaquopy.so
-  6412568  1981-01-01 01:01   lib/arm64-v8a/libxart_llama.so
-  4782072  1981-01-01 01:01   lib/armeabi-v7a/libxart_llama.so
+  6413704  1981-01-01 01:01   lib/arm64-v8a/libxart_llama.so
+  4783136  1981-01-01 01:01   lib/armeabi-v7a/libxart_llama.so
    161752  1981-01-01 01:01   lib/x86_64/libchaquopy_java.so
      3520  1981-01-01 01:01   lib/x86_64/libcrypto_chaquopy.so
   5325504  1981-01-01 01:01   lib/x86_64/libpython3.13.so
      3520  1981-01-01 01:01   lib/x86_64/libsqlite3_chaquopy.so
      3504  1981-01-01 01:01   lib/x86_64/libssl_chaquopy.so
-  7181968  1981-01-01 01:01   lib/x86_64/libxart_llama.so
-   211655  1981-01-01 01:01   assets/chaquopy/app.imy
+  7183904  1981-01-01 01:01   lib/x86_64/libxart_llama.so
+   236890  1981-01-01 01:01   assets/chaquopy/app.imy
     83488  1981-01-01 01:01   assets/chaquopy/bootstrap-native/arm64-v8a/_bz2.cpython-313-aarch64-linux-android.so
    229024  1981-01-01 01:01   assets/chaquopy/bootstrap-native/arm64-v8a/_ctypes.cpython-313-aarch64-linux-android.so
    115344  1981-01-01 01:01   assets/chaquopy/bootstrap-native/arm64-v8a/_datetime.cpython-313-aarch64-linux-android.so
@@ -42,9 +42,8 @@ apk: ed8e4164fc73ff3618b2394e1b32ddc305081887f41de372d12e5a0ff4e2d134 (591071860
      3665  1981-01-01 01:01   assets/chaquopy/build.json
    287634  1981-01-01 01:01   assets/chaquopy/cacert.pem
   1277134  1981-01-01 01:01   assets/chaquopy/requirements-arm64-v8a.imy
-  3998148  1981-01-01 01:01   assets/chaquopy/requirements-common.imy
+  3997477  1981-01-01 01:01   assets/chaquopy/requirements-common.imy
   1322759  1981-01-01 01:01   assets/chaquopy/requirements-x86_64.imy
   1430863  1981-01-01 01:01   assets/chaquopy/stdlib-arm64-v8a.imy
   4295490  1981-01-01 01:01   assets/chaquopy/stdlib-common.imy
   1454461  1981-01-01 01:01   assets/chaquopy/stdlib-x86_64.imy
-491400032  1981-01-01 01:01   assets/models/qwen2.5-0.5b-instruct-q4_k_m.gguf
