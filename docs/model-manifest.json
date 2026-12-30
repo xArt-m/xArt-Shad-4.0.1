@@ -1,0 +1,9 @@
+{
+  "model": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+  "url": "https://github.com/xArt-m/xArt-Shad-4.0.1/releases/download/v5.0.2/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+  "sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+  "bytes": 491400032,
+  "format": "GGUF Q4_K_M",
+  "license": "Apache-2.0",
+  "about": "Qwen2.5-0.5B-Instruct, ChatML"
+}
