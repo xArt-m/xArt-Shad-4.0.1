@@ -302,6 +302,17 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Stops the running send job through the core (real cancellation, not a UI flag).
+  Future<bool> cancelJob() async {
+    try {
+      await Bridge.call('job_cancel');
+      notifyListeners();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   void clearJob() {
     job = null;
     notifyListeners();

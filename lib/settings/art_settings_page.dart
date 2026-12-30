@@ -5,6 +5,7 @@ import '../ai/art_client.dart';
 import '../ai/ai_chat_page.dart';
 import '../core/i18n.dart';
 import '../core/state.dart';
+import '../core/bridge.dart';
 import '../design_system/ds.dart';
 import '../localization/art_strings.dart';
 import '../onboarding/art_onboarding.dart';
@@ -162,6 +163,15 @@ class _ArtSettingsPageState extends State<ArtSettingsPage> {
                         );
                       }
                     },
+                  ),
+                  const ArtDivider(),
+                  ArtRow(
+                    icon: Icons.memory_rounded,
+                    title: A.t('model_manage'),
+                    subtitle: A.t('model_llm'),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const AIModelPage()),
+                    ),
                   ),
                   const ArtDivider(),
                   ArtRow(
@@ -596,4 +606,131 @@ class _AuditPageState extends State<AuditPage> {
                 ),
     );
   }
+}
+
+
+/// AI Model Management — reports the real engine and the real disk state.
+/// It never pretends a local LLM is installed when it is not.
+class AIModelPage extends StatefulWidget {
+  const AIModelPage({super.key});
+  @override
+  State<AIModelPage> createState() => _AIModelPageState();
+}
+
+class _AIModelPageState extends State<AIModelPage> {
+  Map<String, dynamic> _status = {};
+  bool _loading = true;
+  String _err = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final d = await Bridge.map('ai_model_status');
+      if (!mounted) return;
+      setState(() {
+        _status = d;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _err = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  String _gb(int bytes) {
+    if (bytes <= 0) return '0 MB';
+    final gb = bytes / (1024 * 1024 * 1024);
+    if (gb >= 1) return '${gb.toStringAsFixed(2)} GB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(0)} MB';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final models = ((_status['models'] as List?) ?? const []).map((e) => (e as Map).cast<String, dynamic>()).toList();
+    final present = _status['llm_present'] == true;
+    final active = _status['llm_active'] == true;
+    return Scaffold(
+      backgroundColor: DS.bg,
+      appBar: AppBar(
+        backgroundColor: DS.bg,
+        elevation: 0,
+        title: Text(A.t('model_manage'), style: DS.h2),
+        actions: [IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: _load)],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+              children: [
+                if (_err.isNotEmpty)
+                  GlassCard(child: Text('${A.t('error_generic')}: $_err', style: TextStyle(color: DS.err))),
+                GlassCard(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      const ArtAvatar(size: 34, speaking: true),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text(A.t('model_active'), style: DS.h2)),
+                      ArtPill(
+                        (_status['engine'] ?? 'nlu_core').toString(),
+                        color: DS.ok,
+                        icon: Icons.bolt_rounded,
+                      ),
+                    ]),
+                    const SizedBox(height: 10),
+                    _line(A.t('model_runtime'), (_status['runtime'] ?? '—').toString()),
+                    _line(A.t('model_llm'), present ? (active ? A.t('model_loaded') : A.t('model_absent')) : A.t('model_none'),
+                        danger: !present),
+                    _line(A.t('model_size'), _gb((_status['used_bytes'] as num?)?.toInt() ?? 0)),
+                    _line(
+                      A.t('model_storage'),
+                      '${_gb((_status['free_bytes'] as num?)?.toInt() ?? 0)} free / ${_gb((_status['total_bytes'] as num?)?.toInt() ?? 0)}',
+                    ),
+                  ]),
+                ),
+                const SizedBox(height: 12),
+                if (models.isNotEmpty)
+                  GlassCard(
+                    padding: EdgeInsets.zero,
+                    child: Column(children: [
+                      for (var i = 0; i < models.length; i++) ...[
+                        ArtRow(
+                          icon: Icons.insert_drive_file_outlined,
+                          title: (models[i]['file'] ?? '').toString(),
+                          subtitle: _gb((models[i]['bytes'] as num?)?.toInt() ?? 0),
+                        ),
+                        if (i != models.length - 1) const ArtDivider(),
+                      ],
+                    ]),
+                  ),
+                const SizedBox(height: 12),
+                GlassCard(
+                  child: Text((_status['llm_note'] ?? A.t('model_note')).toString(), style: DS.caption),
+                ),
+                const SizedBox(height: 10),
+                Text(A.t('model_honest'), style: DS.micro),
+              ],
+            ),
+    );
+  }
+
+  Widget _line(String label, String value, {bool danger = false}) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(children: [
+          SizedBox(width: 130, child: Text(label, style: DS.caption)),
+          Expanded(
+            child: Text(
+              value,
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: danger ? DS.warn : DS.fg),
+            ),
+          ),
+        ]),
+      );
 }

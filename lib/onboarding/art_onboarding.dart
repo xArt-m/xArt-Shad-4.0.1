@@ -77,11 +77,11 @@ class _ArtOnboardingState extends State<ArtOnboarding> with TickerProviderStateM
 
   Future<void> _commitName() async {
     final v = _nameCtl.text.trim();
-    if (v.isEmpty || v.length > 40) return;
+    if (v.isEmpty) return;
     HapticFeedback.mediumImpact();
     _nameFocus.unfocus();
     setState(() {
-      _name = v;
+      _name = v.length > 40 ? v.substring(0, 40) : v;
       _nameCommitted = true;
       _stage = 2;
     });
@@ -180,26 +180,15 @@ class _ArtOnboardingState extends State<ArtOnboarding> with TickerProviderStateM
               scale: _stage >= 2 ? 1.0 + 0.04 * _door.value : 0.985 + 0.015 * e,
               child: Transform.translate(
                 offset: Offset(0, _stage >= 5 ? 26 * _door.value : 0),
-                child: ClipRect(
-                  child: ShaderMask(
-                    shaderCallback: (rect) => const LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Colors.white, Colors.white, Color(0x00FFFFFF)],
-                      stops: [0.0, 0.86, 1.0],
-                    ).createShader(rect),
-                    blendMode: BlendMode.dstIn,
-                    child: Image.asset(
-                      'assets/art/art_portrait.png',
-                      height: artHeight,
-                      fit: BoxFit.contain,
-                      alignment: Alignment.bottomCenter,
-                      color: Colors.white,
-                      errorBuilder: (_, __, ___) => SizedBox(
-                        height: artHeight,
-                        child: const Center(child: Icon(Icons.person_rounded, color: Colors.white24, size: 80)),
-                      ),
-                    ),
+                child: SizedBox(
+                  height: artHeight,
+                  child: Image.asset(
+                    'assets/art/art_portrait.png',
+                    height: artHeight,
+                    fit: BoxFit.contain,
+                    alignment: Alignment.bottomCenter,
+                    gaplessPlayback: true,
+                    errorBuilder: (_, __, ___) => const _ArtFallback(),
                   ),
                 ),
               ),
@@ -287,7 +276,7 @@ class _ArtOnboardingState extends State<ArtOnboarding> with TickerProviderStateM
           ] else ...[
             _HandwrittenText(
               progress: _write,
-              text: A.f('welcome_to', [_name]),
+              text: A.f('welcome_to', [A.safeName(_name)]),
             ),
             const SizedBox(height: 10),
             AnimatedOpacity(
@@ -505,9 +494,19 @@ class _ArtOnboardingState extends State<ArtOnboarding> with TickerProviderStateM
                   ]),
                 ),
                 Positioned.fill(
-                  child: Opacity(
-                    opacity: _flash.value,
-                    child: const ColoredBox(color: Colors.white),
+                  child: IgnorePointer(
+                    child: Opacity(
+                      opacity: _flash.value * 0.55,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: RadialGradient(
+                            center: const Alignment(0, 0.25),
+                            radius: 0.9,
+                            colors: [Colors.white.withValues(alpha: 0.55), Colors.transparent],
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ]),
@@ -527,7 +526,7 @@ class _ArtOnboardingState extends State<ArtOnboarding> with TickerProviderStateM
             const ArtAvatar(size: 56, speaking: true),
             const SizedBox(height: 18),
             Text(
-              A.f('welcome_home', [_name.isEmpty ? A.t('art') : _name]),
+              A.f('welcome_home', [A.safeName(_name.isEmpty ? app.userName : _name)]),
               textAlign: TextAlign.center,
               style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700, letterSpacing: -0.2),
             ),
@@ -619,7 +618,7 @@ class _ArtQuickEntryState extends State<ArtQuickEntry> with SingleTickerProvider
             ),
             const SizedBox(height: 16),
             Text(
-              app.userName.isEmpty ? 'xArt Shad' : A.f('welcome_home', [app.userName]),
+              app.userName.isEmpty ? 'xArt Shad' : A.f('welcome_home', [A.safeName(app.userName)]),
               textAlign: TextAlign.center,
               style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700),
             ),
@@ -679,4 +678,35 @@ class ArtOnboardingReplay extends StatelessWidget {
   const ArtOnboardingReplay({super.key, required this.onDone});
   @override
   Widget build(BuildContext context) => ArtOnboarding(replay: true, onDone: onDone);
+}
+
+
+/// Shown if the portrait asset fails to decode — the stage never goes blank.
+class _ArtFallback extends StatelessWidget {
+  const _ArtFallback();
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 128,
+            height: 128,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: const LinearGradient(colors: [Color(0xFF1A1A20), Color(0xFF0A0A0C)]),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+            ),
+            child: const Center(
+              child: Text('A', style: TextStyle(color: Colors.white, fontSize: 52, fontWeight: FontWeight.w800)),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text('Art', style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 14, fontWeight: FontWeight.w700)),
+        ],
+      ),
+    );
+  }
 }

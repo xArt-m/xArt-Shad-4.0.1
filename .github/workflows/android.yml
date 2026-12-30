@@ -40,6 +40,8 @@ jobs:
           python tests/test_ai.py
           python tests/test_limits.py
           python tests/test_filters.py
+          python tests/test_actions.py
+          python tests/test_localization.py
           python tests/test_intelligence_integration.py
 
       - name: Inspect darkob requirements (info only)

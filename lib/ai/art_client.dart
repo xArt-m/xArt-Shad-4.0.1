@@ -111,7 +111,16 @@ class ArtAnswer {
     return null;
   }
 
-  bool get isStopRequest => data['action'] == 'stop_job';
+  /// Action object requested by the orchestrator (settings/accounts), if any.
+  Map<String, dynamic>? get action {
+    final a = data['action'];
+    return a is Map ? a.cast<String, dynamic>() : null;
+  }
+
+  String? get actionType => action?['type']?.toString();
+  String get actionValue => (action?['value'] ?? '').toString();
+
+  bool get isStopRequest => intent == 'stop_job';
 
   factory ArtAnswer.from(Map<String, dynamic> j) => ArtAnswer(
         requestId: (j['request_id'] ?? '').toString(),

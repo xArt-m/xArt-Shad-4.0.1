@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/i18n.dart';
 import '../core/state.dart';
 import '../design_system/ds.dart';
 import '../localization/art_strings.dart';
+import '../settings/art_settings_page.dart';
+import 'art_actions.dart';
 import 'art_client.dart';
 
 /// The independent AI tab: a glass chat with Art (Mother AI).
@@ -25,6 +28,19 @@ class _ArtChatPageState extends State<ArtChatPage> {
   bool _busy = false;
   String _selectedAccount = '';
   bool _detailsOpen = false;
+  ArtMood _mood = ArtMood.idle;
+  Timer? _moodTimer;
+  int _answerSeq = 0;
+
+  void _setMood(ArtMood m, {Duration hold = const Duration(seconds: 2)}) {
+    _moodTimer?.cancel();
+    if (!mounted) return;
+    setState(() => _mood = m);
+    if (m == ArtMood.thinking || m == ArtMood.working) return; // hold until resolved
+    _moodTimer = Timer(hold, () {
+      if (mounted) setState(() => _mood = ArtMood.idle);
+    });
+  }
 
   @override
   void initState() {
@@ -38,6 +54,7 @@ class _ArtChatPageState extends State<ArtChatPage> {
 
   @override
   void dispose() {
+    _moodTimer?.cancel();
     app.removeListener(_onApp);
     _in.dispose();
     _scroll.dispose();
@@ -49,15 +66,13 @@ class _ArtChatPageState extends State<ArtChatPage> {
     if (mounted) setState(() {});
   }
 
-  /// Local greeting — no backend call, no fake data.
+  /// Local greeting — no backend call, no fake data, no raw placeholder.
   void _hello() {
-    final name = (app.lang == 'fa'
-            ? 'سلام {0}! من Art هستم.'
-            : app.lang == 'ar'
-                ? 'مرحباً {0}! أنا Art.'
-                : 'Hello {0}! I am Art.')
-        .replaceAll('{0}', app.userName.isEmpty ? A.t('art') : app.userName);
-    _msgs.add(ArtMessage(text: name, fromArt: true, at: DateTime.now().millisecondsSinceEpoch));
+    _msgs.add(ArtMessage(
+      text: A.f('greet_hi', [A.safeName(app.userName)]),
+      fromArt: true,
+      at: DateTime.now().millisecondsSinceEpoch,
+    ));
   }
 
   void _scrollDown() {
@@ -75,13 +90,14 @@ class _ArtChatPageState extends State<ArtChatPage> {
     final text = (preset ?? _in.text).trim();
     if (text.isEmpty || _busy) return;
     HapticFeedback.selectionClick();
+    final seq = ++_answerSeq;
     setState(() {
       _msgs.add(ArtMessage.user(text));
       _in.clear();
       _busy = true;
+      _mood = ArtMood.thinking;
     });
     _scrollDown();
-    // The Python core is the only source of truth; UI shows a pending state.
     final idx = _msgs.length;
     setState(() => _msgs.add(ArtMessage(
           text: '',
@@ -92,14 +108,28 @@ class _ArtChatPageState extends State<ArtChatPage> {
     _scrollDown();
     try {
       final ans = await ArtClient.ask(text, account: _selectedAccount);
-      if (!mounted) return;
+      if (!mounted || seq != _answerSeq) return; // a cancelled answer must not land
       setState(() {
         _msgs[idx] = ArtMessage.art(ans);
         _busy = false;
       });
-      if (ans.plan != null) _showPreview(ans);
+      // The reaction is derived from the real result, never random.
+      if (ans.plan != null) {
+        _setMood(ArtMood.working);
+        _showPreview(ans);
+      } else if (ans.actionType != null) {
+        await _runAction(ans);
+      } else if (ans.intent == 'stop_job') {
+        await _stopOperation();
+      } else if (ans.intent == 'unknown') {
+        _setMood(ArtMood.concerned);
+      } else if (ans.confidence >= 0.8) {
+        _setMood(ArtMood.happy);
+      } else {
+        _setMood(ArtMood.speaking);
+      }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _answerSeq) return;
       setState(() {
         _msgs[idx] = ArtMessage(
           text: '${A.t('error_generic')}: ${e.toString()}',
@@ -108,9 +138,84 @@ class _ArtChatPageState extends State<ArtChatPage> {
           failed: true,
         );
         _busy = false;
+        _mood = ArtMood.concerned;
       });
     }
     _scrollDown();
+  }
+
+  /// Applies an action Art requested, through the controlled service layer.
+  Future<void> _runAction(ArtAnswer ans) async {
+    final action = ans.action!;
+    if (ans.requiresConfirmation && ans.confirmToken.isNotEmpty) {
+      final go = await _confirmAction(ans);
+      if (go != true) {
+        setState(() => _msgs.add(ArtMessage(text: A.t('reject'), fromArt: true, at: DateTime.now().millisecondsSinceEpoch)));
+        _setMood(ArtMood.idle);
+        return;
+      }
+      await ArtClient.confirm(ans.confirmToken); // one-time token, consumed by the core
+    }
+    final res = await ArtActionService.apply(action, context: context);
+    if (!mounted) return;
+    setState(() => _msgs.add(ArtMessage(
+          text: res.ok
+              ? '${A.t('action_applied')}: ${res.detail}'
+              : '${A.t('action_failed')}: ${res.detail}',
+          fromArt: true,
+          at: DateTime.now().millisecondsSinceEpoch,
+          failed: !res.ok,
+        )));
+    _setMood(res.ok ? ArtMood.happy : ArtMood.concerned);
+    _scrollDown();
+  }
+
+  Future<bool?> _confirmAction(ArtAnswer ans) {
+    return showArtSheet<bool>(
+      context: context,
+      builder: (ctx) => GlassCard(
+        radius: DS.rLg,
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              const ArtAvatar(size: 30, speaking: true),
+              const SizedBox(width: 10),
+              Expanded(child: Text(A.t('requires_confirm'), style: DS.h2)),
+            ]),
+            const SizedBox(height: 12),
+            Text(ans.reply, style: DS.caption),
+            const SizedBox(height: 6),
+            ArtPill('${ans.actionType} · ${ans.actionValue}', icon: Icons.bolt_rounded),
+            const SizedBox(height: 16),
+            Row(children: [
+              Expanded(child: ArtButton(label: A.t('reject'), ghost: true, onTap: () => Navigator.of(ctx).pop(false))),
+              const SizedBox(width: 10),
+              Expanded(child: ArtButton(label: A.t('confirm'), icon: Icons.check_rounded, onTap: () => Navigator.of(ctx).pop(true))),
+            ]),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Stops waiting for an answer; nothing is applied afterwards.
+  void _stopAnswer() {
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _answerSeq++;
+      _busy = false;
+      _mood = ArtMood.idle;
+      if (_msgs.isNotEmpty && _msgs.last.pending) {
+        _msgs[_msgs.length - 1] = ArtMessage(
+          text: A.t('answer_stopped'),
+          fromArt: true,
+          at: DateTime.now().millisecondsSinceEpoch,
+        );
+      }
+    });
   }
 
   /// Operation preview + explicit confirmation (never auto-executes).
@@ -274,48 +379,49 @@ class _ArtChatPageState extends State<ArtChatPage> {
   }
 
   Widget _header() {
+    final online = app.connState == 'ok';
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 56, 14, 8),
+      padding: const EdgeInsets.fromLTRB(16, 52, 10, 8),
       child: Row(children: [
-        const ArtAvatar(size: 40, speaking: true),
-        const SizedBox(width: 11),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Text(A.t('art'), style: DS.h2),
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                decoration: BoxDecoration(
-                  color: DS.fg.withValues(alpha: 0.09),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text('AI', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: DS.fg2)),
-              ),
-            ]),
-            Text(A.t('art_sub'), style: DS.caption, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ]),
-        ),
-        PopupMenuButton<String>(
-          tooltip: A.t('clear_chat'),
-          color: DS.bg2,
-          icon: Icon(Icons.more_horiz_rounded, color: DS.fg2),
-          onSelected: (v) {
-            if (v == 'clear') {
-              setState(() {
-                _msgs.clear();
-                _hello();
-              });
-            } else if (v == 'memory') {
-              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ArtMemoryPage()));
-            } else if (v == 'stop') {
-              _stopOperation();
-            }
-          },
-          itemBuilder: (_) => [
-            PopupMenuItem(value: 'stop', child: Text(A.t('stop_op'))),
-            PopupMenuItem(value: 'memory', child: Text(A.t('memory'))),
-            PopupMenuItem(value: 'clear', child: Text(A.t('clear_chat'))),
+        ArtPortrait(mood: _mood, size: 52),
+        const Spacer(),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            ArtPill(
+              online ? A.t('state_online') : A.t('state_offline_ok'),
+              icon: online ? Icons.wifi_rounded : Icons.wifi_off_rounded,
+              color: online ? DS.ok : DS.fg2,
+            ),
+            const SizedBox(height: 6),
+            PopupMenuButton<String>(
+              tooltip: A.t('clear_chat'),
+              color: DS.bg2,
+              padding: EdgeInsets.zero,
+              icon: Icon(Icons.more_horiz_rounded, color: DS.fg2, size: 20),
+              onSelected: (v) {
+                if (v == 'clear') {
+                  setState(() {
+                    _msgs.clear();
+                    _hello();
+                    _mood = ArtMood.idle;
+                  });
+                } else if (v == 'memory') {
+                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ArtMemoryPage()));
+                } else if (v == 'model') {
+                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AIModelPage()));
+                } else if (v == 'stop') {
+                  _stopOperation();
+                }
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(value: 'stop', child: Text(A.t('stop_op'))),
+                PopupMenuItem(value: 'memory', child: Text(A.t('memory'))),
+                PopupMenuItem(value: 'model', child: Text(A.t('model_status'))),
+                PopupMenuItem(value: 'clear', child: Text(A.t('clear_chat'))),
+              ],
+            ),
           ],
         ),
       ]),
@@ -329,7 +435,8 @@ class _ArtChatPageState extends State<ArtChatPage> {
       itemCount: _msgs.length,
       itemBuilder: (context, i) {
         final m = _msgs[i];
-        return _bubble(m);
+        // Only the newest message animates: history never re-animates on scroll.
+        return ArtEnter(animate: i == _msgs.length - 1, child: _bubble(m));
       },
     );
   }
@@ -516,7 +623,7 @@ class _ArtChatPageState extends State<ArtChatPage> {
                 Text(A.t('working'), style: DS.caption),
                 const Spacer(),
                 GestureDetector(
-                  onTap: _stopOperation,
+                  onTap: _stopAnswer,
                   child: Text(A.t('cancel'), style: TextStyle(fontSize: 12, color: DS.err, fontWeight: FontWeight.w700)),
                 ),
               ]),

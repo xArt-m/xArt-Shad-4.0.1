@@ -103,7 +103,10 @@ class _ObsidianShellState extends State<ObsidianShell> {
   }
 
   Widget _console(Widget child) => DS.light
-      ? Theme(data: buildTheme(AppThemes.byId('obsidian')), child: child)
+      ? ColoredBox(
+          color: const Color(0xFF05070C),
+          child: Theme(data: buildTheme(AppThemes.byId('obsidian')), child: child),
+        )
       : child;
 
   Widget _settingsButton() {

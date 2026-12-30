@@ -4,7 +4,7 @@ Entry point:  call(method: str, args_json: str) -> str (JSON)
 Every result is  {"ok": true, "data": ...}  or  {"ok": false, "error": "...", "code": "..."}.
 No secret (code / password / auth / private key) is stored in logs or returned.
 """
-import asyncio, builtins, json, os, queue, random, sys, threading, time, traceback, zipfile, glob
+import asyncio, builtins, json, os, queue, random, shutil, sys, threading, time, traceback, zipfile, glob
 
 from . import store, VERSION
 from . import limits as limits_engine
@@ -1426,6 +1426,96 @@ def m_limits_clear(a):
     _get_db().clear_limits(acc)
     _get_db().add_audit("limits_cleared", "manual review by user", account=acc)
     return {"ok": True}
+
+
+def m_ai_model_status(a):
+    """Honest status of the local AI layer.
+
+    The bundled engine is the offline NLU/core orchestrator (no neural weights).
+    A GGUF model is optional: if the user installs one into the data dir it is
+    detected and reported with its real size; otherwise the state is `absent`.
+    """
+    data_dir = _state.get("data") or ""
+    models = []
+    for pat in ("*.gguf", "models/*.gguf", "*.gguf.part"):
+        for f in sorted(glob.glob(os.path.join(data_dir, pat))):
+            try:
+                st = os.stat(f)
+                models.append({"file": os.path.basename(f), "bytes": st.st_size})
+            except OSError:
+                continue
+    used = sum(m["bytes"] for m in models)
+    try:
+        du = shutil.disk_usage(data_dir or ".")
+        free = du.free
+        total = du.total
+    except Exception:
+        free, total = 0, 0
+    return {
+        "engine": "nlu_core",
+        "engine_label": "Offline NLU orchestrator (intent + memory + app tools)",
+        "llm_present": bool(models),
+        "llm_active": False,
+        "models": models,
+        "used_bytes": used,
+        "free_bytes": free,
+        "total_bytes": total,
+        "runtime": "python-on-device (Chaquopy)",
+        "llm_note": "No GGUF weights are bundled. Enabling a neural model requires "
+                    "downloading weights on a device with enough RAM and testing on real hardware.",
+    }
+
+
+def m_ai_account_update(a):
+    """Change a real account field through the official client, or say why not.
+
+    Never returns applied=True unless the underlying call succeeded. When the
+    installed client library has no profile-editing capability, the reason is
+    reported verbatim instead of faking success.
+    """
+    acc = _check_acc(a.get("account") or "")
+    field = str(a.get("field") or "")
+    if field not in ("display_name", "bio"):
+        raise ValueError("فیلد نامعتبر است.")
+    text = str(a.get("text") or "").strip()
+    if a.get("use_default"):
+        defaults = store.jload("profile_defaults.json", {})
+        text = str(defaults.get(field) or "").strip()
+    if not text:
+        return {"applied": False, "reason": "no_value", "field": field, "account": acc}
+    if len(text) > 120:
+        return {"applied": False, "reason": "too_long", "field": field, "account": acc}
+
+    async def go():
+        client = await _get_client(acc)
+        for name in ("update_profile", "set_profile", "edit_profile"):
+            fn = getattr(client, name, None)
+            if callable(fn):
+                try:
+                    res = fn(**{field: text})
+                except TypeError:
+                    try:
+                        res = fn({field: text})
+                    except Exception as e:
+                        return {"applied": False, "reason": "client_error: " + friendly_error(e),
+                                "field": field, "account": acc}
+                if asyncio.iscoroutine(res):
+                    res = await res
+                ok = True
+                if isinstance(res, dict):
+                    ok = res.get("ok", True) is not False and res.get("status") != "error"
+                return {"applied": bool(ok), "field": field, "account": acc,
+                        "detail": "%s updated via %s" % (field, name)}
+        return {"applied": False, "reason": "unsupported_by_client", "field": field, "account": acc}
+
+    try:
+        out = run_async(go())
+    except RuntimeError as e:
+        if "NO_SESSION" in str(e):
+            return {"applied": False, "reason": "no_session", "field": field, "account": acc}
+        raise
+    _get_db().add_audit("account_profile_update", "%s %s -> %s" % (field, acc, "ok" if out.get("applied") else out.get("reason")), account=acc)
+    return out
 
 
 def m_shutdown(a):

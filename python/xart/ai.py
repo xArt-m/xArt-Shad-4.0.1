@@ -61,6 +61,23 @@ _INTENTS = [
     ("prepare_verify", ["آماده کن", "اماده کن", "prepare", "جهز", "جهّز", "حضّر", "حضر"]),
     ("prepare_campaign", ["کمپین جدید", "کمپین", "campaign", "حملة", "حمله"]),
     ("set_name", ["اسم من", "نام من", "my name", "اسمي", "اسمى"]),
+    # --- app control (executed through the Dart service layer)
+    ("theme_dark", ["تاریک کن", "تیره کن", "دارک", "dark mode", "make it dark", "وضع داكن", "داكن"]),
+    ("theme_light", ["روشن کن", "لایت", "light mode", "make it light", "فاتح", "وضع فاتح"]),
+    ("lang_fa", ["فارسی کن", "زبان فارسی", "switch to persian", "farsi", "بالفارسية"]),
+    ("lang_ar", ["عربی کن", "زبان عربی", "switch to arabic", "بالعربية"]),
+    ("lang_en", ["انگلیسی کن", "زبان انگلیسی", "switch to english", "بالإنجليزية"]),
+    ("notif_off", ["اعلان‌ها رو خاموش", "اعلان رو خاموش", "notifications off", "mute notifications", "أوقف الإشعارات"]),
+    ("notif_on", ["اعلان‌ها رو روشن", "اعلان رو روشن", "notifications on", "شغّل الإشعارات"]),
+    ("motion_reduce", ["انیمیشن رو کم", "انیمیشن کمتر", "انیمیشن ها رو کمتر", "کم کردن انیمیشن",
+                       "reduce motion", "less animation", "reduce animations", "animations off",
+                       "قلل الحركة", "تقليل الحركة"]),
+    ("reset_theme", ["ظاهر پیش‌فرض", "تم پیش‌فرض", "default theme", "reset theme", "المظهر الافتراضي"]),
+    ("open_ai", ["بخش ai", "بخش هوش مصنوعی", "open ai", "open the ai tab", "افتح الذكاء"]),
+    ("open_settings", ["تنظیمات رو باز", "برو تنظیمات", "open settings", "افتح الإعدادات"]),
+    ("open_accounts", ["صفحه اکانت", "صفحه حساب‌ها", "open accounts", "افتح الحسابات"]),
+    ("replay_intro", ["معرفی رو دوباره", "پخش دوباره معرفی", "replay intro", "أعد المقدمة"]),
+    ("account_profile", ["اسم و بیو", "نام و بیو", "بیوش", "bio", "profile", "پروفایل", "الاسم والسيرة", "نبذة"]),
 ]
 
 
@@ -165,6 +182,27 @@ class AccountAgent:
 
 
 # ---------------------------------------------------------------- Art
+# Intents that are executed by the app service layer (never by the model itself).
+ACTION_INTENTS = {
+    "theme_dark": {"type": "set_theme", "value": "dark"},
+    "theme_light": {"type": "set_theme", "value": "light"},
+    "lang_fa": {"type": "set_language", "value": "fa"},
+    "lang_ar": {"type": "set_language", "value": "ar"},
+    "lang_en": {"type": "set_language", "value": "en"},
+    "notif_off": {"type": "set_notifications", "value": "off"},
+    "notif_on": {"type": "set_notifications", "value": "on"},
+    "motion_reduce": {"type": "set_motion", "value": "reduced"},
+    "reset_theme": {"type": "reset_theme", "value": ""},
+    "open_ai": {"type": "open_ai", "value": ""},
+    "open_settings": {"type": "open_settings", "value": ""},
+    "open_accounts": {"type": "open_accounts", "value": ""},
+    "replay_intro": {"type": "open_intro", "value": ""},
+}
+
+# Actions that change something the user did not just point at => confirm first.
+_SENSITIVE_ACTIONS = {"set_account_name", "set_account_bio", "set_active_account", "reset_theme"}
+
+
 class Art:
     """Central orchestrator: routes intents, synthesizes, gates sensitive ops."""
 
@@ -297,6 +335,29 @@ class Art:
                 reports.append(_report(request_id, "campaign_agent", intent, plan, 0.9,
                                        requires_confirmation=True))
                 extra = {"plan": plan, "confirm_token": token}
+        elif intent in ACTION_INTENTS:
+            action = dict(ACTION_INTENTS[intent])
+            reports.append(_report(request_id, "art", "app_action", action, 0.9))
+            extra = {"action": action}
+        elif intent == "account_profile":
+            if not acc:
+                reply_key = "no_account"
+            else:
+                row = self.db.conn.execute(
+                    "SELECT display_name, phone, state FROM contacts WHERE account=? LIMIT 1",
+                    (acc,)).fetchone()
+                prof = self.memory.get_long()
+                cur = {"account": acc,
+                       "display_name": prof.get("account_labels", {}).get(acc, "") if isinstance(prof.get("account_labels"), dict) else "",
+                       "default_name": prof.get("account_labels", {}).get("default", "") if isinstance(prof.get("account_labels"), dict) else ""}
+                action = {"type": "set_account_name", "value": acc, "use_default": True}
+                token = uuid.uuid4().hex
+                self._pending[token] = {"action": action, "intent": "account_profile", "account": acc}
+                reports.append(_report(request_id, "account_agent", "account_profile",
+                                       {"current": cur, "proposed": action}, 0.75,
+                                       warnings=["default profile values are used only if the user confirmed them"],
+                                       requires_confirmation=True))
+                extra = {"action": action, "confirm_token": token, "profile": cur}
         elif intent == "set_name":
             m = re.search(r"(?:اسم من|نام من|my name is|اسمي)\s*[:：]?\s*(.+)", text or "", re.I)
             if m:
@@ -355,6 +416,20 @@ class Art:
                     "en": "Campaign preview for %s: eligible %s, already sent %s, other accounts %s, unknown %s. Confirm to run.",
                     "ar": "معاينة الحملة للحساب %s: مؤهلة %s، مرسلة سابقاً %s، حسابات أخرى %s، غير معروفة %s. أكّد للتنفيذ."}[lang]
             return base % (p["account"], p["eligible"], p["sent_current"], p["sent_other"], p["unknown"])
+        if "action" in extra and extra["action"].get("type", "").startswith("set_"):
+            a = extra["action"]
+            labels = {"set_theme": ("ظاهر", "theme", "المظهر"),
+                      "set_language": ("زبان", "language", "اللغة"),
+                      "set_notifications": ("اعلان‌ها", "notifications", "الإشعارات"),
+                      "set_motion": ("انیمیشن", "motion", "الحركة")}
+            name = labels.get(a["type"], ("تنظیم", "setting", "إعداد"))
+            return {"fa": "%s روی «%s» تنظیم می‌شود." % (name[0], a.get("value", "")),
+                    "en": "%s will be set to \"%s\"." % (name[1], a.get("value", "")),
+                    "ar": "%s سيُضبط على «%s»." % (name[2], a.get("value", ""))}[lang]
+        if "profile" in extra:
+            return {"fa": "برای حساب %s مقادیر پیش‌فرض اعمال شود؟ برای تأیید، دکمه را بزنید." % extra.get("account", ""),
+                    "en": "Apply saved defaults to account %s? Confirm to continue." % extra.get("account", ""),
+                    "ar": "أتطبق القيم الافتراضية على الحساب %s؟ أكّد للمتابعة." % extra.get("account", "")}[lang]
         if "display_name" in extra:
             return {"fa": "نام شما ذخیره شد: %s" % extra["display_name"],
                     "en": "Your name saved: %s" % extra["display_name"],
@@ -366,4 +441,8 @@ class Art:
         if plan is None:
             raise RuntimeError("توکن تأیید نامعتبر یا منقضی است.")
         self.memory.short["pending"] = None
+        if isinstance(plan, dict) and "action" in plan:
+            # Handed to the app service layer (Dart) which re-validates and applies it.
+            return {"kind": "action", "action": plan["action"],
+                    "requires_client_execution": True}
         return self.executor(plan)

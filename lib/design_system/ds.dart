@@ -9,15 +9,15 @@ import '../localization/art_strings.dart';
 class DS {
   static bool get light => GlassCfg.current.light;
 
-  static Color get bg => light ? const Color(0xFFF2F3F7) : const Color(0xFF000000);
+  static Color get bg => light ? const Color(0xFFEDEFF4) : const Color(0xFF000000);
   static Color get bg2 => light ? const Color(0xFFFFFFFF) : const Color(0xFF0A0A0C);
-  static Color get charcoal => light ? const Color(0xFFE7E9EF) : const Color(0xFF16161A);
-  static Color get fg => light ? const Color(0xFF0B0B0F) : const Color(0xFFF7F7FA);
-  static Color get fg2 => light ? const Color(0xFF5B5F6B) : const Color(0xFF9A9AA5);
-  static Color get fg3 => light ? const Color(0xFF8C909B) : const Color(0xFF6B6B76);
-  static Color get line => light ? const Color(0x14000000) : const Color(0x1FFFFFFF);
-  static Color get glassTop => light ? const Color(0xF2FFFFFF) : const Color(0x14FFFFFF);
-  static Color get glassBottom => light ? const Color(0xE8F6F7FA) : const Color(0x0AFFFFFF);
+  static Color get charcoal => light ? const Color(0xFFE2E5EC) : const Color(0xFF16161A);
+  static Color get fg => light ? const Color(0xFF0A0A0C) : const Color(0xFFF7F7FA);
+  static Color get fg2 => light ? const Color(0xFF4A505C) : const Color(0xFF9A9AA5);
+  static Color get fg3 => light ? const Color(0xFF6E7480) : const Color(0xFF6B6B76);
+  static Color get line => light ? const Color(0x1F000000) : const Color(0x24FFFFFF);
+  static Color get glassTop => light ? const Color(0xFFFFFFFF) : const Color(0x14FFFFFF);
+  static Color get glassBottom => light ? const Color(0xFFFAFBFD) : const Color(0x0AFFFFFF);
   static Color get accent => light ? const Color(0xFF111114) : const Color(0xFFFFFFFF);
   static Color get ok => light ? const Color(0xFF0F8A5F) : const Color(0xFF35D49A);
   static Color get warn => light ? const Color(0xFFB47200) : const Color(0xFFFFB84D);
@@ -29,16 +29,17 @@ class DS {
   static const double gap = 14;
 
   /// Frosted glass surface. `blur` can be disabled for long lists (perf).
-  static BoxDecoration glass({double radius = rLg, bool light = false, double alpha = 1}) => BoxDecoration(
+  /// Frosted surface. In Light mode it is nearly opaque so text can never be
+  /// washed out by whatever sits behind it; in Dark mode it stays translucent.
+  static BoxDecoration glass({double radius = rLg, double alpha = 1}) => BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: DS.light ? const Color(0x1A000000) : const Color(0x1FFFFFFF), width: 0.8),
+        border: Border.all(color: DS.light ? const Color(0x1A000000) : const Color(0x1CFFFFFF), width: 0.9),
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            (DS.light ? Colors.white : Colors.white).withValues(alpha: (DS.light ? 0.94 : 0.075) * alpha),
-            (DS.light ? const Color(0xFFF4F5F9) : const Color(0xFF0C0C10)).withValues(alpha: (DS.light ? 0.85 : 0.55) * alpha),
-          ],
+          colors: light
+              ? [const Color(0xFFFFFFFF).withValues(alpha: alpha), const Color(0xFFFAFBFD).withValues(alpha: alpha)]
+              : [Colors.white.withValues(alpha: 0.075 * alpha), const Color(0xFF0C0C10).withValues(alpha: 0.55 * alpha)],
         ),
       );
 
@@ -103,7 +104,7 @@ class GlassCard extends StatelessWidget {
     this.radius = DS.rLg,
     this.tint,
     this.onTap,
-    this.blur = true,
+    this.blur = false,
   });
 
   @override
@@ -118,8 +119,16 @@ class GlassCard extends StatelessWidget {
     );
     final box = DecoratedBox(
       decoration: BoxDecoration(borderRadius: BorderRadius.circular(radius), boxShadow: DS.softShadow),
+      // Blur is opt-in only: a full-screen stack of BackdropFilters produces the
+      // white haze seen on real Android devices, so cards stay flat by default.
       child: blur
-          ? BackdropFilter(filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18), child: content)
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(radius),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                child: content,
+              ),
+            )
           : content,
     );
     if (onTap == null) return box;
@@ -411,3 +420,155 @@ class ArtEmpty extends StatelessWidget {
 
 /// Trilingual label helper kept here so widgets import a single file.
 String dsT(String key) => A.t(key);
+
+
+/// Art's visual states. Every state is driven by real system meaning, never random.
+enum ArtMood { idle, listening, thinking, speaking, working, happy, concerned }
+
+/// Large portrait with a breathing state animation. One controller, cheap paint.
+class ArtPortrait extends StatefulWidget {
+  final ArtMood mood;
+  final double size;
+  final String? caption;
+  const ArtPortrait({super.key, required this.mood, this.size = 62, this.caption});
+
+  @override
+  State<ArtPortrait> createState() => _ArtPortraitState();
+}
+
+class _ArtPortraitState extends State<ArtPortrait> with SingleTickerProviderStateMixin {
+  late final AnimationController _c =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 2600))..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  Color get _glow {
+    switch (widget.mood) {
+      case ArtMood.happy:
+        return DS.ok;
+      case ArtMood.concerned:
+        return DS.err;
+      case ArtMood.working:
+        return DS.warn;
+      case ArtMood.thinking:
+      case ArtMood.listening:
+        return DS.light ? const Color(0xFF3B4A63) : const Color(0xFF8FB4FF);
+      case ArtMood.speaking:
+      case ArtMood.idle:
+        return DS.fg;
+    }
+  }
+
+  String? get _defaultCaption {
+    switch (widget.mood) {
+      case ArtMood.thinking:
+        return A.t('thinking');
+      case ArtMood.working:
+        return A.t('working');
+      case ArtMood.listening:
+        return A.t('listening');
+      case ArtMood.happy:
+        return A.t('done_ok');
+      case ArtMood.concerned:
+        return A.t('need_help');
+      case ArtMood.speaking:
+        return A.t('speaking');
+      case ArtMood.idle:
+        return A.t('idle_ready');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.size;
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, _) {
+        final t = _c.value;
+        final pulse = widget.mood == ArtMood.idle ? 0.0 : 0.5 + 0.5 * t;
+        final scale = 1 + (widget.mood == ArtMood.thinking ? 0.012 : 0.006) * t;
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Transform.scale(
+              scale: scale,
+              child: Container(
+                width: s,
+                height: s,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: _glow.withValues(alpha: 0.35 + 0.45 * pulse), width: 1.4),
+                  boxShadow: [
+                    BoxShadow(
+                      color: _glow.withValues(alpha: 0.10 + 0.22 * pulse),
+                      blurRadius: 14 + 8 * pulse,
+                      spreadRadius: ifNegative(1),
+                    ),
+                  ],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Image.asset(
+                  'assets/art/art_portrait.png',
+                  fit: BoxFit.cover,
+                  alignment: const Alignment(0, -0.52),
+                  gaplessPlayback: true,
+                  errorBuilder: (_, __, ___) => Container(
+                    color: DS.charcoal,
+                    child: Center(
+                      child: Text('A', style: TextStyle(color: DS.fg, fontSize: s * 0.42, fontWeight: FontWeight.w800)),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if ((widget.caption ?? _defaultCaption) != null)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      widget.caption ?? _defaultCaption ?? '',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _glow),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(A.t('local_engine'), style: DS.caption),
+                  ],
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  double ifNegative(double v) => v < 0 ? 0 : v;
+}
+
+/// Fade + rise entrance used by chat bubbles and list items.
+class ArtEnter extends StatelessWidget {
+  final Widget child;
+  final bool animate;
+  final int index;
+  const ArtEnter({super.key, required this.child, this.animate = true, this.index = 0});
+
+  @override
+  Widget build(BuildContext context) {
+    if (!animate) return child;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+      builder: (context, v, ch) => Opacity(
+        opacity: v,
+        child: Transform.translate(offset: Offset(0, 10 * (1 - v)), child: ch),
+      ),
+      child: child,
+    );
+  }
+}
