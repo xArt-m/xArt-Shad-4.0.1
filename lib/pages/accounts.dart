@@ -47,7 +47,7 @@ class _AccountsPageState extends State<AccountsPage> {
         }(),
         builder: (context, snap) {
           if (snap.connectionState != ConnectionState.done) {
-            return const Padding(padding: EdgeInsets.all(30), child: Center(child: CircularProgressIndicator(color: C.cyan)));
+            return Padding(padding: EdgeInsets.all(30), child: Center(child: CircularProgressIndicator(color: C.cyan)));
           }
           if (snap.hasError) return ErrorBox(snap.error.toString());
           final p = (snap.data!['p'] as Map).cast<String, dynamic>();
@@ -55,7 +55,7 @@ class _AccountsPageState extends State<AccountsPage> {
           Widget row(String k, String v) => Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Row(children: [
-                  SizedBox(width: 110, child: Text(k, style: const TextStyle(color: C.text2))),
+                  SizedBox(width: 110, child: Text(k, style: TextStyle(color: C.text2))),
                   Expanded(child: Directionality(textDirection: TextDirection.ltr, child: Text(v.isEmpty ? '—' : v, textAlign: TextAlign.start))),
                 ]),
               );
@@ -65,14 +65,14 @@ class _AccountsPageState extends State<AccountsPage> {
             row('Phone', (p['phone'] ?? '').toString()),
             row('GUID', (p['guid'] ?? '').toString()),
             SectionTitle('sessions'.tr),
-            if (s.isEmpty) Text('—', style: const TextStyle(color: C.text2)),
+            if (s.isEmpty) Text('—', style: TextStyle(color: C.text2)),
             for (final x in s.take(12))
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: GlassLite(
                   child: Directionality(
                     textDirection: TextDirection.ltr,
-                    child: Text(_sessionLine(x), style: const TextStyle(fontSize: 12.5, color: C.text2)),
+                    child: Text(_sessionLine(x), style: TextStyle(fontSize: 12.5, color: C.text2)),
                   ),
                 ),
               ),
@@ -103,11 +103,11 @@ class _AccountsPageState extends State<AccountsPage> {
         builder: (ctx, setS) => Directionality(
           textDirection: L10n.rtl ? TextDirection.rtl : TextDirection.ltr,
           child: AlertDialog(
-            backgroundColor: const Color(0xF0141D2F),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: BorderSide(color: Colors.white.o(0.18))),
+            backgroundColor: C.dialog,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: BorderSide(color: C.fg.o(0.18))),
             title: Text('logout_title'.tr),
             content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('logout_body'.trf([acc]), style: const TextStyle(color: C.text2, height: 1.5)),
+              Text('logout_body'.trf([acc]), style: TextStyle(color: C.text2, height: 1.5)),
               const SizedBox(height: 8),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
@@ -119,7 +119,7 @@ class _AccountsPageState extends State<AccountsPage> {
             ]),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('cancel'.tr)),
-              TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text('logout'.tr, style: const TextStyle(color: C.err, fontWeight: FontWeight.w800))),
+              TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text('logout'.tr, style: TextStyle(color: C.err, fontWeight: FontWeight.w800))),
             ],
           ),
         ),
@@ -157,9 +157,9 @@ class _AccountsPageState extends State<AccountsPage> {
             Glass(
               child: Column(children: [
                 const SizedBox(height: 8),
-                const Icon(Icons.person_add_alt_1_rounded, size: 44, color: C.cyan),
+                Icon(Icons.person_add_alt_1_rounded, size: 44, color: C.cyan),
                 const SizedBox(height: 12),
-                Text('no_accounts_yet'.tr, textAlign: TextAlign.center, style: const TextStyle(color: C.text2, height: 1.5)),
+                Text('no_accounts_yet'.tr, textAlign: TextAlign.center, style: TextStyle(color: C.text2, height: 1.5)),
                 const SizedBox(height: 16),
                 GradientButton(label: 'add_account'.tr, icon: Icons.add_rounded, onPressed: _addAccount),
               ]),
@@ -187,11 +187,11 @@ class _AccountsPageState extends State<AccountsPage> {
               Directionality(
                 textDirection: TextDirection.ltr,
                 child: Text('$acc${(a['username'] ?? '').toString().isEmpty ? '' : '  •  @${a['username']}'}${(a['phone_mask'] ?? '').toString().isEmpty ? '' : '  •  ${a['phone_mask']}'}',
-                    style: const TextStyle(color: C.text2, fontSize: 12.5)),
+                    style: TextStyle(color: C.text2, fontSize: 12.5)),
               ),
             ]),
           ),
-          if (busy) const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.2, color: C.cyan)),
+          if (busy) SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.2, color: C.cyan)),
         ]),
         const SizedBox(height: 10),
         Wrap(spacing: 8, runSpacing: 6, children: [
@@ -442,9 +442,9 @@ class _LoginPageState extends State<LoginPage> {
               const SizedBox(height: 14),
               GlassLite(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('library_info'.tr, style: const TextStyle(color: C.cyan, fontWeight: FontWeight.w700, fontSize: 12.5)),
+                  Text('library_info'.tr, style: TextStyle(color: C.cyan, fontWeight: FontWeight.w700, fontSize: 12.5)),
                   const SizedBox(height: 6),
-                  for (final l in info) Padding(padding: const EdgeInsets.only(bottom: 3), child: Text(l, style: const TextStyle(color: C.text2, fontSize: 12.5))),
+                  for (final l in info) Padding(padding: EdgeInsets.only(bottom: 3), child: Text(l, style: TextStyle(color: C.text2, fontSize: 12.5))),
                 ]),
               ),
             ],
@@ -482,16 +482,16 @@ class _LoginPageState extends State<LoginPage> {
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 26),
           child: Column(children: [
-            const CircularProgressIndicator(color: C.cyan),
+            CircularProgressIndicator(color: C.cyan),
             const SizedBox(height: 18),
-            Text('login_wait'.tr, style: const TextStyle(color: C.text2)),
+            Text('login_wait'.tr, style: TextStyle(color: C.text2)),
           ]),
         );
       case _Step.code:
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text('code_label'.tr, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           const SizedBox(height: 6),
-          Text('code_help'.tr, style: const TextStyle(color: C.text2, fontSize: 13, height: 1.5)),
+          Text('code_help'.tr, style: TextStyle(color: C.text2, fontSize: 13, height: 1.5)),
           const SizedBox(height: 14),
           TextField(
             controller: _code,
@@ -512,13 +512,13 @@ class _LoginPageState extends State<LoginPage> {
               label: Text(left == 0 ? 'resend'.tr : 'resend_in'.trf([left])),
             ),
           ),
-          Text('resend_note'.tr, textAlign: TextAlign.center, style: const TextStyle(color: C.text2, fontSize: 11.5)),
+          Text('resend_note'.tr, textAlign: TextAlign.center, style: TextStyle(color: C.text2, fontSize: 11.5)),
         ]);
       case _Step.pass:
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text('pass_label'.tr, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           const SizedBox(height: 6),
-          Text('pass_help'.tr, style: const TextStyle(color: C.text2, fontSize: 13)),
+          Text('pass_help'.tr, style: TextStyle(color: C.text2, fontSize: 13)),
           const SizedBox(height: 14),
           TextField(
             controller: _pass,
@@ -550,16 +550,16 @@ class _LoginPageState extends State<LoginPage> {
       case _Step.error:
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
-            const Icon(Icons.error_outline_rounded, color: C.err, size: 26),
+            Icon(Icons.error_outline_rounded, color: C.err, size: 26),
             const SizedBox(width: 10),
             Text('login_fail'.tr, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           ]),
           const SizedBox(height: 10),
-          Text(error, style: const TextStyle(color: C.text2, height: 1.5)),
+          Text(error, style: TextStyle(color: C.text2, height: 1.5)),
           const SizedBox(height: 16),
           GradientButton(label: 'try_again'.tr, icon: Icons.refresh_rounded, onPressed: () => setState(() => step = _Step.form)),
           const SizedBox(height: 10),
-          Text('support_hint'.tr, textAlign: TextAlign.center, style: const TextStyle(color: C.text2, fontSize: 12)),
+          Text('support_hint'.tr, textAlign: TextAlign.center, style: TextStyle(color: C.text2, fontSize: 12)),
           const SizedBox(height: 6),
           const Center(child: SupportButton()),
         ]);

@@ -25,12 +25,12 @@ Future<bool> confirmDialog(BuildContext context, String title, String body,
     builder: (ctx) => Directionality(
       textDirection: L10n.rtl ? TextDirection.rtl : TextDirection.ltr,
       child: AlertDialog(
-        backgroundColor: const Color(0xF0141D2F),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: BorderSide(color: Colors.white.o(0.18))),
+        backgroundColor: C.dialog,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: BorderSide(color: C.fg.o(0.18))),
         title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
         content: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(body, style: const TextStyle(color: C.text2, height: 1.5)),
+            Text(body, style: TextStyle(color: C.text2, height: 1.5)),
             if (extra != null) ...[const SizedBox(height: 12), extra],
           ]),
         ),
@@ -61,11 +61,11 @@ Future<void> showGlassSheet(BuildContext context, {required String title, requir
             constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.88),
             padding: EdgeInsets.fromLTRB(20, 14, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
             decoration: BoxDecoration(
-              color: const Color(0xCC0E1626),
-              border: Border(top: BorderSide(color: Colors.white.o(0.25))),
+              color: C.sheet,
+              border: Border(top: BorderSide(color: C.fg.o(0.25))),
             ),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Center(child: Container(width: 44, height: 4, decoration: BoxDecoration(color: Colors.white.o(0.3), borderRadius: BorderRadius.circular(4)))),
+              Center(child: Container(width: 44, height: 4, decoration: BoxDecoration(color: C.fg.o(0.3), borderRadius: BorderRadius.circular(4)))),
               const SizedBox(height: 14),
               Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
               const SizedBox(height: 12),
@@ -91,8 +91,8 @@ class Avatar extends StatelessWidget {
       width: size,
       height: size,
       alignment: Alignment.center,
-      decoration: BoxDecoration(shape: BoxShape.circle, gradient: const LinearGradient(colors: [C.blue, C.purple])),
-      child: Text(initials, style: TextStyle(fontSize: size * 0.42, fontWeight: FontWeight.w800, color: Colors.white)),
+      decoration: BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [C.blue, C.purple])),
+      child: Text(initials, style: TextStyle(fontSize: size * 0.42, fontWeight: FontWeight.w800, color: C.onAccent)),
     );
     if (data.isEmpty) return fallback;
     try {
@@ -113,23 +113,26 @@ class StatTile extends StatelessWidget {
   final IconData icon;
   final String label;
   final String value;
-  final Color color;
-  const StatTile({super.key, required this.icon, required this.label, required this.value, this.color = C.cyan});
+  final Color? color;
+  const StatTile({super.key, required this.icon, required this.label, required this.value, this.color});
   @override
-  Widget build(BuildContext context) => Glass(
+  Widget build(BuildContext context) {
+    final c = color ?? C.cyan;
+    return Glass(
         padding: const EdgeInsets.all(14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           Container(
             padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(color: color.o(0.16), borderRadius: BorderRadius.circular(12)),
-            child: Icon(icon, size: 20, color: color),
+            decoration: BoxDecoration(color: c.o(0.16), borderRadius: BorderRadius.circular(12)),
+            child: Icon(icon, size: 20, color: c),
           ),
           const SizedBox(height: 12),
           FittedBox(fit: BoxFit.scaleDown, alignment: AlignmentDirectional.centerStart, child: Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900))),
           const SizedBox(height: 2),
-          Text(label, style: const TextStyle(color: C.text2, fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis),
+          Text(label, style: TextStyle(color: C.text2, fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis),
         ]),
       );
+  }
 }
 
 /// Glass segmented tabs used INSIDE a page (not app navigation).
@@ -142,9 +145,9 @@ class SegTabs extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.all(4),
         decoration: BoxDecoration(
-          color: Colors.white.o(0.07),
+          color: C.fg.o(0.07),
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: Colors.white.o(0.14)),
+          border: Border.all(color: C.fg.o(0.14)),
         ),
         child: Row(children: [
           for (var i = 0; i < labels.length; i++)
@@ -158,10 +161,10 @@ class SegTabs extends StatelessWidget {
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(14),
-                    gradient: i == index ? const LinearGradient(colors: [C.blue, C.purple]) : null,
+                    gradient: i == index ? LinearGradient(colors: [C.blue, C.purple]) : null,
                   ),
                   child: Text(labels[i],
-                      style: TextStyle(fontSize: 13, fontWeight: i == index ? FontWeight.w800 : FontWeight.w500, color: i == index ? Colors.white : C.text2)),
+                      style: TextStyle(fontSize: 13, fontWeight: i == index ? FontWeight.w800 : FontWeight.w500, color: i == index ? C.onAccent : C.text2)),
                 ),
               ),
             ),
@@ -182,8 +185,8 @@ class ChipX extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(30),
-            color: selected ? C.cyan.o(0.18) : Colors.white.o(0.06),
-            border: Border.all(color: selected ? C.cyan : Colors.white.o(0.16)),
+            color: selected ? C.cyan.o(0.18) : C.fg.o(0.06),
+            border: Border.all(color: selected ? C.cyan : C.fg.o(0.16)),
           ),
           child: Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: selected ? C.cyan : C.text2)),
         ),
@@ -199,7 +202,7 @@ class ErrorBox extends StatelessWidget {
         tint: C.err,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            const Icon(Icons.error_outline, color: C.err),
+            Icon(Icons.error_outline, color: C.err),
             const SizedBox(width: 10),
             Expanded(child: Text(text, style: const TextStyle(height: 1.4))),
             if (onRetry != null) TextButton(onPressed: onRetry, child: Text('retry'.tr)),
@@ -207,7 +210,7 @@ class ErrorBox extends StatelessWidget {
           const SizedBox(height: 8),
           GestureDetector(
             onTap: openSupport,
-            child: Text('support_hint'.tr, style: const TextStyle(color: C.cyan, fontSize: 12, decoration: TextDecoration.underline)),
+            child: Text('support_hint'.tr, style: TextStyle(color: C.cyan, fontSize: 12, decoration: TextDecoration.underline)),
           ),
         ]),
       );

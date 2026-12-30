@@ -54,7 +54,7 @@ class _ReportsPageState extends State<ReportsPage> {
               const SizedBox(height: 10),
               if (err.isNotEmpty) ErrorBox(err, onRetry: _load),
               const Align(alignment: AlignmentDirectional.centerEnd, child: SupportButton()),
-              if (d == null && err.isEmpty) const Center(child: CircularProgressIndicator(color: C.cyan)),
+              if (d == null && err.isEmpty) Center(child: CircularProgressIndicator(color: C.cyan)),
               if (d != null) ...[
                 GridView.count(
                   crossAxisCount: 3,
@@ -76,16 +76,16 @@ class _ReportsPageState extends State<ReportsPage> {
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text('${p['account']}', style: const TextStyle(fontWeight: FontWeight.w800)),
                         const SizedBox(height: 4),
-                        Text('${'ok_count'.tr}: ${p['ok']}  •  ${'fail_count'.tr}: ${p['fail']}  •  ${'campaigns'.tr}: ${p['campaigns']}', style: const TextStyle(color: C.text2, fontSize: 12.5)),
+                        Text('${'ok_count'.tr}: ${p['ok']}  •  ${'fail_count'.tr}: ${p['fail']}  •  ${'campaigns'.tr}: ${p['campaigns']}', style: TextStyle(color: C.text2, fontSize: 12.5)),
                         for (final c in (camps[p['account']] ?? []))
                           ListTile(
                             dense: true,
                             contentPadding: EdgeInsets.zero,
                             title: Text('${c['preview']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
-                            subtitle: Text('sent_to'.trf([c['count']]), style: const TextStyle(fontSize: 11.5, color: C.text2)),
+                            subtitle: Text('sent_to'.trf([c['count']]), style: TextStyle(fontSize: 11.5, color: C.text2)),
                             trailing: IconButton(
                               tooltip: 'delete_list'.tr,
-                              icon: const Icon(Icons.delete_outline_rounded, color: C.err),
+                              icon: Icon(Icons.delete_outline_rounded, color: C.err),
                               onPressed: () async {
                                 if (await confirmDialog(context, 'delete_list'.tr, 'delete_list_body'.tr, color: C.err)) {
                                   await Bridge.call('campaigns', {'account': p['account'], 'op': 'delete_sent', 'hash': c['hash']});
@@ -98,13 +98,13 @@ class _ReportsPageState extends State<ReportsPage> {
                     ),
                   ),
                 SectionTitle('errors'.tr),
-                if ((d['errors'] as List).isEmpty) Glass(child: Text('—', style: const TextStyle(color: C.text2))),
+                if ((d['errors'] as List).isEmpty) Glass(child: Text('—', style: TextStyle(color: C.text2))),
                 for (final e in (d['errors'] as List).take(10))
                   Padding(
                     padding: const EdgeInsets.only(bottom: 6),
                     child: GlassLite(
                       border: C.err.o(0.4),
-                      child: Directionality(textDirection: TextDirection.ltr, child: Text('${e['t']}  ${e['acc']}  ${e['kind']}\n${e['err']}', style: const TextStyle(fontSize: 12, color: C.text2))),
+                      child: Directionality(textDirection: TextDirection.ltr, child: Text('${e['t']}  ${e['acc']}  ${e['kind']}\n${e['err']}', style: TextStyle(fontSize: 12, color: C.text2))),
                     ),
                   ),
                 SectionTitle('history'.tr, trailing: TextButton(
@@ -115,11 +115,11 @@ class _ReportsPageState extends State<ReportsPage> {
                       app.loadRecent();
                     }
                   },
-                  child: Text('clear_history'.tr, style: const TextStyle(color: C.err)),
+                  child: Text('clear_history'.tr, style: TextStyle(color: C.err)),
                 )),
-                if ((d['history'] as List).isEmpty) Glass(child: Text('no_history'.tr, style: const TextStyle(color: C.text2))),
+                if ((d['history'] as List).isEmpty) Glass(child: Text('no_history'.tr, style: TextStyle(color: C.text2))),
                 for (final h in (d['history'] as List).take(40))
-                  Padding(padding: const EdgeInsets.only(bottom: 6), child: GlassLite(child: Directionality(textDirection: TextDirection.ltr, child: Text('$h', style: const TextStyle(fontSize: 12, color: C.text2))))),
+                  Padding(padding: EdgeInsets.only(bottom: 6), child: GlassLite(child: Directionality(textDirection: TextDirection.ltr, child: Text('$h', style: TextStyle(fontSize: 12, color: C.text2))))),
                 const SizedBox(height: 30),
               ],
             ]),

@@ -29,7 +29,7 @@ jobs:
           cache: true
 
       - name: Python layer self-test (fake darkob)
-        run: python tests/test_bridge.py
+        run: python tests/test_bridge.py && python tests/test_art.py
 
       - name: Inspect darkob requirements (info only)
         continue-on-error: true
@@ -71,6 +71,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: xArt-Shad-4.1.1
+          name: xArt-Shad-5.0.0
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error

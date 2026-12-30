@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
+import '../core/art_state.dart';
 import '../core/bridge.dart';
 import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
 import '../widgets/common.dart';
+import 'onboarding.dart';
 import 'reports.dart';
 
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key});
+  final ValueChanged<int>? onGo;
+  const SettingsPage({super.key, this.onGo});
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
@@ -45,7 +48,7 @@ class _SettingsPageState extends State<SettingsPage> {
       Expanded(child: Text(label, style: const TextStyle(fontSize: 13.5))),
       IconButton(onPressed: v > 0 ? () => _set(k, v - 1) : null, icon: const Icon(Icons.remove_circle_outline)),
       SizedBox(width: 34, child: Text('$v', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w800))),
-      IconButton(onPressed: () => _set(k, v + 1), icon: const Icon(Icons.add_circle_outline, color: C.cyan)),
+      IconButton(onPressed: () => _set(k, v + 1), icon: Icon(Icons.add_circle_outline, color: C.cyan)),
     ]);
   }
 
@@ -75,6 +78,42 @@ class _SettingsPageState extends State<SettingsPage> {
     } catch (e) {
       if (mounted) showMsg(context, e.toString(), error: true);
     }
+  }
+
+  Future<void> _viewMemory() async {
+    Map<String, dynamic> mem = {};
+    try {
+      final d = await Bridge.map('art_memory', {'op': 'get'});
+      mem = (d['memory'] as Map?)?.cast<String, dynamic>() ?? {};
+    } catch (_) {}
+    if (!mounted) return;
+    final lines = <String>[];
+    final dn = (mem['display_name'] ?? app.displayName).toString();
+    if (dn.isNotEmpty) lines.add('${'art_f_label'.tr}: $dn');
+    final lg = (mem['lang'] ?? app.lang).toString();
+    if (lg.isNotEmpty) lines.add('${'language'.tr}: $lg');
+    final la = (mem['last_account'] ?? '').toString();
+    if (la.isNotEmpty) lines.add('${'art_f_account'.tr}: $la');
+    final labels = (mem['labels'] as Map?)?.cast<String, dynamic>() ?? {};
+    labels.forEach((k, v) => lines.add('$k: $v'));
+    await showGlassSheet(
+      context,
+      title: 'art_memory_title'.tr,
+      child: lines.isEmpty
+          ? Text('art_memory_empty'.tr, style: TextStyle(color: C.text2))
+          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              for (final l in lines) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(l)),
+            ]),
+    );
+  }
+
+  Future<void> _clearArt() async {
+    if (!await confirmDialog(context, 'art_memory_clear'.tr, '', color: C.err)) return;
+    try {
+      await Bridge.call('art_memory', {'op': 'clear'});
+    } catch (_) {}
+    await art.clearAll();
+    if (mounted) showMsg(context, 'saved_ok'.tr);
   }
 
   Future<void> _runDiag() async {
@@ -115,16 +154,41 @@ class _SettingsPageState extends State<SettingsPage> {
                 value: app.notifications,
                 onChanged: app.setNotifications,
                 title: Text('notif'.tr),
-                subtitle: Text('notif_sub'.tr, style: const TextStyle(color: C.text2, fontSize: 12)),
+                subtitle: Text('notif_sub'.tr, style: TextStyle(color: C.text2, fontSize: 12)),
                 activeColor: C.cyan,
               ),
-              ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.dark_mode_rounded, color: C.purple), title: Text('dark'.tr), trailing: const Icon(Icons.check_circle, color: C.ok)),
+              const SizedBox(height: 4),
+              Text('appearance'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 10),
+              Wrap(spacing: 8, children: [
+                ChipX(label: '🌙 ${'theme_dark'.tr}', selected: app.themeMode == 'dark', onTap: () => app.setTheme('dark')),
+                ChipX(label: '☀ ${'theme_light'.tr}', selected: app.themeMode == 'light', onTap: () => app.setTheme('light')),
+              ]),
+            ]),
+          ),
+          SectionTitle('ai_settings'.tr),
+          Glass(
+            child: Column(children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: app.artMemory,
+                onChanged: app.setArtMemory,
+                title: Text('art_memory_on'.tr),
+                subtitle: Text('art_memory_on_sub'.tr, style: TextStyle(color: C.text2, fontSize: 12)),
+                activeColor: C.cyan,
+              ),
+              _nav(Icons.psychology_rounded, 'art_memory_view'.tr, _viewMemory),
+              _nav(Icons.auto_awesome_rounded, 'nav_ai'.tr, () => widget.onGo?.call(2)),
+              _nav(Icons.manage_accounts_rounded, 'nav_accounts'.tr, () => widget.onGo?.call(1)),
+              _nav(Icons.replay_circle_filled_rounded, 'art_replay'.tr, () => app.replayIntro()),
+              _nav(Icons.description_rounded, 'terms_title'.tr, () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TermsPage()))),
+              _nav(Icons.delete_sweep_rounded, 'art_memory_clear'.tr, _clearArt),
             ]),
           ),
           SectionTitle('send_settings'.tr),
           Glass(
             child: s.isEmpty
-                ? const Center(child: CircularProgressIndicator(color: C.cyan))
+                ? Center(child: CircularProgressIndicator(color: C.cyan))
                 : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('profile'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),
                     const SizedBox(height: 8),
@@ -165,29 +229,29 @@ class _SettingsPageState extends State<SettingsPage> {
               _nav(Icons.block_rounded, 'exclude'.tr, () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ExcludePage()))),
               _nav(Icons.backup_rounded, 'backup'.tr, _backup),
               _nav(Icons.settings_backup_restore_rounded, 'restore'.tr, _restore),
-              Padding(padding: const EdgeInsets.fromLTRB(4, 4, 4, 0), child: Text('backup_note'.tr, style: const TextStyle(color: C.text2, fontSize: 11.5))),
+              Padding(padding: EdgeInsets.fromLTRB(4, 4, 4, 0), child: Text('backup_note'.tr, style: TextStyle(color: C.text2, fontSize: 11.5))),
             ]),
           ),
           SectionTitle('diag'.tr),
           Glass(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               GlassButton(label: 'run_diag'.tr, icon: Icons.network_check_rounded, onPressed: diagBusy ? null : _runDiag),
-              if (diagBusy) const Padding(padding: EdgeInsets.only(top: 12), child: LinearProgressIndicator(color: C.cyan)),
+              if (diagBusy) Padding(padding: EdgeInsets.only(top: 12), child: LinearProgressIndicator(color: C.cyan)),
               if (diag != null) ...[
                 const SizedBox(height: 12),
                 Directionality(
                   textDirection: TextDirection.ltr,
-                  child: Text(diag!.entries.map((e) => '${e.key}: ${e.value}').join('\n'), style: const TextStyle(fontSize: 12, color: C.text2, height: 1.6)),
+                  child: Text(diag!.entries.map((e) => '${e.key}: ${e.value}').join('\n'), style: TextStyle(fontSize: 12, color: C.text2, height: 1.6)),
                 ),
               ],
             ]),
           ),
           const SizedBox(height: 10),
-          Center(child: Text('support_hint'.tr, style: const TextStyle(color: C.text2, fontSize: 12))),
+          Center(child: Text('support_hint'.tr, style: TextStyle(color: C.text2, fontSize: 12))),
           const SizedBox(height: 8),
           const Center(child: SupportButton()),
           SectionTitle('privacy'.tr),
-          Glass(child: Text('privacy_text'.tr, style: const TextStyle(color: C.text2, height: 1.6, fontSize: 13))),
+          Glass(child: Text('privacy_text'.tr, style: TextStyle(color: C.text2, height: 1.6, fontSize: 13))),
           SectionTitle('about'.tr),
           Glass(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -195,12 +259,12 @@ class _SettingsPageState extends State<SettingsPage> {
                 ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.asset('assets/icon/logo.png', width: 52, height: 52)),
                 const SizedBox(width: 12),
                 const Expanded(child: Text('xArt Shad', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900))),
-                const Pill('4.1.1 (411)', color: C.cyan),
+                Pill('5.0.0 (500)', color: C.cyan),
               ]),
               const SizedBox(height: 12),
-              Text('about_text'.tr, style: const TextStyle(color: C.text2, height: 1.6, fontSize: 13)),
+              Text('about_text'.tr, style: TextStyle(color: C.text2, height: 1.6, fontSize: 13)),
               const SizedBox(height: 10),
-              Text('${'update_info'.tr}: ${'update_text'.tr}', style: const TextStyle(color: C.text2, height: 1.6, fontSize: 12.5)),
+              Text('${'update_info'.tr}: ${'update_text'.tr}', style: TextStyle(color: C.text2, height: 1.6, fontSize: 12.5)),
               const SizedBox(height: 12),
               const SupportButton(),
             ]),

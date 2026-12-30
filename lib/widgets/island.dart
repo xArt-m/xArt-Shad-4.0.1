@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../core/art_state.dart';
 import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
@@ -12,7 +13,8 @@ import 'common.dart';
 /// Opening one squeezes the other into a small bubble (liquid morph).
 class IslandBar extends StatefulWidget {
   final VoidCallback onAddAccount;
-  const IslandBar({super.key, required this.onAddAccount});
+  final VoidCallback? onOpenJobs;
+  const IslandBar({super.key, required this.onAddAccount, this.onOpenJobs});
   @override
   State<IslandBar> createState() => _IslandBarState();
 }
@@ -55,13 +57,14 @@ class _IslandBarState extends State<IslandBar> {
     final full = sw - 32 - 8 - 46;
     return TapRegion(
       onTapOutside: (_) => _close(),
-      child: ListenableBuilder(
-        listenable: app,
+      child: AnimatedBuilder(
+        animation: Listenable.merge([app, art]),
         builder: (context, _) {
           final accItems = app.accounts.length;
           final accH = 70.0 + 52.0 * (accItems.clamp(0, 4)) + 52.0;
+          final openH = app.jobRunning ? 182.0 : 122.0;
           return Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            _connIsland(open == 'conn' ? full : (open == 'acc' ? 46 : 112), open == 'conn' ? 122 : 34, open == 'acc'),
+            _connIsland(open == 'conn' ? full : (open == 'acc' ? 46 : 112), open == 'conn' ? openH : 34, open == 'acc'),
             const SizedBox(width: 8),
             _accIsland(open == 'acc' ? full : (open == 'conn' ? 46 : 128), open == 'acc' ? accH : 34, open == 'conn', accH),
           ]);
@@ -81,7 +84,7 @@ class _IslandBarState extends State<IslandBar> {
         width: w,
         height: h,
         decoration: BoxDecoration(
-          color: const Color(0xF4000000),
+          color: C.island,
           borderRadius: BorderRadius.circular(radius),
           boxShadow: [BoxShadow(color: accent.o(big ? 0.34 : 0.20), blurRadius: big ? 34 : 14, spreadRadius: -2)],
         ),
@@ -110,6 +113,15 @@ class _IslandBarState extends State<IslandBar> {
     final label = st == 'ok' ? 'isl_ok'.tr : (st == 'fail' ? 'isl_fail'.tr : 'isl_connecting'.tr);
     final isOpen = open == 'conn';
     final a = app.activeInfo;
+    // HyperIsland doubles as the app status centre: live job progress and Art state win the collapsed pill.
+    final job = app.job;
+    final running = job != null && (job['status'] == 'running' || job['status'] == 'stopping');
+    final jdone = running ? ((job!['processed'] ?? 0) as int) : 0;
+    final jtotal = running ? ((job!['total'] ?? 0) as int) : 0;
+    final jpct = jtotal == 0 ? 0 : (100 * jdone ~/ jtotal);
+    final artBusy = art.busy;
+    final shownLabel = running ? '${'isl_job'.tr} $jpct%' : (artBusy ? 'isl_art'.tr : label);
+    final shownCol = running ? C.cyan : (artBusy ? C.purple : col);
     final Widget content;
     if (isOpen) {
       content = Padding(
@@ -125,33 +137,50 @@ class _IslandBarState extends State<IslandBar> {
           const SizedBox(height: 10),
           ClipRRect(
             borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(value: st == 'check' ? null : 1, minHeight: 5, color: col, backgroundColor: Colors.white12),
+            child: LinearProgressIndicator(value: running ? (jtotal == 0 ? 0.0 : jdone / jtotal) : (st == 'check' ? null : 1), minHeight: 5, color: running ? C.cyan : col, backgroundColor: C.fg.o(0.12)),
           ),
           const SizedBox(height: 10),
           Directionality(
             textDirection: TextDirection.ltr,
-            child: Text('shgetdcmess.iranlms.ir${app.connDetail.isEmpty || st == 'check' ? '' : '  •  ${app.connDetail}'}', style: const TextStyle(color: C.text2, fontSize: 11.5), maxLines: 1, overflow: TextOverflow.ellipsis),
+            child: Text('shgetdcmess.iranlms.ir${app.connDetail.isEmpty || st == 'check' ? '' : '  •  ${app.connDetail}'}', style: TextStyle(color: C.text2, fontSize: 11.5), maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
-          if (a != null) Padding(padding: const EdgeInsets.only(top: 3), child: Text('${'active_account'.tr}: ${a['account']}', style: const TextStyle(color: C.text2, fontSize: 11.5), maxLines: 1)),
+          if (a != null) Padding(padding: EdgeInsets.only(top: 3), child: Text('${'active_account'.tr}: ${a['account']}', style: TextStyle(color: C.text2, fontSize: 11.5), maxLines: 1)),
+          if (running) ...[
+            const SizedBox(height: 10),
+            GestureDetector(
+              onTap: () {
+                _close();
+                widget.onOpenJobs?.call();
+              },
+              child: Row(children: [
+                Icon(Icons.sync_rounded, size: 16, color: C.cyan),
+                const SizedBox(width: 8),
+                Expanded(
+                    child: Text('${'sending'.tr}: $jdone/$jtotal  •  ${'sent_ok'.tr}: ${job!['ok']}  •  ${'sent_fail'.tr}: ${job!['fail']}',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                Icon(L10n.rtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded, size: 16, color: C.text2),
+              ]),
+            ),
+          ],
         ]),
       );
     } else if (mini) {
-      content = Center(key: const ValueKey('conn-mini'), child: _dot(col, st == 'check', 12));
+      content = Center(key: const ValueKey('conn-mini'), child: _dot(shownCol, st == 'check' && !running && !artBusy, 12));
     } else {
-      content = Row(key: const ValueKey('conn-c'), mainAxisAlignment: MainAxisAlignment.center, children: [
-        _dot(col, st == 'check', 11),
+      content = Row(key: ValueKey('conn-c-$shownLabel'), mainAxisAlignment: MainAxisAlignment.center, children: [
+        _dot(shownCol, st == 'check' && !running && !artBusy, 11),
         const SizedBox(width: 8),
-        Flexible(child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis)),
+        Flexible(child: Text(shownLabel, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis)),
       ]);
     }
     return _shell(
       w: w,
       h: h,
-      accent: col,
+      accent: shownCol,
       big: isOpen,
       onTap: _tapConn,
       innerW: w < 60 ? 46 : (isOpen ? w : 112),
-      innerH: isOpen ? 122 : 34,
+      innerH: isOpen ? (running ? 182 : 122) : 34,
       child: AnimatedSwitcher(duration: const Duration(milliseconds: 280), child: content),
     );
   }
@@ -170,10 +199,10 @@ class _IslandBarState extends State<IslandBar> {
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
-            const Icon(Icons.swap_horiz_rounded, size: 18, color: C.cyan),
+            Icon(Icons.swap_horiz_rounded, size: 18, color: C.cyan),
             const SizedBox(width: 8),
             Expanded(child: Text('isl_switch'.tr, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14))),
-            Text('${app.accounts.length}', style: const TextStyle(color: C.text2, fontSize: 12)),
+            Text('${app.accounts.length}', style: TextStyle(color: C.text2, fontSize: 12)),
           ]),
           const SizedBox(height: 8),
           Flexible(
@@ -189,14 +218,14 @@ class _IslandBarState extends State<IslandBar> {
     } else {
       content = Row(key: ValueKey('acc-c-$busy-$flash'), mainAxisAlignment: MainAxisAlignment.center, children: [
         if (busy)
-          const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: C.cyan))
+          SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: C.cyan))
         else if (flash)
-          const Icon(Icons.check_circle_rounded, size: 18, color: C.ok)
+          Icon(Icons.check_circle_rounded, size: 18, color: C.ok)
         else
           Avatar(name: label, size: 22),
         const SizedBox(width: 7),
         Flexible(child: Text(flash ? 'isl_switched'.tr : (busy ? 'isl_switching'.tr : label), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis)),
-        if (!busy && !flash) const Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: C.text2),
+        if (!busy && !flash) Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: C.text2),
       ]);
     }
     return _shell(
@@ -230,8 +259,8 @@ class _IslandBarState extends State<IslandBar> {
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
-            color: isAct ? C.blue.o(0.22) : Colors.white.o(0.06),
-            border: Border.all(color: isAct ? C.blue.o(0.7) : Colors.white.o(0.10)),
+            color: isAct ? C.blue.o(0.22) : C.fg.o(0.06),
+            border: Border.all(color: isAct ? C.blue.o(0.7) : C.fg.o(0.10)),
           ),
           child: Row(children: [
             Avatar(name: nm, size: 30),
@@ -241,16 +270,16 @@ class _IslandBarState extends State<IslandBar> {
                 Text(nm, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13), maxLines: 1, overflow: TextOverflow.ellipsis),
                 Directionality(
                   textDirection: TextDirection.ltr,
-                  child: Text('$acc${(x['phone_mask'] ?? '').toString().isEmpty ? '' : '  •  ${x['phone_mask']}'}', style: const TextStyle(color: C.text2, fontSize: 10.5), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  child: Text('$acc${(x['phone_mask'] ?? '').toString().isEmpty ? '' : '  •  ${x['phone_mask']}'}', style: TextStyle(color: C.text2, fontSize: 10.5), maxLines: 1, overflow: TextOverflow.ellipsis),
                 ),
               ]),
             ),
             if (sw)
-              const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: C.cyan))
+              SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: C.cyan))
             else if (isAct)
-              const Icon(Icons.check_circle_rounded, color: C.cyan, size: 20)
+              Icon(Icons.check_circle_rounded, color: C.cyan, size: 20)
             else if (x['connected'] == true)
-              const Icon(Icons.circle, color: C.ok, size: 9),
+              Icon(Icons.circle, color: C.ok, size: 9),
           ]),
         ),
       ),
@@ -267,9 +296,9 @@ class _IslandBarState extends State<IslandBar> {
           padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: Border.all(color: C.cyan.o(0.5), style: BorderStyle.solid), color: C.cyan.o(0.08)),
           child: Row(children: [
-            const Icon(Icons.add_rounded, color: C.cyan, size: 20),
+            Icon(Icons.add_rounded, color: C.cyan, size: 20),
             const SizedBox(width: 10),
-            Text('isl_add'.tr, style: const TextStyle(color: C.cyan, fontWeight: FontWeight.w700, fontSize: 13)),
+            Text('isl_add'.tr, style: TextStyle(color: C.cyan, fontWeight: FontWeight.w700, fontSize: 13)),
           ]),
         ),
       );

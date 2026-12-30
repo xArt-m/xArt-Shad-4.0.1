@@ -6,20 +6,26 @@ import 'core/i18n.dart';
 import 'core/state.dart';
 import 'core/theme.dart';
 import 'pages/accounts.dart';
+import 'pages/ai_chat.dart';
 import 'pages/contacts.dart';
 import 'pages/home.dart';
 import 'pages/messaging.dart';
+import 'pages/onboarding.dart';
 import 'pages/settings.dart';
 import 'widgets/island.dart';
 
-void main() {
-  WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
+void _systemBars(bool light) {
+  SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     systemNavigationBarColor: Colors.transparent,
-    statusBarIconBrightness: Brightness.light,
-    systemNavigationBarIconBrightness: Brightness.light,
+    statusBarIconBrightness: light ? Brightness.dark : Brightness.light,
+    systemNavigationBarIconBrightness: light ? Brightness.dark : Brightness.light,
   ));
+}
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  _systemBars(false);
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   app.boot();
   runApp(const XArtShadApp());
@@ -27,32 +33,106 @@ void main() {
 
 class XArtShadApp extends StatelessWidget {
   const XArtShadApp({super.key});
-  static final ThemeData _theme = buildTheme();
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<String>(
-      valueListenable: app.langN,
-      builder: (context, lang, _) {
-        final loc = Locale(lang);
+    return AnimatedBuilder(
+      animation: Listenable.merge([app.langN, app.themeN]),
+      builder: (context, _) {
+        _systemBars(C.light);
         return MaterialApp(
-          key: ValueKey('app-$lang'),
+          key: ValueKey('app-${app.lang}-${app.themeMode}'),
           title: 'xArt Shad',
           debugShowCheckedModeBanner: false,
-          theme: _theme,
-          locale: loc,
+          theme: buildTheme(),
+          locale: Locale(app.lang),
           supportedLocales: const [Locale('fa'), Locale('en'), Locale('ar')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           builder: (context, child) => Directionality(
             textDirection: L10n.rtl ? TextDirection.rtl : TextDirection.ltr,
             child: child ?? const SizedBox.shrink(),
           ),
-          home: const Shell(),
+          home: const RootGate(),
         );
       },
     );
   }
 }
 
+/// First launch (or replay from Settings): the cinematic Art intro.
+/// Returning users get a short splash and go straight to the app.
+class RootGate extends StatefulWidget {
+  const RootGate({super.key});
+  @override
+  State<RootGate> createState() => _RootGateState();
+}
+
+class _RootGateState extends State<RootGate> {
+  bool _onb = false;
+  int _gen = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    app.addListener(_chk);
+  }
+
+  @override
+  void dispose() {
+    app.removeListener(_chk);
+    super.dispose();
+  }
+
+  void _chk() {
+    if (app.booting) return;
+    final need = !app.onboarded || (app.replay && app.replayGen != _gen);
+    if (need && !_onb) {
+      _gen = app.replayGen;
+      setState(() => _onb = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (app.booting) return const Splash();
+    if (_onb) {
+      return OnboardingPage(
+        onDone: () {
+          setState(() => _onb = false);
+        },
+      );
+    }
+    return const Shell();
+  }
+}
+
+class Splash extends StatelessWidget {
+  const Splash({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: C.bg,
+      body: Center(
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0, end: 1),
+          duration: const Duration(milliseconds: 700),
+          curve: Curves.easeOutCubic,
+          builder: (context, v, child) => Opacity(opacity: v, child: Transform.translate(offset: Offset(0, 14 * (1 - v)), child: child)),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ClipRRect(borderRadius: BorderRadius.circular(24), child: Image.asset('assets/icon/logo.png', width: 88, height: 88)),
+            const SizedBox(height: 18),
+            const Text('xArt Shad', style: TextStyle(fontSize: 27, fontWeight: FontWeight.w900)),
+            const SizedBox(height: 6),
+            Text('welcome_sub'.tr, style: TextStyle(color: C.text2, fontSize: 13)),
+            const SizedBox(height: 22),
+            SizedBox(width: 130, child: LinearProgressIndicator(minHeight: 3, color: C.cyan, backgroundColor: C.fg.o(0.12))),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+// Tab indices: 0 home, 1 accounts, 2 AI (Art), 3 contacts, 4 messaging, 5 settings.
 class Shell extends StatefulWidget {
   const Shell({super.key});
   @override
@@ -92,9 +172,10 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
             child: IndexedStack(index: tab, children: [
               HomePage(onGo: go),
               const AccountsPage(),
+              const AiPage(),
               const ContactsPage(),
               const MessagingPage(),
-              const SettingsPage(),
+              SettingsPage(onGo: go),
             ]),
           ),
         ),
@@ -102,7 +183,7 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
           top: top > 14 ? top - 12 : 2,
           left: 0,
           right: 0,
-          child: Center(child: IslandBar(onAddAccount: () => go(1))),
+          child: Center(child: IslandBar(onAddAccount: () => go(1), onOpenJobs: () => go(4))),
         ),
       ]),
       bottomNavigationBar: GlassNavBar(index: tab, onTap: go),
@@ -110,7 +191,8 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
   }
 }
 
-/// Floating liquid-glass dock: 4 main destinations in a pill + Settings as its own round glass button.
+/// Floating glass dock: 5 destinations in a pill (AI in the raised centre
+/// with Art's portrait) + Settings as its own round glass button.
 class GlassNavBar extends StatelessWidget {
   final int index;
   final ValueChanged<int> onTap;
@@ -119,10 +201,11 @@ class GlassNavBar extends StatelessWidget {
   static const _icons = [
     [Icons.space_dashboard_outlined, Icons.space_dashboard_rounded],
     [Icons.manage_accounts_outlined, Icons.manage_accounts_rounded],
+    [Icons.auto_awesome_outlined, Icons.auto_awesome_rounded],
     [Icons.people_alt_outlined, Icons.people_alt_rounded],
     [Icons.forum_outlined, Icons.forum_rounded],
   ];
-  static const _keys = ['nav_home', 'nav_accounts', 'nav_contacts', 'nav_msg'];
+  static const _keys = ['nav_home', 'nav_accounts', 'nav_ai', 'nav_contacts', 'nav_msg'];
 
   BoxDecoration _glass(double radius, {bool active = false}) => BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
@@ -130,10 +213,10 @@ class GlassNavBar extends StatelessWidget {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: active
-              ? [C.blue.o(0.85), const Color(0xFF3A5BFF).o(0.75)]
-              : [Colors.white.o(0.14 + GlassCfg.fill * 0.3), Colors.white.o(0.02 + GlassCfg.fill * 0.15)],
+              ? [C.blue.o(0.90), C.cyan.o(0.80)]
+              : [C.fg.o(0.14 + GlassCfg.fill * 0.3), C.fg.o(0.02 + GlassCfg.fill * 0.15)],
         ),
-        boxShadow: active ? [BoxShadow(color: C.blue.o(0.55), blurRadius: 26, offset: const Offset(0, 6))] : null,
+        boxShadow: active ? [BoxShadow(color: C.blue.o(0.45), blurRadius: 26, offset: const Offset(0, 6))] : null,
       );
 
   Widget _shine(double radius) => Positioned(
@@ -143,17 +226,43 @@ class GlassNavBar extends StatelessWidget {
         height: 1.6,
         child: Container(
           decoration: BoxDecoration(
-            gradient: LinearGradient(colors: [Colors.white.o(0), Colors.white.o(0.85), Colors.white.o(0)]),
+            gradient: LinearGradient(colors: [C.fg.o(0), C.fg.o(0.85), C.fg.o(0)]),
           ),
         ),
       );
+
+  Widget _aiButton(bool active) => Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+        AnimatedScale(
+          duration: const Duration(milliseconds: 420),
+          curve: Curves.easeOutBack,
+          scale: active ? 1.12 : 1,
+          child: Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: active ? C.onAccent : C.fg.o(0.35), width: active ? 2.2 : 1.2),
+              boxShadow: active ? [BoxShadow(color: C.fg.o(0.35), blurRadius: 16)] : null,
+            ),
+            child: ClipOval(
+              child: Image.asset('assets/art/character.png', fit: BoxFit.cover, alignment: const Alignment(0, -0.55)),
+            ),
+          ),
+        ),
+        const SizedBox(height: 3),
+        AnimatedDefaultTextStyle(
+          duration: const Duration(milliseconds: 250),
+          style: TextStyle(fontSize: 10.5, fontWeight: active ? FontWeight.w800 : FontWeight.w500, color: active ? C.onAccent : C.fg.o(0.66)),
+          child: Text(_keys[2].tr, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+      ]);
 
   @override
   Widget build(BuildContext context) {
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final bottom = MediaQuery.of(context).padding.bottom;
     const h = 72.0;
-    final settingsOn = index == 4;
+    final settingsOn = index == 5;
     return Padding(
       padding: EdgeInsets.fromLTRB(14, 0, 14, 10 + bottom),
       child: ValueListenableBuilder<double>(
@@ -167,66 +276,68 @@ class GlassNavBar extends StatelessWidget {
                 child: CustomPaint(
                   foregroundPainter: const GlassRimPainter(36),
                   child: Container(
-                  height: h,
-                  decoration: _glass(36),
-                  child: LayoutBuilder(builder: (context, c) {
-                    final w = c.maxWidth / 4;
-                    final slot = index > 3 ? -1 : (rtl ? (3 - index) : index);
-                    return Stack(children: [
-                      _shine(36),
-                      AnimatedPositioned(
-                        duration: const Duration(milliseconds: 520),
-                        curve: Curves.easeOutBack,
-                        left: (slot < 0 ? (rtl ? 3 : 0) : slot) * w + 6,
-                        top: 7,
-                        width: w - 12,
-                        height: h - 14,
-                        child: AnimatedOpacity(
-                          duration: const Duration(milliseconds: 300),
-                          opacity: slot < 0 ? 0 : 1,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(28),
-                              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [C.blue.o(0.95), const Color(0xFF0A58D6).o(0.95)]),
-                              border: Border.all(color: Colors.white.o(0.38)),
-                              boxShadow: [BoxShadow(color: C.blue.o(0.55), blurRadius: 22, spreadRadius: -2)],
-                            ),
-                          ),
-                        ),
-                      ),
-                      Row(children: [
-                        for (var i = 0; i < 4; i++)
-                          Expanded(
-                            child: Pressable(
-                              onTap: () => onTap(i),
-                              child: SizedBox(
-                                height: h,
-                                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                                  AnimatedSlide(
-                                    duration: const Duration(milliseconds: 380),
-                                    curve: Curves.easeOutBack,
-                                    offset: Offset(0, i == index ? -0.06 : 0),
-                                    child: AnimatedScale(
-                                      duration: const Duration(milliseconds: 420),
-                                      curve: Curves.easeOutBack,
-                                      scale: i == index ? 1.18 : 1,
-                                      child: Icon(_icons[i][i == index ? 1 : 0], size: 24, color: i == index ? Colors.white : Colors.white.o(0.72)),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  AnimatedDefaultTextStyle(
-                                    duration: const Duration(milliseconds: 250),
-                                    style: TextStyle(fontSize: 10.5, fontWeight: i == index ? FontWeight.w800 : FontWeight.w500, color: i == index ? Colors.white : Colors.white.o(0.66)),
-                                    child: Text(_keys[i].tr, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                  ),
-                                ]),
+                    height: h,
+                    decoration: _glass(36),
+                    child: LayoutBuilder(builder: (context, c) {
+                      final w = c.maxWidth / 5;
+                      final slot = index > 4 ? -1 : (rtl ? (4 - index) : index);
+                      return Stack(children: [
+                        _shine(36),
+                        AnimatedPositioned(
+                          duration: const Duration(milliseconds: 520),
+                          curve: Curves.easeOutBack,
+                          left: (slot < 0 ? (rtl ? 4 : 0) : slot) * w + 6,
+                          top: 7,
+                          width: w - 12,
+                          height: h - 14,
+                          child: AnimatedOpacity(
+                            duration: const Duration(milliseconds: 300),
+                            opacity: slot < 0 ? 0 : 1,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(28),
+                                gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [C.blue.o(0.95), C.cyan.o(0.95)]),
+                                border: Border.all(color: C.fg.o(0.38)),
+                                boxShadow: [BoxShadow(color: C.blue.o(0.5), blurRadius: 22, spreadRadius: -2)],
                               ),
                             ),
                           ),
-                      ]),
-                    ]);
-                  }),
-                ),
+                        ),
+                        Row(children: [
+                          for (var i = 0; i < 5; i++)
+                            Expanded(
+                              child: Pressable(
+                                onTap: () => onTap(i),
+                                child: SizedBox(
+                                  height: h,
+                                  child: i == 2
+                                      ? _aiButton(index == 2)
+                                      : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                                          AnimatedSlide(
+                                            duration: const Duration(milliseconds: 380),
+                                            curve: Curves.easeOutBack,
+                                            offset: Offset(0, i == index ? -0.06 : 0),
+                                            child: AnimatedScale(
+                                              duration: const Duration(milliseconds: 420),
+                                              curve: Curves.easeOutBack,
+                                              scale: i == index ? 1.18 : 1,
+                                              child: Icon(_icons[i][i == index ? 1 : 0], size: 24, color: i == index ? C.onAccent : C.fg.o(0.72)),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 3),
+                                          AnimatedDefaultTextStyle(
+                                            duration: const Duration(milliseconds: 250),
+                                            style: TextStyle(fontSize: 10.5, fontWeight: i == index ? FontWeight.w800 : FontWeight.w500, color: i == index ? C.onAccent : C.fg.o(0.66)),
+                                            child: Text(_keys[i].tr, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                          ),
+                                        ]),
+                                ),
+                              ),
+                            ),
+                        ]),
+                      ]);
+                    }),
+                  ),
                 ),
               ),
             ),
@@ -234,7 +345,7 @@ class GlassNavBar extends StatelessWidget {
           const SizedBox(width: 12),
           // Settings: its own round glass button, separated from the other destinations
           Pressable(
-            onTap: () => onTap(4),
+            onTap: () => onTap(5),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(36),
               child: BackdropFilter(
@@ -242,25 +353,25 @@ class GlassNavBar extends StatelessWidget {
                 child: CustomPaint(
                   foregroundPainter: const GlassRimPainter(36),
                   child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 420),
-                  curve: Curves.easeOutCubic,
-                  width: h,
-                  height: h,
-                  decoration: _glass(36, active: settingsOn),
-                  child: Stack(alignment: Alignment.center, children: [
-                    _shine(30),
-                    Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      AnimatedRotation(
-                        turns: settingsOn ? 0.5 : 0,
-                        duration: const Duration(milliseconds: 700),
-                        curve: Curves.easeOutBack,
-                        child: Icon(Icons.settings_rounded, size: 26, color: settingsOn ? Colors.white : Colors.white.o(0.78)),
-                      ),
-                      const SizedBox(height: 2),
-                      Text('nav_settings'.tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, fontWeight: settingsOn ? FontWeight.w800 : FontWeight.w500, color: settingsOn ? Colors.white : Colors.white.o(0.66))),
+                    duration: const Duration(milliseconds: 420),
+                    curve: Curves.easeOutCubic,
+                    width: h,
+                    height: h,
+                    decoration: _glass(36, active: settingsOn),
+                    child: Stack(alignment: Alignment.center, children: [
+                      _shine(30),
+                      Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        AnimatedRotation(
+                          turns: settingsOn ? 0.5 : 0,
+                          duration: const Duration(milliseconds: 700),
+                          curve: Curves.easeOutBack,
+                          child: Icon(Icons.settings_rounded, size: 26, color: settingsOn ? C.onAccent : C.fg.o(0.78)),
+                        ),
+                        const SizedBox(height: 2),
+                        Text('nav_settings'.tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, fontWeight: settingsOn ? FontWeight.w800 : FontWeight.w500, color: settingsOn ? C.onAccent : C.fg.o(0.66))),
+                      ]),
                     ]),
-                  ]),
-                ),
+                  ),
                 ),
               ),
             ),

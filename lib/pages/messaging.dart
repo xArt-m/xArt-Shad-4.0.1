@@ -47,14 +47,14 @@ extension _ModeCards on _MessagingPageState {
               width: 50,
               height: 50,
               decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), gradient: LinearGradient(colors: [c, c.o(0.5)])),
-              child: Icon(ic, color: Colors.white, size: 26),
+              child: Icon(ic, color: C.onAccent, size: 26),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
                 const SizedBox(height: 2),
-                Text(sub, style: const TextStyle(color: C.text2, fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis),
+                Text(sub, style: TextStyle(color: C.text2, fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis),
               ]),
             ),
             Icon(tab == i ? Icons.keyboard_arrow_down_rounded : (L10n.rtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded), color: C.text2),
@@ -70,13 +70,13 @@ Widget chatBubble(String text) => Align(
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18),
-          gradient: const LinearGradient(colors: [Color(0xFF0E2A5C), Color(0xFF123D86)]),
+          gradient: LinearGradient(colors: [C.bubbleA, C.bubbleB]),
           border: Border.all(color: C.blue.o(0.35)),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
           Text(text, style: const TextStyle(height: 1.55)),
           const SizedBox(height: 4),
-          const Icon(Icons.done_all_rounded, size: 15, color: C.cyan),
+          Icon(Icons.done_all_rounded, size: 15, color: C.cyan),
         ]),
       ),
     );
@@ -99,28 +99,28 @@ class JobCard extends StatelessWidget {
         Row(children: [
           Pill(label, color: color, icon: running ? Icons.sync_rounded : Icons.flag_rounded),
           const Spacer(),
-          Text('${j['acc'] ?? ''} (${j['acc_index']}/${j['acc_count']})', style: const TextStyle(color: C.text2, fontSize: 12)),
+          Text('${j['acc'] ?? ''} (${j['acc_index']}/${j['acc_count']})', style: TextStyle(color: C.text2, fontSize: 12)),
         ]),
         const SizedBox(height: 12),
         ClipRRect(
           borderRadius: BorderRadius.circular(8),
-          child: LinearProgressIndicator(value: total == 0 ? 0 : done / total, minHeight: 9, color: color, backgroundColor: Colors.white12),
+          child: LinearProgressIndicator(value: total == 0 ? 0 : done / total, minHeight: 9, color: color, backgroundColor: C.fg.o(0.12)),
         ),
         const SizedBox(height: 10),
         Text('$done / $total   •   ${'sent_ok'.tr}: ${j['ok']}   •   ${'sent_fail'.tr}: ${j['fail']}   •   ${'left'.tr}: ${j['left']}', style: const TextStyle(fontSize: 12.5)),
-        if (running && (j['eta_min'] ?? 0) > 0) Text('eta'.trf([j['eta_min']]), style: const TextStyle(color: C.text2, fontSize: 12)),
+        if (running && (j['eta_min'] ?? 0) > 0) Text('eta'.trf([j['eta_min']]), style: TextStyle(color: C.text2, fontSize: 12)),
         if ((j['reason'] ?? '').toString().isNotEmpty) ...[
           const SizedBox(height: 8),
-          Text('${'reason'.tr}: ${j['reason']}', style: const TextStyle(color: C.warn, fontSize: 12.5)),
+          Text('${'reason'.tr}: ${j['reason']}', style: TextStyle(color: C.warn, fontSize: 12.5)),
         ],
         if (!running && st != 'finished') ...[
-          Padding(padding: const EdgeInsets.only(top: 6), child: Text('resume_hint'.tr, style: const TextStyle(color: C.text2, fontSize: 12))),
+          Padding(padding: EdgeInsets.only(top: 6), child: Text('resume_hint'.tr, style: TextStyle(color: C.text2, fontSize: 12))),
           const SizedBox(height: 8),
           const SupportButton(),
         ],
         if (log.isNotEmpty) ...[
           const SizedBox(height: 10),
-          Directionality(textDirection: TextDirection.ltr, child: Text(log.reversed.take(4).join('\n'), style: const TextStyle(fontSize: 11, color: C.text2, height: 1.4))),
+          Directionality(textDirection: TextDirection.ltr, child: Text(log.reversed.take(4).join('\n'), style: TextStyle(fontSize: 11, color: C.text2, height: 1.4))),
         ],
         const SizedBox(height: 12),
         if (running)
@@ -142,6 +142,7 @@ class _SendPanelState extends State<SendPanel> {
   final _limit = TextEditingController();
   final Set<String> _accs = {};
   String audience = 'all';
+  String segment = ''; // '' = kind default (announce: main_not_sent, verify: verify_pending)
   Map<String, dynamic>? texts;
   Map<String, dynamic>? settings;
   List<Map<String, dynamic>> camps = [];
@@ -194,7 +195,7 @@ class _SendPanelState extends State<SendPanel> {
       final lim = int.tryParse(_limit.text.trim()) ?? 0;
       final aud = verify ? (audience == 'all' ? <String>[] : _campSel.toList()) : <String>[];
       if (verify && audience == 'prev' && aud.isEmpty) aud.add('all');
-      return await Bridge.map('job_prepare', {'kind': widget.kind, 'accounts': _accs.toList(), 'limit': lim, 'audience': aud});
+      return await Bridge.map('job_prepare', {'kind': widget.kind, 'accounts': _accs.toList(), 'limit': lim, 'audience': aud, 'segment': segment});
     } on BridgeError catch (e) {
       if (mounted) showMsg(context, e.message, error: true);
       return null;
@@ -215,8 +216,8 @@ class _SendPanelState extends State<SendPanel> {
               Text('${i['acc']}', style: const TextStyle(fontWeight: FontWeight.w800)),
               const SizedBox(height: 4),
               Text('${'contacts'.tr}: ${i['contacts']}  •  ${'excluded'.tr}: ${i['excluded']}  •  ${'already'.tr}: ${i['already']}\n'
-                  '${'remaining'.tr}: ${i['remaining']}  •  ${'this_run'.tr}: ${i['this_run']}${i['nophone'] != null ? '  •  ${'nophone'.tr}: ${i['nophone']}' : ''}',
-                  style: const TextStyle(color: C.text2, fontSize: 12.5, height: 1.5)),
+                  '${'remaining'.tr}: ${i['remaining']}  •  ${'this_run'.tr}: ${i['this_run']}${i['nophone'] != null ? '  •  ${'nophone'.tr}: ${i['nophone']}' : ''}${(i['unknown'] ?? 0) > 0 ? '\n${'seg_unknown_hint'.trf([i['unknown']])}' : ''}${i['pv_available'] == false ? '\n${'warn_pv_unavailable'.tr}' : ''}',
+                  style: TextStyle(color: C.text2, fontSize: 12.5, height: 1.5)),
             ]),
           ),
         ),
@@ -225,7 +226,7 @@ class _SendPanelState extends State<SendPanel> {
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: GlassLite(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${s['name']}', style: const TextStyle(color: C.cyan, fontSize: 12, fontWeight: FontWeight.w700)),
+            Text('${s['name']}', style: TextStyle(color: C.cyan, fontSize: 12, fontWeight: FontWeight.w700)),
             const SizedBox(height: 4),
             Text('${s['text']}', style: const TextStyle(height: 1.5)),
           ])),
@@ -283,7 +284,7 @@ class _SendPanelState extends State<SendPanel> {
 
   @override
   Widget build(BuildContext context) {
-    if (app.accounts.isEmpty) return Glass(child: Text('need_account'.tr, style: const TextStyle(color: C.text2)));
+    if (app.accounts.isEmpty) return Glass(child: Text('need_account'.tr, style: TextStyle(color: C.text2)));
     final prof = settings == null ? '' : (settings!['profiles'][settings!['profile']]['name'] ?? '').toString();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Glass(
@@ -300,6 +301,19 @@ class _SendPanelState extends State<SendPanel> {
           ]),
           const SizedBox(height: 14),
           TextField(controller: _limit, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'limit'.tr, prefixIcon: const Icon(Icons.filter_list_rounded))),
+          const SizedBox(height: 14),
+          Text('seg_title'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final e in (verify
+                ? [('verify_pending', 'seg_verify_pending'), ('main_no_verify', 'seg_main_no_verify')]
+                : [('main_not_sent', 'seg_main_not_sent'), ('no_pv', 'seg_no_pv')]))
+              ChipX(
+                label: e.$2.tr,
+                selected: segment.isEmpty ? e.$1 == (verify ? 'verify_pending' : 'main_not_sent') : segment == e.$1,
+                onTap: () => setState(() => segment = e.$1),
+              ),
+          ]),
           if (verify) ...[
             const SizedBox(height: 14),
             Text('audience'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),
@@ -316,10 +330,10 @@ class _SendPanelState extends State<SendPanel> {
                   value: _campSel.contains(c['hash']),
                   onChanged: (v) => setState(() => v == true ? _campSel.add(c['hash'] as String) : _campSel.remove(c['hash'])),
                   title: Text('${c['preview']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
-                  subtitle: Text('sent_to'.trf([c['count']]), style: const TextStyle(fontSize: 11.5, color: C.text2)),
+                  subtitle: Text('sent_to'.trf([c['count']]), style: TextStyle(fontSize: 11.5, color: C.text2)),
                 ),
             const SizedBox(height: 6),
-            Text('verify_help'.tr, style: const TextStyle(color: C.text2, fontSize: 12)),
+            Text('verify_help'.tr, style: TextStyle(color: C.text2, fontSize: 12)),
           ],
         ]),
       ),
@@ -332,7 +346,7 @@ class _SendPanelState extends State<SendPanel> {
             if (prof.isNotEmpty) Pill('${'speed'.tr}: $prof', color: settings!['profile'] == '3' ? C.err : C.purple),
           ]),
           const SizedBox(height: 10),
-          Text(_text, style: const TextStyle(height: 1.6, color: C.text2)),
+          Text(_text, style: TextStyle(height: 1.6, color: C.text2)),
         ]),
       ),
       const SizedBox(height: 14),
@@ -397,7 +411,7 @@ class _TextsPanelState extends State<TextsPanel> {
 
   @override
   Widget build(BuildContext context) {
-    if (t == null) return const Center(child: CircularProgressIndicator(color: C.cyan));
+    if (t == null) return Center(child: CircularProgressIndicator(color: C.cyan));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Glass(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -409,7 +423,7 @@ class _TextsPanelState extends State<TextsPanel> {
           const SizedBox(height: 10),
           TextField(controller: _msg, minLines: 4, maxLines: 10, keyboardType: TextInputType.multiline, onChanged: (_) => setState(() {})),
           const SizedBox(height: 10),
-          Text('preview'.tr, style: const TextStyle(color: C.cyan, fontSize: 12, fontWeight: FontWeight.w700)),
+          Text('preview'.tr, style: TextStyle(color: C.cyan, fontSize: 12, fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
           chatBubble(_msg.text),
           const SizedBox(height: 12),
@@ -429,7 +443,7 @@ class _TextsPanelState extends State<TextsPanel> {
             Pill('${'hash'.tr}: ${t!['template_hash']}', color: C.purple),
           ]),
           const SizedBox(height: 6),
-          Text('tpl_help'.tr, style: const TextStyle(color: C.text2, fontSize: 12)),
+          Text('tpl_help'.tr, style: TextStyle(color: C.text2, fontSize: 12)),
           const SizedBox(height: 10),
           TextField(controller: _tpl, minLines: 3, maxLines: 8, keyboardType: TextInputType.multiline, onChanged: (_) => setState(() {})),
           const SizedBox(height: 10),

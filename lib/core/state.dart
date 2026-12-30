@@ -27,10 +27,20 @@ class Contact {
 
 class AppState extends ChangeNotifier {
   // ---- preferences
-  final ValueNotifier<String> langN = ValueNotifier<String>('fa');
-  String lang = 'fa';
+  final ValueNotifier<String> langN = ValueNotifier<String>('en');
+  String lang = 'en';
+  final ValueNotifier<String> themeN = ValueNotifier<String>('dark');
+  String themeMode = 'dark'; // dark (default) | light — the only two themes
   double glass = 0.10;
   bool notifications = true;
+
+  // ---- onboarding / Art preferences
+  bool onboarded = false;
+  bool replay = false;
+  int replayGen = 0;
+  String termsVersion = '';
+  String displayName = '';
+  bool artMemory = true;
 
   // ---- accounts
   bool booting = true;
@@ -67,11 +77,18 @@ class AppState extends ChangeNotifier {
   Future<void> boot() async {
     try {
       final p = await SharedPreferences.getInstance();
-      lang = p.getString('lang') ?? 'fa';
+      lang = p.getString('lang') ?? 'en';
+      themeMode = p.getString('theme') ?? 'dark';
       glass = p.getDouble('glass') ?? 0.10;
       notifications = p.getBool('notifications') ?? true;
+      onboarded = p.getBool('onboarded') ?? false;
+      termsVersion = p.getString('terms_version') ?? '';
+      displayName = p.getString('display_name') ?? '';
+      artMemory = p.getBool('art_memory') ?? true;
       L10n.lang = lang;
       langN.value = lang;
+      C.light = themeMode == 'light';
+      themeN.value = themeMode;
       GlassCfg.level.value = glass;
     } catch (_) {}
     notifyListeners();
@@ -100,6 +117,41 @@ class AppState extends ChangeNotifier {
   Future<void> setNotifications(bool v) async {
     notifications = v;
     (await SharedPreferences.getInstance()).setBool('notifications', v);
+    notifyListeners();
+  }
+
+  Future<void> setTheme(String v) async {
+    themeMode = v == 'light' ? 'light' : 'dark';
+    C.light = themeMode == 'light';
+    themeN.value = themeMode;
+    (await SharedPreferences.getInstance()).setString('theme', themeMode);
+    notifyListeners();
+  }
+
+  Future<void> setArtMemory(bool v) async {
+    artMemory = v;
+    (await SharedPreferences.getInstance()).setBool('art_memory', v);
+    notifyListeners();
+  }
+
+  /// Persisted acceptance of the cinematic intro + the current terms version.
+  Future<void> finishOnboarding(String name) async {
+    onboarded = true;
+    replay = false;
+    termsVersion = '1.0';
+    if (name.trim().isNotEmpty) displayName = name.trim();
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('onboarded', true);
+    await p.setString('terms_version', termsVersion);
+    if (displayName.isNotEmpty) await p.setString('display_name', displayName);
+    notifyListeners();
+    unawaited(Bridge.map('art_memory', {'op': 'remember', 'display_name': displayName, 'lang': lang}).catchError((_) => <String, dynamic>{}));
+  }
+
+  /// Re-watch the Art intro from Settings (does not clear terms acceptance).
+  void replayIntro() {
+    replay = true;
+    replayGen++;
     notifyListeners();
   }
 

@@ -35,7 +35,7 @@ class HomePage extends StatelessWidget {
               app.loadRecent();
               app.refreshAccounts();
             },
-            icon: const Icon(Icons.refresh_rounded, color: C.cyan),
+            icon: Icon(Icons.refresh_rounded, color: C.cyan),
           ),
           children: [
             // accounts row (like "stories")
@@ -61,12 +61,12 @@ class HomePage extends StatelessWidget {
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(26),
                   border: Border.all(color: C.blue.o(0.35)),
-                  gradient: RadialGradient(center: const Alignment(0.9, -0.9), radius: 1.5, colors: [C.blue.o(0.55), const Color(0xFF0A1226), const Color(0xFF05080F)]),
+                  gradient: RadialGradient(center: Alignment(0.9, -0.9), radius: 1.5, colors: [C.blue.o(0.55), C.deep, C.bg]),
                 ),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(a == null ? 'no_account'.tr : name, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
                   const SizedBox(height: 4),
-                  Text('explore_sub'.tr, style: const TextStyle(color: C.text2, fontSize: 13)),
+                  Text('explore_sub'.tr, style: TextStyle(color: C.text2, fontSize: 13)),
                   const SizedBox(height: 16),
                   Row(children: [
                     _num(int.tryParse('$total') ?? 0, 'contacts'.tr),
@@ -89,7 +89,7 @@ class HomePage extends StatelessWidget {
                     ),
                   ),
                   if (app.syncedAt.isNotEmpty)
-                    Padding(padding: const EdgeInsets.only(top: 8), child: Text('${'last_sync'.tr}: ${app.syncedAt.substring(0, 16)}', style: const TextStyle(color: C.text2, fontSize: 11.5))),
+                    Padding(padding: EdgeInsets.only(top: 8), child: Text('${'last_sync'.tr}: ${app.syncedAt.substring(0, 16)}', style: TextStyle(color: C.text2, fontSize: 11.5))),
                 ]),
               ),
             ),
@@ -105,9 +105,9 @@ class HomePage extends StatelessWidget {
               childAspectRatio: 2.0,
               children: [
                 _tile(Icons.manage_accounts_rounded, 'nav_accounts'.tr, C.blue, () => onGo(1)),
-                _tile(Icons.people_alt_rounded, 'contacts'.tr, C.cyan, () => onGo(2)),
-                _tile(Icons.forum_rounded, 'nav_msg'.tr, C.purple, () => onGo(3)),
-                _tile(Icons.insights_rounded, 'reports'.tr, C.ok, () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ReportsPage()))),
+                _tile(Icons.people_alt_rounded, 'contacts'.tr, C.cyan, () => onGo(3)),
+                _tile(Icons.forum_rounded, 'nav_msg'.tr, C.purple, () => onGo(4)),
+                _tile(Icons.insights_rounded, 'reports'.tr, C.ok, () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ReportsPage()))),
               ],
             ),
             const SizedBox(height: 12),
@@ -115,12 +115,12 @@ class HomePage extends StatelessWidget {
               onTap: openSupport,
               padding: const EdgeInsets.all(14),
               child: Row(children: [
-                const Icon(Icons.workspace_premium_rounded, color: Color(0xFFFFC83D), size: 34),
+                Icon(Icons.workspace_premium_rounded, color: C.fg, size: 34),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('isl_support'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),
-                    Text('isl_support_sub'.tr, style: const TextStyle(color: C.text2, fontSize: 12)),
+                    Text('isl_support_sub'.tr, style: TextStyle(color: C.text2, fontSize: 12)),
                   ]),
                 ),
                 Icon(L10n.rtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded, color: C.text2),
@@ -128,7 +128,7 @@ class HomePage extends StatelessWidget {
             ),
             SectionTitle('recent'.tr),
             if (app.recent.isEmpty)
-              Glass(child: Text('no_recent'.tr, style: const TextStyle(color: C.text2)))
+              Glass(child: Text('no_recent'.tr, style: TextStyle(color: C.text2)))
             else
               Glass(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -137,9 +137,9 @@ class HomePage extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Row(children: [
-                        const Icon(Icons.bolt_rounded, size: 16, color: C.cyan),
+                        Icon(Icons.bolt_rounded, size: 16, color: C.cyan),
                         const SizedBox(width: 8),
-                        Expanded(child: Directionality(textDirection: TextDirection.ltr, child: Text(r, style: const TextStyle(fontSize: 12.5, color: C.text2), maxLines: 2, overflow: TextOverflow.ellipsis))),
+                        Expanded(child: Directionality(textDirection: TextDirection.ltr, child: Text(r, style: TextStyle(fontSize: 12.5, color: C.text2), maxLines: 2, overflow: TextOverflow.ellipsis))),
                       ]),
                     ),
                 ]),
@@ -153,7 +153,7 @@ class HomePage extends StatelessWidget {
 
   Widget _num(int v, String l) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         CountUp(v, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
-        Text(l, style: const TextStyle(color: C.text2, fontSize: 11.5)),
+        Text(l, style: TextStyle(color: C.text2, fontSize: 11.5)),
       ]);
 
   Widget _tile(IconData i, String t, Color c, VoidCallback f) => Glass(
@@ -183,14 +183,14 @@ class HomePage extends StatelessWidget {
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: Colors.white.o(0.06),
-                  border: Border.all(color: ring ? C.blue : Colors.white.o(0.18), width: ring ? 2.4 : 1),
+                  color: C.fg.o(0.06),
+                  border: Border.all(color: ring ? C.blue : C.fg.o(0.18), width: ring ? 2.4 : 1),
                   boxShadow: ring ? [BoxShadow(color: C.blue.o(0.5), blurRadius: 14)] : null,
                 ),
                 child: child,
               ),
               const SizedBox(height: 5),
-              Text(label, style: const TextStyle(fontSize: 11, color: C.text2), maxLines: 1, overflow: TextOverflow.ellipsis),
+              Text(label, style: TextStyle(fontSize: 11, color: C.text2), maxLines: 1, overflow: TextOverflow.ellipsis),
             ]),
           ),
         ),

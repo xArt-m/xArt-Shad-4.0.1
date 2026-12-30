@@ -54,7 +54,7 @@ class _ContactsPageState extends State<ContactsPage> {
       builder: (context, _) {
         final top = MediaQuery.of(context).padding.top;
         if (app.active.isEmpty) {
-          return PageScaffold(title: 'contacts'.tr, children: [Glass(child: Text('need_account'.tr, style: const TextStyle(color: C.text2)))]);
+          return PageScaffold(title: 'contacts'.tr, children: [Glass(child: Text('need_account'.tr, style: TextStyle(color: C.text2)))]);
         }
         final rows = _rows();
         final filters = {
@@ -73,10 +73,10 @@ class _ContactsPageState extends State<ContactsPage> {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [
                       Expanded(child: Text('contacts'.tr, style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w900))),
-                      IconButton(onPressed: app.contactsLoading ? null : () => app.loadContacts(refresh: true), icon: const Icon(Icons.sync_rounded, color: C.cyan)),
+                      IconButton(onPressed: app.contactsLoading ? null : () => app.loadContacts(refresh: true), icon: Icon(Icons.sync_rounded, color: C.cyan)),
                     ]),
                     Text('${'total'.tr}: ${app.stats['total'] ?? app.contacts.length}   •   ${'shown'.tr}: ${rows.length}${app.syncedAt.isEmpty ? '' : '   •   ${'synced'.tr}: ${app.syncedAt.substring(5, 16)}'}',
-                        style: const TextStyle(color: C.text2, fontSize: 12.5)),
+                        style: TextStyle(color: C.text2, fontSize: 12.5)),
                     const SizedBox(height: 12),
                     TextField(
                       controller: _q,
@@ -92,13 +92,13 @@ class _ContactsPageState extends State<ContactsPage> {
                       ]),
                     ),
                     if (app.contactsError.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12), child: ErrorBox(app.contactsError, onRetry: () => app.loadContacts(refresh: true))),
-                    if (app.contactsLoading) const Padding(padding: EdgeInsets.only(top: 14), child: LinearProgressIndicator(color: C.cyan, backgroundColor: Colors.white12)),
+                    if (app.contactsLoading) Padding(padding: EdgeInsets.only(top: 14), child: LinearProgressIndicator(color: C.cyan, backgroundColor: C.fg.o(0.12))),
                     const SizedBox(height: 10),
                   ]),
                 ),
               ),
               if (rows.isEmpty && !app.contactsLoading)
-                SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(30), child: Center(child: Text('no_contacts'.tr, style: const TextStyle(color: C.text2)))))
+                SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(30), child: Center(child: Text('no_contacts'.tr, style: TextStyle(color: C.text2)))))
               else
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(18, 0, 18, 130),
@@ -125,7 +125,7 @@ class _ContactsPageState extends State<ContactsPage> {
     }
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
-      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Colors.white.o(0.07)))),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: C.fg.o(0.07)))),
       child: Row(children: [
         Stack(children: [
           Avatar(name: c.name, data: c.avatar, size: 50),
@@ -141,13 +141,13 @@ class _ContactsPageState extends State<ContactsPage> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
               Flexible(child: Text(c.name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5), maxLines: 1, overflow: TextOverflow.ellipsis)),
-              if (c.verified) const Padding(padding: EdgeInsetsDirectional.only(start: 5), child: Icon(Icons.verified_rounded, size: 16, color: C.blue)),
+              if (c.verified) Padding(padding: EdgeInsetsDirectional.only(start: 5), child: Icon(Icons.verified_rounded, size: 16, color: C.blue)),
             ]),
             const SizedBox(height: 2),
             Directionality(
               textDirection: TextDirection.ltr,
               child: Text([if (c.username.isNotEmpty) '@${c.username}', if (c.phone.isNotEmpty) c.phone].join('  •  '),
-                  style: const TextStyle(color: C.text2, fontSize: 12.5), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  style: TextStyle(color: C.text2, fontSize: 12.5), maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
           ]),
         ),

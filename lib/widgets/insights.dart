@@ -25,9 +25,9 @@ class InsightsCard extends StatelessWidget {
     }
     if (app.contacts.isEmpty || n < 5) {
       return Glass(child: Row(children: [
-        const Icon(Icons.insights_rounded, color: C.cyan),
+        Icon(Icons.insights_rounded, color: C.cyan),
         const SizedBox(width: 12),
-        Expanded(child: Text('no_data'.tr, style: const TextStyle(color: C.text2))),
+        Expanded(child: Text('no_data'.tr, style: TextStyle(color: C.text2))),
       ]));
     }
     // best 2-hour window
@@ -44,12 +44,12 @@ class InsightsCard extends StatelessWidget {
     return Glass(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Icon(Icons.auto_awesome_rounded, color: C.cyan, size: 20),
+          Icon(Icons.auto_awesome_rounded, color: C.cyan, size: 20),
           const SizedBox(width: 8),
           Expanded(child: Text('insights'.tr, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5))),
         ]),
         const SizedBox(height: 4),
-        Text('chart_title'.tr, style: const TextStyle(color: C.text2, fontSize: 12)),
+        Text('chart_title'.tr, style: TextStyle(color: C.text2, fontSize: 12)),
         const SizedBox(height: 14),
         SizedBox(
           height: 96,
@@ -69,8 +69,8 @@ class InsightsCard extends StatelessWidget {
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(4),
                           gradient: (h == best || h == (best + 1) % 24)
-                              ? const LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [C.blue, C.cyan])
-                              : LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [Colors.white.o(0.10), Colors.white.o(0.28)]),
+                              ? LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [C.blue, C.cyan])
+                              : LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [C.fg.o(0.10), C.fg.o(0.28)]),
                           boxShadow: (h == best || h == (best + 1) % 24) ? [BoxShadow(color: C.cyan.o(0.45), blurRadius: 8)] : null,
                         ),
                       ),
@@ -100,7 +100,7 @@ class InsightsCard extends StatelessWidget {
           Expanded(child: _kpi('inactive_30'.tr, '$inactive', C.warn)),
         ]),
         const SizedBox(height: 8),
-        Text('peak_sub'.tr, style: const TextStyle(color: C.text2, fontSize: 11.5)),
+        Text('peak_sub'.tr, style: TextStyle(color: C.text2, fontSize: 11.5)),
       ]),
     );
   }
@@ -111,7 +111,7 @@ class InsightsCard extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           FittedBox(fit: BoxFit.scaleDown, child: Text(v, style: TextStyle(color: c, fontWeight: FontWeight.w900, fontSize: 15))),
           const SizedBox(height: 2),
-          Text(l, style: const TextStyle(color: C.text2, fontSize: 10.5), maxLines: 2),
+          Text(l, style: TextStyle(color: C.text2, fontSize: 10.5), maxLines: 2),
         ]),
       );
 }
