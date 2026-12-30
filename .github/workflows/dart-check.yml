@@ -28,6 +28,9 @@ jobs:
       - name: Get packages
         run: flutter pub get
 
+      - name: Widget tests (popups, motion, entry safety)
+        run: flutter test --reporter expanded 2>&1 | tail -60
+
       - name: Analyze
         run: |
           set +e
