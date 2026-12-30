@@ -150,14 +150,19 @@ jobs:
           if [ $code -ne 0 ]; then
             {
               echo "exit=$code"
-              grep -E "error •|error:" /tmp/an.txt | head -120
+              echo "commit=${GITHUB_SHA}"
+              echo "date=$(date -u +%FT%TZ)"
+              grep -E "error •|error:" /tmp/an.txt | head -200
+              echo "--- first 40 raw lines ---"
+              head -40 /tmp/an.txt
             } > docs/ci_analyze.txt
             git config user.name "ci-report"
             git config user.email "ci-report@xart.invalid"
             git add docs/ci_analyze.txt
-            git commit -m "ci: analyzer report [skip ci]" || true
-            git pull --rebase origin "${GITHUB_REF_NAME}" || true
-            git push origin "HEAD:${GITHUB_REF_NAME}" || true
+            git commit -m "ci: analyzer report [skip ci]"
+            # never mask a failed push: the report is the only readable evidence
+            git pull --rebase origin "${GITHUB_REF_NAME}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
           exit $code
 

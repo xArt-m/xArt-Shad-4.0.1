@@ -64,10 +64,15 @@ _ACCOUNT_INTENTS = {
 
 _INTENTS = [
     ("greeting", ["سلام", "درود", "هی", "hello", "hi", "hey", "مرحبا", "السلام", "اهلا", "أهلا"]),
-    ("help", ["راهنما", "کمک", "چه کاری", "help", "what can you", "مساعدة", "ماذا تستطيع"]),
+    ("help", ["راهنما", "کمک", "چه کاری", "چیکار", "چی کار", "چی بلدی", "چه بلدی",
+             "help", "what can you", "مساعدة", "ماذا تستطيع", "ماذا تفعل"]),
     ("stop_job", ["توقف", "متوقف", "لغو", "stop", "cancel", "halt", "اوقف", "إيقاف", "الغاء"]),
     ("account_status", ["وضعیت حساب", "حساب دومم", "حساب اولم", "حسابم", "حسابمو",
-                        "وضعیت اکانت", "account status", "حالة الحساب"]),
+                        "وضعیت اکانت", "وضعیتش", "وضعیتشون", "وضعیتشون چیه",
+                        "وضعیت همین اکانت", "وضعیت این اکانت", "وضعیت این حساب",
+                        "وضعیت اکانتم", "حالش", "حالشون",
+                        "account status", "its status", "their status",
+                        "حالة الحساب", "وضعه", "حالة هذا الحساب"]),
     ("list_accounts", ["اکانت‌ها رو لیست", "اکانتم رو ببینم", "چند حساب دارم", "همه حساب‌ها رو نشون", "اکانت‌هام", "اکانتهام", "اکانت هام", "اکانت‌هایم", "اکانت هایم",
                        "حساب‌هام", "حسابهام", "حساب‌ها", "حسابها", "لیست اکانت", "لیست حساب",
                        "my accounts", "list accounts", "show accounts", "show my accounts",
@@ -120,9 +125,10 @@ _INTENTS = [
                          "تفاصيل الحساب", "معلومات الحساب"]),
     ("remove_account", ["حذف حساب", "اکانت رو حذف", "حساب رو حذف", "پاک کن حساب", "remove account",
                         "delete account", "احذف الحساب", "حذف الحساب"]),
-    ("reconnect_account", ["اتصال مجدد", "دوباره وصل", "وصلش کن", "درستش کن", "درست کن",
+    ("reconnect_account", ["اتصال مجدد", "دوباره وصل", "وصلش کن", "درستش کن",
                            "اتصالش رو درست", "reconnect", "reconnect account", "fix the connection",
-                           "repair the connection", "إعادة الاتصال", "اعد الاتصال", "صلح الاتصال"]),
+                           "repair the connection", "إعادة الاتصال", "اعد الاتصال", "صلح الاتصال",
+                           "اتصال این اکانت", "اتصال این حساب", "اتصال اکانت"]),
     ("ai_status", ["وضعیت هوش مصنوعی", "هوش مصنوعی", "وضعیت مدل", "ai status", "model status",
                    "حالة الذكاء"]),
     # --- brain-specific questions
@@ -182,6 +188,60 @@ def _composite_intent(t):
     return None
 
 
+_SEQ_CONNECTOR = re.compile(
+    r"\s*(?:،|,)?\s*(?:و\s*بعد\s*از\s*(?:اون|آن|این|ش)?|و\s*بعدش|و\s*بعد|بعد\s*از\s*اون|بعدش|"
+    r"سپس|و\s*سپس|بعد\s*از\s*اینکه\s*که|then|and\s+then|after\s+that|ثم|وبعد|ومن\s*ثم|"
+    r"(?:^|\s)بعد(?:\s|$))\s*",
+    re.I)
+
+
+
+# An intent about an account/connection is only believed when the sentence
+# actually mentions one. Otherwise «قهوه درست کن» would count as "fix the
+# connection"; the words alone are never enough.
+_NOUN_GUARD = {
+    "reconnect_account": {"اکانت", "حساب", "اتصال", "وصل", "account", "connection", "connect",
+                          "الحساب", "حسابي"},
+    "account_details": {"اکانت", "حساب", "account", "الحساب", "پروفایل", "profile"},
+    "open_account": {"اکانت", "حساب", "account", "الحساب"},
+    "remove_account": {"اکانت", "حساب", "account", "الحساب"},
+}
+
+# «دومی رو باز کن» / "open the second one" name their target without the noun:
+# an ordinal, a deixis word or an explicit number is a reference too.
+_REF_WORDS = {"اول", "اولی", "اولین", "دوم", "دومی", "دومین", "سوم", "سومی", "سومین",
+              "چهارم", "چهارمی", "پنجم", "پنجمی", "آخر", "آخرین", "قبلی", "همین", "این",
+              "همون", "الاول", "الأول", "الثاني", "الثانى", "الثاني", "الأخير", "السابق",
+              "هذا", "هذه", "النفس", "one", "two", "three", "first", "second", "third",
+              "last", "previous", "same", "this", "that", "current"}
+
+
+def split_clauses(text):
+    """Split a compound sentence into ordered clauses.
+
+    Only explicit *sequencing* connectors count («و بعد», «سپس», "and then",
+    «ثم» …). A plain «و» is not enough — «اکانت اول و دوم» is one request, not a
+    chain. Returns [] when the sentence is not compound.
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return []
+    parts = [p.strip(" .،,") for p in _SEQ_CONNECTOR.split(raw) if p and p.strip(" .،,")]
+    if len(parts) >= 2:
+        return parts
+    # No sequencing word: a comma or «و» still joins two real requests
+    # («…رو باز کن، وضعیتش رو بگو»). Both sides must carry an intent, otherwise
+    # the sentence is one request and stays whole.
+    loose = [p.strip(" .،,") for p in re.split(r"\s*(?:،|,|;|\bو\b)\s+|\s+و\s+", raw)
+             if p and p.strip(" .،,")]
+    if len(loose) < 2:
+        return []
+    known = sum(1 for p in loose if parse_intent(p)[0] not in ("unknown", "unresolved"))
+    if known < 2:
+        return []
+    return loose
+
+
 def parse_intent(text):
     """Offline keyword intent parser. Returns (intent, confidence)."""
     t = normalize_text(text)
@@ -217,6 +277,12 @@ def parse_intent(text):
         return composite
     if best_hits == 0:
         return "unknown", 0.3
+    need = _NOUN_GUARD.get(best)
+    if need:
+        words = set(t.split())
+        has_noun = any(n in t for n in need) or bool(words & _REF_WORDS)
+        if not has_noun:
+            return ("unknown", 0.3) if composite is None else composite
     return best, conf
 
 
@@ -580,8 +646,12 @@ class Art:
                           "NO_PREVIOUS": "حساب قبلی‌ای در این گفتگو ثبت نشده است.",
                           "NOT_FOUND": "حسابی با این مشخصات پیدا نشد.",
                           }.get(ref.reason.upper(), "کدام حساب را می‌خواهید؟")
+                # Not resolved = not done. The payload says so, so neither the
+                # chain engine nor the UI can report a success that never happened.
                 return self._art_payload(request_id, lang, intent, conf, reason,
-                                         data={"resolved": ref.as_dict(), "accounts": ids})
+                                         data={"resolved": ref.as_dict(), "accounts": ids,
+                                               "ok": False, "code": ref.reason,
+                                               "executed": False})
             target = ref.account
             args["account"] = target
         if intent in ("add_account", "login_account"):
@@ -592,7 +662,8 @@ class Art:
             res = self.tools.call(tool, args, target or acc)
         except ToolError as e:
             return self._art_payload(request_id, lang, intent, conf, e.message,
-                                     data={"error": e.code, "tool": tool})
+                                     data={"error": e.code, "tool": tool,
+                                           "ok": False, "executed": False})
         data = res.get("data") or {}
         action = data.get("action") or data.get("plan")
         requires = bool(data.get("requires_confirmation"))
@@ -663,6 +734,105 @@ class Art:
             return {"ok": False, "tool": name, "code": e.code, "error": e.message}
 
     # ------------------------------------------------------------ main entry
+    def _try_chain(self, text, account_hint, lang, request_id):
+        """Execute a multi-part request step by step, or refuse it honestly.
+
+        Returns None when the sentence is not compound (the normal path answers),
+        otherwise a payload whose `steps` list is the real execution record.
+        """
+        clauses = split_clauses(text)
+        if len(clauses) < 2:
+            return None
+        plans = []
+        for i, c in enumerate(clauses, 1):
+            ci, cc = parse_intent(c)
+            plans.append({"n": i, "clause": c, "intent": ci, "conf": cc})
+        # Ellipsis: «… اکانت دوم رو» means the previous verb applies to it. When a
+        # clause is just an account reference, it inherits the previous intent
+        # instead of being called unparsable.
+        for i, p in enumerate(plans):
+            if p["intent"] == "unknown" and i > 0 and plans[i - 1]["intent"] != "unknown":
+                try:
+                    rows = self.account.list_accounts() or []
+                except Exception:
+                    rows = []
+                ref = account_ops.resolve(p["clause"], rows, memory=self.memory,
+                                          active=self.memory.short.get("last_account", "") or "")
+                if ref.ok and len(p["clause"].split()) <= 4:
+                    p["intent"] = plans[i - 1]["intent"]
+                    p["conf"] = 0.6
+                    p["inherited"] = True
+        known = [p for p in plans if p["intent"] not in ("unknown", "unresolved")]
+        if not known:
+            return None                     # nothing understood: normal unknown path
+        bad = [p for p in plans if p["intent"] == "unknown"]
+        if bad:
+            # A step that cannot be planned refuses the chain: nothing is executed
+            # and Art says which step it did not understand.
+            n = bad[0]["n"]
+            reply = {"fa": "قدم %d را نفهمیدم («%s»)، پس هیچ‌کدام از قدم‌ها را اجرا نکردم."
+                             % (n, bad[0]["clause"]),
+                     "en": "I could not understand step %d (\"%s\"), so I executed nothing."
+                             % (n, bad[0]["clause"]),
+                     "ar": "لم أفهم الخطوة %d (\"%s\")، لذلك لم أنفّذ أي خطوة."
+                             % (n, bad[0]["clause"])}.get(lang, "") or (
+                     "قدم %d را نفهمیدم." % n)
+            return {"request_id": request_id, "lang": lang, "intent": "unresolved",
+                    "confidence": 0.4, "reply": reply, "tool": "", "engine": "xart_local_engine",
+                    "requires_confirmation": False, "confirm_token": "", "reports": [],
+                    "steps": [{"step": p["clause"], "tool": "", "ok": False,
+                               "intent": p["intent"]} for p in plans],
+                    "data": {"invalid_step": n, "executed": False, "ok": False,
+                             "code": "invalid_step"}}
+
+        steps, reports, reply_lines = [], [], []
+        hint = account_hint
+        failed_at = 0
+        payload = None
+        for p in plans:
+            payload = self.chat(p["clause"], hint)
+            intent_i = payload.get("intent")
+            action = (payload.get("data") or {}).get("action") or {}
+            d = payload.get("data") or {}
+            ok = intent_i not in ("unresolved", "unknown")
+            if d.get("ok") is False or d.get("code") in ("not_found", "ordinal_out_of_range",
+                                                         "no_reference", "ambiguous",
+                                                         "no_previous", "no_accounts"):
+                ok = False
+            if intent_i in _ACCOUNT_INTENTS and not action and payload.get("tool", "") == "":
+                ok = False
+            steps.append({"step": p["clause"], "tool": payload.get("tool") or intent_i or "",
+                          "intent": intent_i, "ok": bool(ok),
+                          "account": action.get("account") or (payload.get("data") or {}).get("account") or ""})
+            reports.extend(payload.get("reports") or [])
+            reply_lines.append(payload.get("reply") or "")
+            # dependency: the next step inherits the account this step resolved
+            nxt = action.get("account") or (payload.get("data") or {}).get("account") or ""
+            if nxt:
+                hint = str(nxt)
+            if not ok:
+                failed_at = p["n"]
+                break
+
+        executed_any = any(s["ok"] for s in steps)
+        head = {"fa": "قدم‌ها را به ترتیب اجرا کردم:" if not failed_at else "قدم %d انجام نشد؛ بقیه را اجرا نکردم:" % failed_at,
+                "en": "Ran the steps in order:" if not failed_at else "Step %d failed; I did not run the rest:" % failed_at,
+                "ar": "نفّذت الخطوات بالترتيب:" if not failed_at else "الخطوة %d لم تنجح؛ لم أنفّذ الباقي:" % failed_at}.get(lang, "")
+        body = []
+        for s_ in steps:
+            mark = "✓" if s_["ok"] else "✗"
+            body.append("%s %d. %s" % (mark, steps.index(s_) + 1, s_["step"]))
+        reply = (head + "\n" + "\n".join(body)).strip()
+        return {"request_id": request_id, "lang": lang,
+                "intent": steps[0]["intent"] if steps else "unresolved",
+                "confidence": 0.8, "reply": reply,
+                "tool": steps[0]["tool"] if steps else "",
+                "engine": "xart_local_engine",
+                "requires_confirmation": any((r or {}).get("requires_confirmation") for r in reports),
+                "confirm_token": "", "reports": reports, "steps": steps,
+                "data": {"executed": executed_any, "ok": not failed_at,
+                         "failed_step": failed_at, "count": len(steps)}}
+
     def chat(self, text, account_hint=""):
         request_id = "art-" + uuid.uuid4().hex[:8]
         lang = detect_language(text)
@@ -673,6 +843,14 @@ class Art:
             self.memory.short["last_account"] = acc
         reports, reply_key, extra = [], None, {}
         self.memory.add_turn("user", text)
+
+        # ---- compound sentence: the cheap layer plans it itself instead of
+        # answering only the first half. Steps run in order, a failed step stops
+        # the chain, and an impossible step refuses the whole thing.
+        chain = self._try_chain(text, account_hint, lang, request_id)
+        if chain is not None:
+            self.memory.add_turn("assistant", chain.get("reply", ""))
+            return chain
 
         # ---- real account commands: resolved from the real registry, executed as
         # validated actions by the app layer (never reported as done here).
