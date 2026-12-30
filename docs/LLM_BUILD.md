@@ -1,6 +1,6 @@
 # Local model build facts
 
-- llama.cpp commit: `627e27c65c9c6aa9f737683cecba7d93dff4b99b`
+- llama.cpp commit: `d2b107c85f86c8d1c287da126690b0e99f4fad22`
 - llama.cpp tag/date: 2026-12-30
 - repo=Qwen/Qwen2.5-0.5B-Instruct-GGUF
 - file=qwen2.5-0.5b-instruct-q4_k_m.gguf
