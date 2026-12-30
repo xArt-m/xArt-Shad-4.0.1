@@ -1252,6 +1252,60 @@ def m_db_record_scan(a):
     return {"ok": True}
 
 
+def _get_art():
+    from .ai import Art
+    art = _state.get("art")
+    if art is None:
+        def _accounts():
+            return m_list_accounts({})["accounts"]
+
+        def _errors(limit=10):
+            rows = _get_db().conn.execute(
+                "SELECT account, context, message, created_at FROM error_logs "
+                "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            return [dict(r) for r in rows]
+
+        def _db_health():
+            try:
+                _get_db().conn.execute("SELECT 1").fetchone()
+                return {"ok": True}
+            except Exception as e:
+                return {"ok": False, "error": friendly_error(e)}
+
+        art = Art(_get_db(), store, _accounts, _errors, _db_health)
+        _state["art"] = art
+    return art
+
+
+def m_ai_chat(a):
+    text = str(a.get("text") or "")
+    if not text.strip():
+        raise ValueError("متن پیام خالی است.")
+    return _get_art().chat(text, str(a.get("account") or ""))
+
+
+def m_ai_memory_get(a):
+    art = _get_art()
+    return {"long": art.memory.get_long(), "short": art.memory.short}
+
+
+def m_ai_memory_set(a):
+    key = str(a.get("key") or "")
+    return _get_art().memory.set_long(key, a.get("value"))
+
+
+def m_ai_memory_clear(a):
+    _get_art().memory.clear_long()
+    return {}
+
+
+def m_ai_confirm(a):
+    token = str(a.get("token") or "")
+    if not token:
+        raise ValueError("توکن تأیید لازم است.")
+    return _get_art().confirm(token)
+
+
 def m_shutdown(a):
     async def go():
         for acc in list(_clients):
