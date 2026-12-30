@@ -17,10 +17,13 @@ python tests/test_bridge.py                     # PYTHON SELF-TEST OK
 python tests/test_db.py                         # 8 tests
 python tests/test_ai.py                         # 8 tests
 python tests/test_limits.py                     # 10 tests
-python tests/test_filters.py                    # 9 tests
+python tests/test_filters.py                    # 10 tests
 python tests/test_actions.py                    # 7 tests
 python tests/test_localization.py               # 7 tests
 python tests/test_intelligence_integration.py   # 3 tests
+python tests/test_brains.py                     # 26 tests  (Sentinel / Insight / Guardian / tools)
+python tests/test_idempotency.py                # 16 tests  (ledger, operations, concurrency)
+python tests/test_local_engine.py               # 19 tests  (offline engine, 3 languages)
 ```
 
 Local run of the same files (Python 3.11.2, this workspace):
@@ -30,13 +33,16 @@ Local run of the same files (Python 3.11.2, this workspace):
 | `test_db.py` | 8 tests, OK |
 | `test_ai.py` | 8 tests, OK |
 | `test_limits.py` | 10 tests, OK |
-| `test_filters.py` | 9 tests, OK |
+| `test_filters.py` | 10 tests, OK |
 | `test_actions.py` | 7 tests, OK |
 | `test_localization.py` | 7 tests, OK |
 | `test_intelligence_integration.py` | 3 tests, OK — `BENCHMARK_10K_ELAPSED_MS=6.142` |
+| `test_brains.py` | 26 tests, OK — 1000-contact scan, unknown≠not-sent, per-account isolation, KB sourcing, no invented ceiling, tool audit |
+| `test_idempotency.py` | 16 tests, OK — 16-thread race for one claim (exactly one winner), duplicate queue item sent once, second run transmits nothing, timeout ⇒ unknown ⇒ no retry, crash recovery |
+| `test_local_engine.py` | 19 tests, OK — chat answers with **every socket blocked**, same facts in fa/en/ar, verification rejects inconsistent tool output, credential redaction |
 | `test_bridge.py` | `PYTHON SELF-TEST OK` |
 
-Total: **52 automated tests + the bridge self-test**, all passing.
+Total: **114 automated tests + the bridge self-test**, all passing (CI run `52819919044`).
 
 ### New in this round
 * `test_localization.py` — static guards that **fail on the `%s` bug**: no printf
@@ -85,11 +91,11 @@ Total: **52 automated tests + the bridge self-test**, all passing.
 | Item | Value |
 |---|---|
 | Branch | `arena/c3cb02f0-xart-shad-4-0-1` |
-| Workflow run (final) | `52810420432` — success (tests, Analyze, Build APK, package check, upload, release) |
-| Commit | `7cbf1d33386b58342f1cd2416d365a7c10fef13e` |
-| APK | `app-release.apk`, **77 518 589 bytes** |
-| SHA-256 (final) | `2008be1a3c1ffb31ce7b78fffb905450a84aeec2866612d319ec62ebf0499681` |
-| Superseded runs | `52798383446` / `52796899812` |
+| Workflow run (final) | `52819919044` — success (114 tests, Analyze, Build APK, package check, upload, release) |
+| Commit | `96a7b1fb7067afa4905bdfcd017599b36e42e7c1` |
+| APK | `app-release.apk`, **77 649 713 bytes** |
+| SHA-256 (final) | `5c74de760bdd750d50e4e0359eb881390bb1578f6a29ba55b41b87bc0e8dd4f0` |
+| Superseded runs | `52819422424` (analyzer: `ArtClient.engineStatus` undefined), `52818649961`, `52810420432`, `52809664433` |
 | Release | https://github.com/xArt-m/xArt-Shad-4.0.1/releases/tag/v5.0.2 |
 | Version | `5.0.2+502` (unchanged), package id unchanged, in-place update |
 

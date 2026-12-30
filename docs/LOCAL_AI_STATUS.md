@@ -89,3 +89,22 @@ Enabling the neural model requires: (a) a downloadable artifact step on the devi
 (c) a real device for the acceptance run. Once those are available, the integration
 points listed above are the only files that change — the orchestrator contract,
 confirmation gate and service layer stay intact.
+
+## Update — stage B/C engine (2026-12-20)
+
+Implemented and tested (offline, no cloud API):
+
+| Layer | File | State |
+|---|---|---|
+| NLU (fa/en/ar, ۰-۹ & ٠-٩ digits) | `python/xart/local_engine/nlu.py` | working |
+| Retrieval over the versioned KB | `retrieval.py` | working |
+| Planner (intent → registered tool) | `planner.py` | working |
+| Executor with result verification | `executor.py` | working |
+| Layered memory (short/long/operational/knowledge) | `memory.py` | working |
+| GGUF manager + llama.cpp JNI contract | `llama.py` | waiting for a model file |
+
+Evidence: `tests/test_local_engine.py` runs six conversations with **every socket
+connection blocked** and still answers, in all three languages, from real database
+values. `llm.present`/`llm.active` stay `false` until a real `.gguf` file is present and
+`libxart_llama.so` loads — that is deliberate: the status screen never claims a neural
+model that is not there.

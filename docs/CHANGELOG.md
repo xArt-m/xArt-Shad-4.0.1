@@ -1,3 +1,35 @@
+## 5.0.2+502 — stage B/C (brains, tools, offline engine, new UI)
+
+### Added
+- **Art Sentinel / Insight / Guardian** brains with real, sourced, per-account data.
+- **Tool registry** (20 tools) with permission levels, validation, structured results
+  and an audit trail; exposed over the bridge (`ai_tools`, `ai_tool_call`, `ai_brains`,
+  `ai_scan_account`).
+- **Idempotent send engine**: `send_ledger` claim per (account, kind, text, contact),
+  `operations` table with a partial unique index, crash recovery that maps interrupted
+  claims to `unknown` instead of retrying them.
+- **Local engine** (`xart/local_engine`): trilingual NLU, knowledge-base retrieval,
+  planner, verifying executor and 4-layer memory with credential redaction; GGUF model
+  manager that reports absence honestly.
+- **New start screen** (real state), **HyperIsland** live status centre, chat header with
+  live Art states and real execution stages, in-chat account list.
+- **Onboarding**: one continuous camera, a naturally hinged double door with light
+  spill, and a pencil writing “Welcome to X.Art, [Name]. My name is Art.”.
+- Bridge: `engine_status`, `engine_chat`; `ai_chat` returns localized steps + tool.
+
+### Changed
+- `main_not_sent` now requires a private chat and excludes `unknown`/`failed` contacts;
+  new `main_failed_retry` audience for explicit retries.
+- `intent` scoring prefers longer, more specific phrases (`گزارش کلی` beats `گزارش`).
+
+### Fixed
+- `JobState.skip` was incremented but never initialised.
+- `active_limit` received a dict instead of an account string inside the tool layer.
+- Guardian now explains a persisted official limit row even when the error text is gone.
+
+### Verification
+- 114 automated tests + bridge self-test green in CI run `52819919044`.
+
 # Changelog — X.Art Shad 5.0.2+502 (Art rebuild)
 
 ## Defects fixed in this round

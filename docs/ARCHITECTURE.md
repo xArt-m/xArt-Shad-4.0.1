@@ -171,3 +171,47 @@ visually coherent, and is called out here rather than hidden.
 * OTP / 2FA / passwords are never written to memory, chat history, audit log or Logcat.
 * Sensitive operations pass through `Art.confirm()` and the limits gate.
 * Local data can be cleared from Settings; audit log is readable and append-only from the UI.
+
+## 4d. Brains, tools and the idempotent send engine (v5.0.2 stage B/C)
+
+**Three brains** (`python/xart/brains/`), all offline, all read/write local DB only:
+
+| Brain | File | Contract |
+|---|---|---|
+| Art Sentinel | `sentinel.py` | `scan()` classifies every contact exactly once (MAIN_SENT / MAIN_NOT_SENT / MAIN_FAILED / NO_PRIVATE_CHAT / MAIN_STATUS_UNKNOWN / CONFIRMATION_*). Unknown is never counted as "not sent". Empty account ⇒ `complete:false, reason:no_local_contacts` instead of zeros. |
+| Art Insight | `insight.py` | Per-account and all-account analytics from `ShadDB`; a value that cannot be proven is `None`, never `0`; detects accounts that need re-login. |
+| Art Guardian | `guardian.py` | Versioned knowledge base (`python/xart/knowledge/shad_kb.json`, 7 sourced entries) + error classification with certainty `confirmed / documented / uncertain`; refuses to invent a send ceiling. |
+
+**Tool registry** (`python/xart/tools.py`): 20 tools, each with a permission
+(`read` / `write` / `sensitive`), input validation, structured `{"ok":…,"data":…}`
+results, `ToolError` codes and an audit row per call. `sensitive` tools return a
+**plan** (`requires_confirmation: true`) and never mutate platform state themselves.
+Exposed to Flutter through `ai_tools`, `ai_tool_call`, `ai_brains`, `ai_scan_account`.
+
+**Duplicate prevention** — three independent layers:
+
+1. `audience_filter` semantics: `main_not_sent` requires a private chat and excludes
+   unknown/failed; `main_failed_retry` is the only explicit retry audience;
+   `main_sent_no_verify` gates stage 2 (verify may never start on its own).
+2. `send_ledger` — PRIMARY KEY `(account, kind, content_hash, guid)`. `reserve_send()`
+   is one atomic insert: worker A wins, worker B (or a retried callback) is rejected by
+   SQLite, not by a Python `if`. `finalize_send()` records `sent/failed/unknown`;
+   `unknown` is terminal and is never retried automatically.
+3. `operations` — one row per started operation plus a **partial unique index** on
+   `campaign_key` for `state IN (starting,running,stopping)`, so two queues cannot run
+   the same campaign; `recover_stale_operations()` turns crashed claims into `unknown`
+   and stale operations into `failed`.
+
+**Local engine** (`python/xart/local_engine/`): `nlu` (trilingual intent+slots, Persian
+and Arabic digits) → `retrieval` (idf-scored knowledge base) → `planner` (intent→tool,
+localized steps) → `executor` (calls the registered tool, verifies the result shape,
+reports `verified`/`verify_failed`) → `memory` (short/long/operational/knowledge, with
+credential redaction). `llama.py` is the GGUF manager: real file scan, SHA-256, RAM
+matrix and the JNI contract; **no model file is bundled**, so `llm.present=false` and
+`llm.active=false` are reported truthfully and the deterministic engine answers.
+
+**UI wiring**: `HomePage` (real-state start surface) + `HyperIsland` (live status
+centre: engine, accounts, running op, last error) + chat header with a live mood label
+and the engine's real execution stages; onboarding uses one continuous camera and a
+hinged door (two leaves rotating on perspective hinges) plus a pencil that writes the
+greeting.
