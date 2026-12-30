@@ -1,0 +1,32 @@
+{
+  "runtime": "llama.cpp (CPU, x86_64 runner — reference, not a phone)",
+  "llama_commit": "CLI=/tmp/build/bin/llama-cli",
+  "model_file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+  "model_bytes": 491400032,
+  "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+  "cpu_count": 4,
+  "peak_rss_mb": 600.7,
+  "runs": [
+    {
+      "lang": "fa",
+      "wall_s": 2.4,
+      "tok_per_s": null,
+      "sample": "Exiting...",
+      "rc": 0
+    },
+    {
+      "lang": "en",
+      "wall_s": 1.51,
+      "tok_per_s": null,
+      "sample": "Exiting...",
+      "rc": 0
+    },
+    {
+      "lang": "ar",
+      "wall_s": 2.32,
+      "tok_per_s": null,
+      "sample": "Exiting...",
+      "rc": 0
+    }
+  ]
+}
