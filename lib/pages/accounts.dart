@@ -235,7 +235,10 @@ class _AccountsPageState extends State<AccountsPage> {
 
 // ======================================================================= login
 class LoginPage extends StatefulWidget {
-  const LoginPage({super.key});
+  /// `initialPhone` lets Art pre-fill the number it understood, so the user
+  /// still types the real code themselves (no credential ever passes through Art).
+  final String initialPhone;
+  const LoginPage({super.key, this.initialPhone = ''});
   @override
   State<LoginPage> createState() => _LoginPageState();
 }
@@ -245,6 +248,7 @@ enum _Step { form, wait, code, pass, input, error }
 class _LoginPageState extends State<LoginPage> {
   final _name = TextEditingController();
   final _phone = TextEditingController();
+
   final _code = TextEditingController();
   final _pass = TextEditingController();
   final _formKey = GlobalKey<FormState>();
@@ -263,6 +267,7 @@ class _LoginPageState extends State<LoginPage> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialPhone.isNotEmpty) _phone.text = widget.initialPhone;
     var i = 1;
     while (app.accounts.any((a) => a['account'] == 'acc$i')) {
       i++;

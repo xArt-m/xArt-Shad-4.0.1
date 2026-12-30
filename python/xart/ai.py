@@ -22,6 +22,7 @@ import uuid
 
 from .brains import Guardian, Insight, Sentinel
 from .db import content_hash, normalize_text
+from . import accounts as account_ops
 from .tools import ToolError, build_registry
 
 # ---------------------------------------------------------------- language
@@ -49,51 +50,136 @@ def detect_language(text):
 
 
 # ---------------------------------------------------------------- intents
+_ACCOUNT_INTENTS = {
+    "add_account": "add_account",
+    "login_account": "login_account",
+    "import_account": "import_account",
+    "select_account": "select_account",
+    "open_account": "open_account",
+    "account_details": "account_details",
+    "remove_account": "remove_account",
+    "reconnect_account": "reconnect_account",
+}
+
+
 _INTENTS = [
     ("greeting", ["سلام", "درود", "هی", "hello", "hi", "hey", "مرحبا", "السلام", "اهلا", "أهلا"]),
     ("help", ["راهنما", "کمک", "چه کاری", "help", "what can you", "مساعدة", "ماذا تستطيع"]),
     ("stop_job", ["توقف", "متوقف", "لغو", "stop", "cancel", "halt", "اوقف", "إيقاف", "الغاء"]),
-    ("account_status", ["وضعیت حساب", "حساب اول", "حساب دوم", "وضعیت اکانت", "account status",
-                        "حالة الحساب", "حساب‌ها", "حسابها", "accounts"]),
-    ("compare_accounts", ["مقایسه", "مقايسه", "compare", "مقارنة", "قارن"]),
+    ("account_status", ["وضعیت حساب", "حساب دومم", "حساب اولم", "حسابم", "حسابمو",
+                        "وضعیت اکانت", "account status", "حالة الحساب"]),
+    ("list_accounts", ["اکانت‌ها رو لیست", "اکانتم رو ببینم", "چند حساب دارم", "همه حساب‌ها رو نشون", "اکانت‌هام", "اکانتهام", "اکانت هام", "اکانت‌هایم", "اکانت هایم",
+                       "حساب‌هام", "حسابهام", "حساب‌ها", "حسابها", "لیست اکانت", "لیست حساب",
+                       "my accounts", "list accounts", "show accounts", "show my accounts",
+                       "accounts list", "حساباتي", "حساباتى", "اعرض الحسابات", "قائمة الحسابات",
+                       "accounts"]),
+    ("compare_accounts", ["مقایسه حساب", "مقایسه اکانت", "compare accounts", "compare the accounts", "compare", "مقايسه", "مقارنة", "قارن"]),
     ("errors_today", ["خطاهای امروز", "خطاها", "errors", "اخطاء", "أخطاء", "مشکلات"]),
-    ("duplicate_check", ["تکراری", "تكراري", "duplicate", "مكرر", "مكرر", "تکراری‌ها"]),
+    ("duplicate_check", ["تکراری", "تكراري", "تكرارات", "duplicate", "مكرر", "تکراری‌ها"]),
     ("verify_stats", ["متن تأیید", "متن تایید", "تایید", "تأیید", "verify", "confirmation",
                       "تأكيد", "تاكيد"]),
     ("main_stats", ["متن اصلی", "متن اصلي", "main message", "main text", "الرسالة الرئيسية", "الرئيسية",
                     "وضعیت ارسال", "ارسال ها", "ارسالهای امروز", "ارسال های امروز",
                     "delivery status", "sent today", "حالة الإرسال"]),
     ("campaign_stats", ["آمار", "امار", "گزارش", "stats", "report", "statistics", "إحصائ", "احصائ", "تقرير"]),
-    ("prepare_verify", ["آماده کن", "اماده کن", "prepare", "جهز", "جهّز", "حضّر", "حضر"]),
-    ("prepare_campaign", ["کمپین جدید", "کمپین", "campaign", "حملة", "حمله"]),
+    ("prepare_verify", ["متن تأیید رو آماده", "متن تأیید آماده", "نص التأكيد", "آماده کن", "اماده کن", "prepare", "جهز", "جهّز", "حضّر", "حضر"]),
+    ("prepare_campaign", ["کمپین جدید", "کمپین", "campaign", "حملة", "حمله", "حملة جديدة"]),
     ("set_name", ["اسم من", "نام من", "my name", "اسمي", "اسمى"]),
     # --- app control (executed through the Dart service layer)
     ("theme_dark", ["تاریک کن", "تیره کن", "دارک", "dark mode", "make it dark", "وضع داكن", "داكن"]),
-    ("theme_light", ["روشن کن", "لایت", "light mode", "make it light", "فاتح", "وضع فاتح"]),
+    ("theme_light", ["روشن کن", "تم روشن", "لایت", "light mode", "make it light", "فاتح", "وضع فاتح"]),
     ("lang_fa", ["فارسی کن", "زبان فارسی", "switch to persian", "farsi", "بالفارسية"]),
     ("lang_ar", ["عربی کن", "زبان عربی", "switch to arabic", "بالعربية"]),
-    ("lang_en", ["انگلیسی کن", "زبان انگلیسی", "switch to english", "بالإنجليزية"]),
+    ("lang_en", ["انگلیسی کن", "زبان انگلیسی", "به انگلیسی", "switch to english", "بالإنجليزية"]),
     ("notif_off", ["اعلان‌ها رو خاموش", "اعلان رو خاموش", "notifications off", "mute notifications", "أوقف الإشعارات"]),
     ("notif_on", ["اعلان‌ها رو روشن", "اعلان رو روشن", "notifications on", "شغّل الإشعارات"]),
-    ("motion_reduce", ["انیمیشن رو کم", "انیمیشن کمتر", "انیمیشن ها رو کمتر", "کم کردن انیمیشن",
+    ("motion_reduce", ["افکت ها رو کم", "افکت‌ها رو کم", "انیمیشن رو کم", "انیمیشن کمتر", "انیمیشن ها رو کمتر", "کم کردن انیمیشن",
                        "reduce motion", "less animation", "reduce animations", "animations off",
                        "قلل الحركة", "تقليل الحركة"]),
     ("reset_theme", ["ظاهر پیش‌فرض", "تم پیش‌فرض", "default theme", "reset theme", "المظهر الافتراضي"]),
-    ("open_ai", ["بخش ai", "بخش هوش مصنوعی", "open ai", "open the ai tab", "افتح الذكاء"]),
-    ("open_settings", ["تنظیمات رو باز", "برو تنظیمات", "open settings", "افتح الإعدادات"]),
-    ("open_accounts", ["صفحه اکانت", "صفحه حساب‌ها", "open accounts", "افتح الحسابات"]),
-    ("replay_intro", ["معرفی رو دوباره", "پخش دوباره معرفی", "replay intro", "أعد المقدمة"]),
-    ("account_profile", ["اسم و بیو", "نام و بیو", "بیوش", "bio", "profile", "پروفایل", "الاسم والسيرة", "نبذة"]),
+    ("open_ai", ["بخش ai", "بخش هوش مصنوعی", "تب هوش مصنوعی", "بخش مدل", "open ai", "open the ai tab", "افتح الذكاء"]),
+    ("open_settings", ["تنظیمات رو باز", "برو تنظیمات", "بخش تنظیمات", "صفحه تنظیمات", "open settings", "افتح الإعدادات"]),
+    ("open_accounts", ["حساب‌ها رو باز", "اکانت‌ها رو باز", "صفحه حساب‌ها", "صفحه اکانت‌ها",
+                      "open accounts", "افتح الحسابات"]),
+    ("replay_intro", ["معرفی رو دوباره", "دوباره معرفی", "معرفی رو نشون", "پخش دوباره معرفی", "replay intro", "أعد المقدمة"]),
+    ("account_profile", ["اسم و بیو", "نام و بیو", "بیوش", "بیو حساب", "بیو", "bio",
+                         "الاسم والسيرة", "نبذة"]),
+    # --- account lifecycle (stage E): the fast layer still answers these; the
+    # model is used for free-form phrasing of the same requests.
+    ("add_account", ["اکانت جدید", "اکانت اضافه", "حساب جدید", "حساب اضافه", "اکانت نو",
+                     "یه اکانت اضافه", "یک اکانت اضافه", "add account", "new account",
+                     "add an account", "حساب جديد", "إضافة حساب", "اضف حساب"]),
+    ("login_account", ["ورود کن", "لاگین", "وارد شو", "وارد حساب", "ورود به حساب",
+                       "login", "log in", "sign in", "سجل الدخول", "تسجيل الدخول"]),
+    ("import_account", ["ایمپورت", "وارد کردن حساب", "import account", "استيراد حساب"]),
+    ("select_account", ["انتخاب کن", "انتخاب حساب", "سوییچ", "سوئیچ", "select account",
+                        "switch account", "switch to", "اختر الحساب", "بدل الحساب"]),
+    ("open_account", ["باز کن", "بازکردن حساب", "برو داخل", "داخل اکانت", "open account",
+                      "open the account", "افتح الحساب"]),
+    ("account_details", ["مشخصات", "جزئیات حساب", "پروفایل حساب", "پروفایل", "اطلاعات حساب", "details", "account info",
+                         "تفاصيل الحساب", "معلومات الحساب"]),
+    ("remove_account", ["حذف حساب", "اکانت رو حذف", "حساب رو حذف", "پاک کن حساب", "remove account",
+                        "delete account", "احذف الحساب", "حذف الحساب"]),
+    ("reconnect_account", ["اتصال مجدد", "دوباره وصل", "وصلش کن", "درستش کن", "درست کن",
+                           "اتصالش رو درست", "reconnect", "reconnect account", "fix the connection",
+                           "repair the connection", "إعادة الاتصال", "اعد الاتصال", "صلح الاتصال"]),
+    ("ai_status", ["وضعیت هوش مصنوعی", "هوش مصنوعی", "وضعیت مدل", "ai status", "model status",
+                   "حالة الذكاء"]),
     # --- brain-specific questions
     ("scan_account", ["اسکن کن", "اسکن اکانت", "scan the account", "scan account", "افحص الحساب", "فحص الحساب"]),
     ("unknown_count", ["نامشخص", "unknown", "غير معروف", "غير مؤكد"]),
-    ("why_restricted", ["چرا محدود", "چرا محدود ش", "محدود شد", "علت محدودیت", "چرا بلاک",
-                        "why restricted", "why blocked", "why was it blocked", "لماذا محظور"]),
-    ("threshold_question", ["چند ارسال", "چندتا ارسال", "سقف ارسال", "how many messages", "how many sends", "كم رسالة"]),
-    ("needs_relogin", ["نیاز به ورود", "ورود مجدد", "relogin", "needs login", "إعادة تسجيل"]),
-    ("health_check", ["سالم", "سلامت", "health", "healthy", "الصحة"]),
-    ("summary_report", ["گزارش کلی", "خلاصه آمار", "summary report", "overall report", "تقرير عام"]),
+    ("why_restricted", ["چرا محدود", "چرا محدود ش", "محدود شد", "علت محدودیت", "مشکل محدودیت", "چرا بلاک",
+                        "why restricted", "why blocked", "why was it blocked",
+                        "why is this account", "why is it restricted", "why this account",
+                        "لماذا محظور", "لماذا هذا الحساب"]),
+    ("threshold_question", ["چند ارسال", "چندتا ارسال", "چند تا ارسال", "چند پیام", "سقف ارسال", "how many messages", "how many sends", "كم رسالة"]),
+    ("needs_relogin", ["نیاز به ورود", "نیازمند ورود", "حساب‌های نیازمند", "ورود مجدد",
+                       "relogin", "re-login", "need re-login", "needs a re-login",
+                       "accounts that need", "تحتاج تسجيل الدخول", "إعادة تسجيل"]),
+    ("health_check", ["سالم", "سلامت", "سلامت سیستم", "health", "healthy", "فحص النظام", "الصحة"]),
+    ("summary_report", ["گزارش کلی", "خلاصه آمار", "خلاصه بده", "summary report", "overall report", "ملخص", "تقرير عام"]),
 ]
+
+
+# ---------------------------------------------------------------- composites
+# Verb × object understanding for account commands. This is the *fallback* layer:
+# the model handles free phrasing first; these rules exist so the app still
+# understands "اکانت دوم رو پاک کن" and "delete account 3" with no model installed.
+_ACC_NOUNS = {"اکانت", "اکانتم", "اکانتها", "اکانتهام", "اکونت", "حساب", "حسابم",
+              "حسابها", "حسابهام", "account", "accounts", "profile", "الحساب", "حسابي"}
+
+_ACC_VERBS = [
+    ("remove_account", {"حذف", "پاک", "پاکش", "remove", "delete", "drop", "احذف", "امسح"}),
+    ("add_account", {"اضافه", "بساز", "جدید", "add", "new", "create", "اضف", "انشئ"}),
+    ("login_account", {"ورود", "لاگین", "وارد", "login", "signin", "دخول", "سجل"}),
+    ("reconnect_account", {"وصل", "اتصال", "درست", "اصلاح", "reconnect", "fix", "repair"}),
+    ("account_details", {"مشخصات", "جزئیات", "اطلاعات", "پروفایل", "details", "info",
+                         "profile", "تفاصيل", "معلومات"}),
+    ("open_account", {"باز", "بازکن", "open", "افتح"}),
+    ("select_account", {"انتخاب", "سوییچ", "سوئیچ", "برو", "select", "switch", "choose",
+                        "اختر", "بدل", "goto"}),
+]
+
+
+_ALL_SCOPE = {"همه", "همشون", "همه‌شون", "کل", "تمام", "کلشون", "all", "every",
+              "everything", "كل", "جميع", "الجميع"}
+_STAT_WORDS = {"آمار", "امار", "گزارش", "وضعیت", "خلاصه", "خلاصه‌شون", "stats",
+               "report", "statistics", "summary", "تقرير", "إحصائ", "احصائ", "وضع"}
+
+
+def _composite_intent(t):
+    """(intent, confidence) from a verb+object reading, or None."""
+    words = set(t.split())
+    if (words & _ALL_SCOPE) and (words & _STAT_WORDS):
+        return "summary_report", 0.8
+    if (words & _ALL_SCOPE) and (words & {"ارسال", "پیام", "send", "messages", "رسائل"}):
+        return "summary_report", 0.78
+    if not (words & _ACC_NOUNS):
+        return None
+    for intent, verbs in _ACC_VERBS:
+        if words & verbs:
+            return intent, 0.78
+    return None
 
 
 def parse_intent(text):
@@ -101,18 +187,37 @@ def parse_intent(text):
     t = normalize_text(text)
     if not t:
         return "unknown", 0.0
-    best, best_score, best_hits = "unknown", 0.0, 0
+    best, best_score, best_hits, best_key_len = "unknown", 0.0, 0, 0
     for intent, keys in _INTENTS:
-        matched = [k for k in keys if normalize_text(k) in t]
+        matched = []
+        for k in keys:
+            nk = normalize_text(k)
+            if not nk:
+                continue
+            if nk.isascii() and len(nk) <= 4:
+                # "hi" must not match inside "this"
+                if re.search(r"(^|[^a-z])%s([^a-z]|$)" % re.escape(nk), t):
+                    matched.append(nk)
+            elif nk in t:
+                matched.append(nk)
         if not matched:
             continue
         # Longer, more specific phrases beat short generic ones ("گزارش کلی" > "گزارش").
-        score = sum(len(normalize_text(k)) for k in matched)
+        score = sum(len(k) for k in matched)
         if score > best_score:
             best, best_score, best_hits = intent, score, len(matched)
+            best_key_len = max(len(k) for k in matched)
+    conf = (min(0.55 + 0.12 * best_hits + min(best_score, 200) / 1000.0, 0.97)
+            if best_hits else 0.3)
+    composite = _composite_intent(t)
+    decisive_phrase = best_key_len >= 8
+    if composite and (best_hits == 0 or conf < 0.6
+                      or (conf < 0.72 and not decisive_phrase)
+                      or composite[0] == "summary_report"):
+        return composite
     if best_hits == 0:
         return "unknown", 0.3
-    return best, min(0.55 + 0.12 * best_hits + min(best_score, 200) / 1000.0, 0.97)
+    return best, conf
 
 
 # ---------------------------------------------------------------- memory
@@ -296,18 +401,18 @@ class Art:
         self.campaign = CampaignAgent(db, store)
         self.account = AccountAgent(accounts_provider, errors_provider, db_health_provider,
                                     db=db, guardian=self.guardian)
+        self.memory = ArtMemory(store)
         self.tools = build_registry(db, store,
                                     {"sentinel": self.sentinel, "insight": self.insight,
                                      "guardian": self.guardian},
                                     accounts_provider,
-                                    operation_status=operation_status)
+                                    operation_status=operation_status,
+                                    memory=self.memory,
+                                    active_account=lambda: self.memory.short.get("last_account", ""))
         from .local_engine import LocalEngine
         from .llm import ModelManager
         from .llm_brain import MotherBrain
         self.engine = LocalEngine(db, store, self.tools, self.guardian, lang)
-        # Session memory shared by the router and the model, so the planner sees
-        # the same turns / last list the rest of Art sees.
-        self.memory = ArtMemory(store)
         # Real on-device neural layer (GGUF via llama.cpp). Absent ⇒ inactive.
         self.model = ModelManager(store)
         self.mother = MotherBrain(self.tools, self.model, memory=self.memory,
@@ -359,6 +464,8 @@ class Art:
         "account_status", "account_stats", "unknown_count", "why_restricted",
         "threshold_question", "summary_report", "scan_account", "needs_relogin",
         "list_accounts", "health_check", "ai_status", "stop_job", "duplicate_check",
+        "add_account", "login_account", "import_account", "select_account", "open_account",
+        "account_details", "remove_account", "reconnect_account",
     }
 
     def _should_use_llm(self, intent, conf):
@@ -451,6 +558,102 @@ class Art:
         }]
         return payload
 
+    # ---------------------------------------------------- account commands
+    def _account_command(self, text, intent, acc, lang, conf, request_id):
+        """Real account operations: resolve → validated action → honest answer."""
+        tool = _ACCOUNT_INTENTS[intent]
+        try:
+            rows = self.account.list_accounts() or []
+        except Exception:
+            rows = []
+        ids = [str(r.get("account")) for r in rows if r.get("account")]
+        args = {}
+        target = ""
+        if intent in ("select_account", "open_account", "account_details",
+                      "remove_account", "reconnect_account"):
+            ref = account_ops.resolve(text, rows, memory=self.memory,
+                                      active=self.memory.short.get("last_account", "") or acc)
+            if not ref.ok:
+                reason = {"NO_ACCOUNTS": "هنوز هیچ حسابی ثبت نشده است. اول یک حساب اضافه کنید.",
+                          "AMBIGUOUS": "چند حساب با این مشخصات هست؛ کدام را می‌خواهید؟",
+                          "ORDINAL_OUT_OF_RANGE": "حسابی با این شماره وجود ندارد.",
+                          "NO_PREVIOUS": "حساب قبلی‌ای در این گفتگو ثبت نشده است.",
+                          "NOT_FOUND": "حسابی با این مشخصات پیدا نشد.",
+                          }.get(ref.reason.upper(), "کدام حساب را می‌خواهید؟")
+                return self._art_payload(request_id, lang, intent, conf, reason,
+                                         data={"resolved": ref.as_dict(), "accounts": ids})
+            target = ref.account
+            args["account"] = target
+        if intent in ("add_account", "login_account"):
+            phone = account_ops.phone_from(text)
+            if phone:
+                args["phone"] = phone
+        try:
+            res = self.tools.call(tool, args, target or acc)
+        except ToolError as e:
+            return self._art_payload(request_id, lang, intent, conf, e.message,
+                                     data={"error": e.code, "tool": tool})
+        data = res.get("data") or {}
+        action = data.get("action") or data.get("plan")
+        requires = bool(data.get("requires_confirmation"))
+        token = ""
+        if requires:
+            token = "art-" + uuid.uuid4().hex[:8]
+            self._pending[token] = {"action": action, "intent": intent}
+            self.memory.short["pending"] = token
+        reply = self._account_reply(intent, lang, data, target)
+        if target:
+            self.memory.remember_tool(tool, data, target)
+            self.memory.short["last_account"] = target
+        return self._art_payload(request_id, lang, intent, conf, reply,
+                                 data={"tool_data": data, "action": action,
+                                       "executed": False, "tool": tool},
+                                 requires=requires, token=token, tool=tool)
+
+    def _account_reply(self, intent, lang, data, target):
+        fa = lang != "en"
+        if intent == "add_account":
+            phone = data.get("phone") or ""
+            return ("صفحه ورود حساب را باز می‌کنم%s. شماره و کد تأیید را خودتان وارد کنید." %
+                    (" برای " + phone if phone else "")) if fa else (
+                   "Opening the real account login%s. You enter the phone and the code." %
+                   (" for " + phone if phone else ""))
+        if intent == "login_account":
+            return ("ورود حساب را شروع می‌کنم؛ کد تأیید را خودتان وارد کنید.")
+        if intent == "import_account":
+            return ("ایمپورت حساب از دستگاه دیگر پشتیبانی نمی‌شود؛ می‌توانید با شماره وارد شوید."
+                    if fa else "Importing an account from another device is not supported; sign in with the phone number.")
+        if intent == "select_account":
+            return ("حساب %s را فعال می‌کنم." % target) if fa else ("Switching to %s." % target)
+        if intent == "open_account":
+            return ("صفحه حساب %s را باز می‌کنم." % target) if fa else ("Opening %s." % target)
+        if intent == "account_details":
+            d = data or {}
+            name = d.get("name") or "—"
+            conn = d.get("connected")
+            conn_txt = ("متصل" if conn else "قطع") if fa else ("connected" if conn else "disconnected")
+            return (("حساب %s · %s · وضعیت: %s · مخاطبین: %s") %
+                    (target, name, conn_txt,
+                     d.get("contacts") if d.get("contacts") is not None else "نامشخص")) if fa else (
+                   ("Account %s · %s · %s · contacts: %s") %
+                    (target, name, conn_txt,
+                     d.get("contacts") if d.get("contacts") is not None else "unknown"))
+        if intent == "reconnect_account":
+            return ("اتصال مجدد حساب %s را شروع می‌کنم." % target) if fa else (
+                   "Starting a real reconnect for %s." % target)
+        if intent == "remove_account":
+            return (("حذف حساب %s و نشست آن تأیید شود؟") % target) if fa else (
+                   "Delete account %s and its stored session?" % target)
+        return ""
+
+    def _art_payload(self, request_id, lang, intent, conf, reply, data=None,
+                     requires=False, token="", tool=""):
+        return {"request_id": request_id, "lang": lang, "intent": intent,
+                "confidence": conf, "reply": reply, "reports": [],
+                "requires_confirmation": requires, "confirm_token": token,
+                "data": data or {}, "tool": tool, "engine": "xart_local_engine",
+                "source": "accounts"}
+
     # ------------------------------------------------------------ tools
     def call_tool(self, name, args=None, account=""):
         """Single controlled entry point for every tool Art uses."""
@@ -471,6 +674,13 @@ class Art:
         reports, reply_key, extra = [], None, {}
         self.memory.add_turn("user", text)
 
+        # ---- real account commands: resolved from the real registry, executed as
+        # validated actions by the app layer (never reported as done here).
+        if intent in _ACCOUNT_INTENTS:
+            out = self._account_command(text, intent, acc, lang, conf, request_id)
+            self.memory.add_turn("assistant", out.get("reply", ""))
+            return out
+
         # ---- neural layer: the local model plans when the fast path is unsure
         neural = None
         if self._should_use_llm(intent, conf):
@@ -478,6 +688,29 @@ class Art:
             if neural is not None:
                 self.memory.add_turn("assistant", neural.get("reply", ""))
                 return neural
+
+        if intent == "list_accounts":
+            rows = self.account.list_accounts() or []
+            extra = {"accounts": rows, "count": len(rows)}
+            if not rows:
+                reply = ("هیچ حسابی ثبت نشده است." if lang != "en"
+                         else "No account has been added yet.")
+            else:
+                lines = []
+                for i, r in enumerate(rows, start=1):
+                    state = ("متصل" if r.get("connected") else "قطع") if lang != "en" else (
+                        "connected" if r.get("connected") else "disconnected")
+                    nm = r.get("name") or r.get("username") or r.get("account")
+                    lines.append("%d. %s · %s" % (i, nm, state))
+                head = ("حساب‌های شما (%d):" % len(rows)) if lang != "en" else (
+                       "Your accounts (%d):" % len(rows))
+                reply = head + "\n" + "\n".join(lines)
+            self.memory.remember_tool("list_accounts", extra, acc)
+            self.memory.add_turn("assistant", reply)
+            return {"request_id": request_id, "lang": lang, "intent": intent,
+                    "confidence": conf, "reply": reply, "reports": [],
+                    "requires_confirmation": False, "confirm_token": "",
+                    "data": extra, "tool": "list_accounts", "engine": "xart_local_engine"}
 
         if intent == "greeting":
             reply_key = "greeting"

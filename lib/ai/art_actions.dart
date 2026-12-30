@@ -103,6 +103,46 @@ class ArtActionService {
           await _audit('default_value_saved', key);
           return ArtActionResult.ok('$key saved');
 
+        // ------------------------------------------------ account lifecycle (E4)
+        case 'open_login':
+          if (context == null) return ArtActionResult.fail('no navigator');
+          final phone = (action['phone'] ?? '').toString();
+          Navigator.of(context).push(MaterialPageRoute<bool>(
+            fullscreenDialog: true,
+            builder: (_) => LoginPage(initialPhone: phone),
+          ));
+          await _audit('login_opened', phone.isEmpty ? 'no phone' : 'phone prefilled');
+          return ArtActionResult.ok('login screen opened');
+
+        case 'open_account':
+          if (value.isEmpty) return ArtActionResult.fail('no account');
+          if (!app.accounts.any((a) => (a['account'] ?? '').toString() == value)) {
+            return ArtActionResult.fail('unknown account: $value');
+          }
+          if (app.active != value) await app.switchAccount(value);
+          if (context != null) {
+            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AccountsPage()));
+          }
+          await _audit('account_opened', value);
+          return ArtActionResult.ok('account $value opened');
+
+        case 'reconnect_account':
+          if (value.isEmpty) return ArtActionResult.fail('no account');
+          final r = await Bridge.map('restore_session', {'account': value});
+          await app.refreshAccounts();
+          await _audit('account_reconnected', value);
+          return ArtActionResult.ok('reconnected ${(r['username'] ?? value)}');
+
+        case 'remove_account':
+          if (value.isEmpty) return ArtActionResult.fail('no account');
+          if (!app.accounts.any((a) => (a['account'] ?? '').toString() == value)) {
+            return ArtActionResult.fail('unknown account: $value');
+          }
+          await Bridge.call('logout', {'account': value});
+          await app.refreshAccounts();
+          await _audit('account_removed', value);
+          return ArtActionResult.ok('account $value removed');
+
         case 'stop_job':
           final stopped = await app.cancelJob();
           await _audit('job_cancel_requested', stopped ? 'cancelled' : 'nothing running');

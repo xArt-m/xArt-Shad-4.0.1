@@ -49,6 +49,11 @@ _AR_FA_MAP = str.maketrans({
     "\u200c": " ",       # Zero-width non-joiner (نیم‌فاصله) -> space
     "\u200f": "",        # RLM
     "\u200e": "",        # LRM
+    "\u0623": "\u0627",  # Alef with hamza above -> alef
+    "\u0625": "\u0627",  # Alef with hamza below -> alef
+    "\u0622": "\u0627",  # Alef with madda     -> alef
+    "\u0671": "\u0627",  # Alef wasla          -> alef
+    "\u0649": "\u06cc",  # Alef maksura        -> Persian yeh
 })
 
 

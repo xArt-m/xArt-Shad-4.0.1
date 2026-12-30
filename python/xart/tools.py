@@ -11,6 +11,7 @@ The orchestrator may only call tools that exist here. No fake tool names, and a
 must be confirmed and executed by the app service layer.
 """
 from . import limits
+from .accounts import action as account_action, details as account_details_data, phone_from, resolve as resolve_account
 
 
 class ToolError(Exception):
@@ -30,8 +31,9 @@ class Tool:
 
 
 class ToolRegistry:
-    def __init__(self, db=None):
+    def __init__(self, db=None, accounts_provider=None):
         self.db = db
+        self.accounts_provider = accounts_provider
         self._tools = {}
 
     # ---------------------------------------------------------------- registry
@@ -53,6 +55,17 @@ class ToolRegistry:
         tool = self._tools.get(name)
         if tool is None:
             raise ToolError("NO_TOOL", "ابزار ناشناخته: %s" % name)
+        # An account argument must name a real account: a ghost id may never be
+        # acted on (stage E security rule).
+        acc_arg = str(args.get("account") or "").strip()
+        if acc_arg and name != "list_accounts" and self.accounts_provider is not None:
+            try:
+                known = {str(a.get("account")) for a in (self.accounts_provider() or [])
+                         if a.get("account")}
+            except Exception:
+                known = set()
+            if known and acc_arg not in known:
+                raise ToolError("NO_ACCOUNT", "حساب «%s» وجود ندارد." % acc_arg)
         try:
             args = tool.validate(args)
         except ToolError:
@@ -78,6 +91,20 @@ class ToolRegistry:
             pass
 
 
+def _account_reason(code, ref=""):
+    """Human sentence for an unresolved/ambiguous account reference."""
+    key = code.replace("ACCOUNT_", "").upper()
+    table = {
+        "NO_ACCOUNTS": "هنوز هیچ حسابی ثبت نشده است.",
+        "NOT_FOUND": ("حسابی با این مشخصات («%s») پیدا نشد." % ref) if ref else "کدام حساب را می‌گویید؟",
+        "AMBIGUOUS": "چند حساب با این مشخصات وجود دارد؛ کدام را می‌خواهید؟",
+        "ORDINAL_OUT_OF_RANGE": "حسابی با این شماره وجود ندارد.",
+        "NO_PREVIOUS": "حساب قبلی‌ای در این گفتگو ثبت نشده است.",
+        "NO_REFERENCE": "کدام حساب را می‌گویید؟",
+    }
+    return table.get(key, "حساب موردنظر مشخص نیست.")
+
+
 def _need_account(args):
     acc = str(args.get("account") or "").strip()
     if not acc:
@@ -86,16 +113,114 @@ def _need_account(args):
     return args
 
 
-def build_registry(db, store, brains, accounts_provider, operation_status=None):
+def build_registry(db, store, brains, accounts_provider, operation_status=None,
+                   memory=None, active_account=lambda: ""):
     """Wire the real capabilities. `brains` = {"sentinel","insight","guardian"}."""
     sentinel = brains["sentinel"]
     insight = brains["insight"]
     guardian = brains["guardian"]
-    reg = ToolRegistry(db)
+    reg = ToolRegistry(db, accounts_provider=accounts_provider)
 
     # ---------------------------------------------------------------- read-only
     reg.register("list_accounts", lambda a: {"accounts": accounts_provider()},
                  description="فهرست حساب‌های ثبت‌شده و وضعیت اتصال آن‌ها")
+
+    # ------------------------------------------------------- account lifecycle
+    # These tools never perform the login/native call themselves: they resolve the
+    # target from real data and return a validated action for the app service
+    # layer, plus `executed: false`. Fabrication is not possible here.
+    def _accounts():
+        return list(accounts_provider() or [])
+
+    def _resolve_or_fail(a):
+        ref = str(a.get("account") or a.get("ref") or "")
+        acc_list = _accounts()
+        ids = [str(x.get("account")) for x in acc_list]
+        if ref and ref in ids:
+            return ref, acc_list
+        r = resolve_account(ref, acc_list, memory=memory, active=active_account())
+        if not r.ok:
+            raise ToolError("ACCOUNT_" + r.reason.upper(), _account_reason(r, ref))
+        return r.account, acc_list
+
+    def add_account(a):
+        phone = phone_from(a.get("phone") or a.get("text") or "")
+        return {"action": account_action("open_login", phone=phone),
+                "executed": False, "requires_client_execution": True,
+                "phone": phone, "note": "The real login screen must be opened and completed by the user."}
+
+    reg.register("add_account", add_account, permission="write",
+                 description="شروع افزودن حساب جدید (بازکردن ورود واقعی)")
+
+    def login_account(a):
+        phone = phone_from(a.get("phone") or a.get("text") or "")
+        if not phone:
+            raise ToolError("NEED_PHONE", "شماره موبایل برای ورود لازم است.")
+        return {"action": account_action("open_login", phone=phone), "phone": phone,
+                "executed": False, "requires_client_execution": True}
+
+    reg.register("login_account", login_account, permission="write",
+                 description="ورود یک حساب با شماره موبایل (فرایند واقعی)")
+
+    def import_account(a):
+        # Honest: there is no supported import path today, and faking one would be
+        # worse than saying so.
+        return {"supported": False, "reason": "import_unsupported",
+                "detail": "ورود با شماره یا نشست موجود پشتیبانی می‌شود؛ ایمپورت از دستگاه دیگر پشتیبانی نمی‌شود."}
+
+    reg.register("import_account", import_account, permission="read",
+                 description="بررسی پشتیبانی ایمپورت حساب (صادقانه)")
+
+    def select_account(a):
+        acc, _ = _resolve_or_fail(a)
+        return {"account": acc,
+                "action": account_action("set_active_account", acc),
+                "executed": False, "requires_client_execution": True}
+
+    reg.register("select_account", select_account, permission="write",
+                 description="انتخاب حساب فعال از فهرست واقعی")
+
+    def open_account(a):
+        acc, acc_list = _resolve_or_fail(a)
+        row = next((x for x in acc_list if str(x.get("account")) == acc), {})
+        return {"account": acc, "connected": bool(row.get("connected")),
+                "action": account_action("open_account", acc),
+                "executed": False, "requires_client_execution": True}
+
+    reg.register("open_account", open_account, permission="read",
+                 description="بازکردن صفحه یک حساب واقعی")
+
+    def details_tool(a):
+        acc, acc_list = _resolve_or_fail(a)
+        d = account_details_data(acc, acc_list, db=db, active=active_account())
+        if d is None:
+            raise ToolError("NO_ACCOUNT", "حساب پیدا نشد.")
+        return d
+
+    reg.register("account_details", details_tool,
+                 description="مشخصات کامل یک حساب از داده واقعی (ناشناخته = null)")
+
+    def reconnect_account(a):
+        acc, acc_list = _resolve_or_fail(a)
+        row = next((x for x in acc_list if str(x.get("account")) == acc), {})
+        return {"account": acc, "connected": bool(row.get("connected")),
+                "action": account_action("reconnect_account", acc),
+                "executed": False, "requires_client_execution": True}
+
+    reg.register("reconnect_account", reconnect_account, permission="write",
+                 description="اتصال مجدد حساب با نشست ذخیره‌شده (فرایند واقعی)")
+
+    def remove_account(a):
+        acc, acc_list = _resolve_or_fail(a)
+        row = next((x for x in acc_list if str(x.get("account")) == acc), {})
+        return {"plan": account_action("remove_account", acc),
+                "account": acc, "name": row.get("name") or None,
+                "connected": bool(row.get("connected")),
+                "requires_confirmation": True, "executed": False,
+                "note": "حساب و نشست آن فقط پس از تأیید صریح حذف می‌شود."}
+
+    reg.register("remove_account", remove_account, permission="sensitive",
+                 description="حذف حساب و نشست آن (نیازمند تأیید)")
 
     def account_status(a):
         acc = _need_account(a)["account"]

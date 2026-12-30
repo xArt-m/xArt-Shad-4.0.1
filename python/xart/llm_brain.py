@@ -35,6 +35,9 @@ SYSTEM_RULES = (
     "Reply ONLY with a JSON object, no markdown:\n"
     '{"tool": "<tool name or empty>", "args": {...}, "say": "<one short sentence>"}\n'
     "Use empty tool and put your question or answer in `say` when no tool is needed.\n"
+    "If the request needs SEVERAL actions in order, answer instead with\n"
+    '{"steps": [{"tool": "<tool>", "args": {...}}, ...], "say": "<one short sentence>"}\n'
+    "Only chain steps that really depend on each other; stop as soon as one fails.\n"
 )
 
 
@@ -220,9 +223,47 @@ class MotherBrain:
             return None
         return self._validate(raw, lang, account)
 
+    def plan_steps(self, text, account=""):
+        """Plan as a list of validated steps (1..4). None when unusable."""
+        plan = self.plan(text, account)
+        if plan is None:
+            return None
+        raw_steps = plan.get("steps") if isinstance(plan, dict) else None
+        if raw_steps:
+            return plan
+        if plan.get("tool"):
+            return {"steps": [{"tool": plan["tool"], "args": plan.get("args") or {},
+                               "permission": plan.get("permission")}],
+                    "say": plan.get("say", ""), "lang": plan.get("lang"),
+                    "source": "llm"}
+        return plan
+
     def _validate(self, raw, lang, account):
         if not isinstance(raw, dict):
             return None
+        if isinstance(raw.get("steps"), list):
+            steps = []
+            for i, item in enumerate(raw["steps"][:4], start=1):
+                if not isinstance(item, dict):
+                    return None
+                one = self._validate({"tool": item.get("tool"), "args": item.get("args") or {},
+                                      "say": ""}, lang, account)
+                if one is None:
+                    return None
+                if one.get("rejected_tool") or one.get("rejected_account"):
+                    # A chain with an impossible step is refused *whole*: silently
+                    # skipping it would answer a question the user did not ask.
+                    return {"tool": "", "args": {}, "say": "", "lang": lang, "source": "llm",
+                            "invalid_step": i,
+                            "rejected_tool": one.get("rejected_tool", ""),
+                            "rejected_account": one.get("rejected_account", "")}
+                if not one.get("tool"):
+                    continue
+                steps.append(one)
+            if not steps:
+                return None
+            return {"steps": steps, "say": str(raw.get("say") or "").strip(),
+                    "lang": lang, "source": "llm"}
         tool = str(raw.get("tool") or "").strip()
         args = raw.get("args")
         if args is None:
@@ -286,14 +327,98 @@ class MotherBrain:
         return ""
 
     # ------------------------------------------------------------ orchestration
+    def _run_steps(self, steps, account, lang):
+        """Execute a planned chain: each step verified, stop at the first failure.
+
+        Nothing after a failed step runs on an assumption — that is the whole
+        point of a chain here: the second step may depend on the first's result.
+        """
+        results, lines, failed, i = [], [], None, 0
+        current = account
+        sensitive = None
+        for i, step in enumerate(steps, start=1):
+            args = dict(step.get("args") or {})
+            if args.get("account") in (None, "") and current:
+                args["account"] = current
+            if step.get("permission") == "sensitive":
+                sensitive = {"index": i, "tool": step["tool"], "args": args}
+                results.append({"step": i, "tool": step["tool"], "status": "needs_confirmation"})
+                break
+            try:
+                out = self.tools.call(step["tool"], args, str(args.get("account") or current or ""))
+            except ToolError as e:
+                failed = {"step": i, "tool": step["tool"], "code": e.code, "message": e.message}
+                results.append({"step": i, "tool": step["tool"], "status": "error", "code": e.code})
+                break
+            data = out.get("data") or {}
+            if args.get("account"):
+                current = str(args["account"])
+            elif isinstance(data, dict) and data.get("account"):
+                current = str(data["account"])
+            results.append({"step": i, "tool": step["tool"], "status": "ok"})
+            sentence = answers.format_answer(step["tool"], lang, current, data)
+            if sentence:
+                lines.append(sentence)
+        return {"results": results, "lines": lines, "failed": failed,
+                "sensitive": sensitive, "account": current, "executed": i}
+
+    def _handle_chain(self, text, plan, account, t0):
+        lang = plan.get("lang") or self.lang
+        out = self._run_steps(plan["steps"], account, lang)
+        tool = plan["steps"][0]["tool"]
+        elapsed = round((__import__("time").time() - t0) * 1000, 1)
+        if out["sensitive"]:
+            step = out["sensitive"]
+            self._pending_chain = {"index": step["index"], "steps": plan["steps"]}
+            return {"reply": ("این مرحله نیاز به تأیید شما دارد: %s" % step["tool"])
+                             if lang != "en" else ("This step needs your confirmation: %s" % step["tool"]),
+                    "intent": step["tool"], "plan": plan, "requires_confirmation": True,
+                    "data": {"chain": out["results"], "pending_step": step,
+                             "action": {"type": step["tool"], "value": step["args"].get("account", ""),
+                                        "args": step["args"]}},
+                    "steps": [{"step": "llm_plan"}] + [{"step": "tool:" + r["tool"]} for r in out["results"]],
+                    "source": "llm", "tool": step["tool"], "elapsed_ms": elapsed}
+        if out["failed"]:
+            f = out["failed"]
+            reply = (("مرحله %(i)s (%(tool)s) انجام نشد: %(msg)s" % {"i": f["step"], "tool": f["tool"],
+                      "msg": f["message"]}) if lang != "en" else
+                     ("Step %(i)s (%(tool)s) failed: %(msg)s" % {"i": f["step"], "tool": f["tool"],
+                       "msg": f["message"]}))
+            if out["lines"]:
+                reply = "\n".join(out["lines"] + [reply])
+            return {"reply": reply, "intent": f["tool"], "plan": plan, "data": {"chain": out["results"]},
+                    "steps": [{"step": "llm_plan"}] + [{"step": "tool:" + r["tool"]} for r in out["results"]],
+                    "source": "llm", "tool": f["tool"], "failed_at": f["step"],
+                    "requires_confirmation": False, "elapsed_ms": elapsed}
+        reply = "\n".join(out["lines"]) or plan.get("say", "")
+        data = {"chain": out["results"], "account": out["account"]}
+        return {"reply": reply, "grounded_reply": reply, "intent": tool, "plan": plan,
+                "data": data, "tool": tool,
+                "steps": [{"step": "llm_plan"}] + [{"step": "tool:" + r["tool"]} for r in out["results"]],
+                "source": "llm", "elapsed_ms": elapsed}
+
     def handle(self, text, account="", fast_intent=None):
         """Try neural planning first; return None to let the NLU engine answer."""
         if not self.available():
             return None
         t0 = __import__("time").time()
-        plan = self.plan(text, account)
+        plan = self.plan_steps(text, account)
         if plan is None:
             return None
+        if plan.get("invalid_step"):
+            return {"reply": ("یکی از مراحل این درخواست با داده واقعی هم‌خوان نیست، پس هیچ کاری "
+                              "انجام نشد." if plan.get("lang") != "en" else
+                              "One step of that request does not match real data, so nothing ran."),
+                    "intent": "unresolved", "plan": plan, "data": {"invalid_step": plan["invalid_step"]},
+                    "steps": [{"step": "llm_plan"}, {"step": "validation_failed"}],
+                    "source": "llm", "tool": "", "requires_confirmation": False}
+        if plan.get("steps"):
+            if len(plan["steps"]) > 1:
+                return self._handle_chain(text, plan, account, t0)
+            only = plan["steps"][0]
+            plan = {"tool": only.get("tool"), "args": only.get("args") or {},
+                    "say": plan.get("say", ""), "permission": only.get("permission"),
+                    "lang": plan.get("lang"), "source": "llm"}
         if not plan["tool"]:
             if plan["say"]:
                 return {"reply": plan["say"], "intent": "conversation", "plan": plan,

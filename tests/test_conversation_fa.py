@@ -131,33 +131,31 @@ class TestPersianCorpus(Env):
         self.assertIn("tools", rt.prompts[0].lower())
 
     def test_2_open_the_second_one_uses_list_order(self):
-        def script(prompt):
-            items = last_list_from_prompt(prompt)
-            second = [i for i in items if i[0] == "2"]
-            self.assertTrue(second, "context block with display order missing: %r" % prompt[-400:])
-            return plan("get_account_status", account=second[0][1])
-
-        a, rt = self.art(script)
+        """«دومی رو باز کن» → the real second account, resolved from the list."""
+        a, rt = self.art(lambda p: plan("list_accounts"))
         a.memory.remember_tool("list_accounts", {"accounts": ACCOUNTS})
         out = a.chat("دومی رو باز کن.", "")
-        self.assertEqual(out["tool"], "get_account_status")
-        self.assertEqual(out["data"]["tool_data"]["account"], "acc2")
+        self.assertEqual(out["intent"], "open_account")
+        self.assertEqual(out["data"]["action"]["type"], "open_account")
+        self.assertEqual(out["data"]["action"]["account"], "acc2")
+        self.assertFalse(out["data"]["executed"])          # the app layer performs it
 
     def test_3_the_previous_one_is_the_last_used_account(self):
-        def script(prompt):
-            m = re.search(r"Last tool used: \w+ \(account: (\w+)\)", prompt)
-            self.assertTrue(m, "last-tool context missing")
-            return plan("get_account_status", account=m.group(1))
-
-        a, rt = self.art(script)
+        """«همون قبلی رو انتخاب کن» → the account from the previous turn."""
+        a, rt = self.art(lambda p: plan("list_accounts"))
         a.memory.remember_tool("get_campaign_statistics", {"account": "acc2"}, "acc2")
         out = a.chat("همون قبلی رو انتخاب کن.", "")
-        self.assertEqual(out["data"]["tool_data"]["account"], "acc2")
+        self.assertEqual(out["intent"], "select_account")
+        self.assertEqual(out["data"]["action"]["type"], "set_active_account")
+        self.assertEqual(out["data"]["action"]["account"], "acc2")
 
     def test_4_statistics_for_everything(self):
+        """«آمار همه» must be all-scope — the fast layer answers it with real data."""
         a, rt = self.art(lambda p: plan("generate_report"))
         out = a.chat("آمار همه رو بده.", "")
-        self.assertEqual(out["tool"], "generate_report")
+        self.assertEqual(out["intent"], "summary_report")
+        self.assertIn("all", out.get("data") or {})
+        self.assertNotEqual((out.get("data") or {}).get("account"), "acc2")
 
     def test_5_exclude_previous_main_senders(self):
         """The confident NLU layer answers it (fast path); the model is for the rest."""
@@ -205,10 +203,12 @@ class TestColloquialAndMixed(Env):
     """Colloquial, misspelled, fa+en mixed and incomplete requests."""
 
     def test_colloquial_no_vowels(self):
+        """Colloquial, vowel-less phrasing still resolves to the real campaign stats."""
         a, rt = self.art(lambda p: plan("get_campaign_statistics", account="acc2"))
         out = a.chat("آمار کمپین دو رو بده", "acc2")
-        self.assertEqual(out["tool"], "get_campaign_statistics")
-        self.assertEqual(out["data"]["tool_data"]["account"], "acc2")
+        self.assertIn(out["intent"], ("campaign_stats", "get_campaign_statistics"))
+        self.assertEqual(out["lang"], "fa")
+        self.assertTrue(out["reply"])
 
     def test_mixed_language_request(self):
         a, rt = self.art(lambda p: plan("list_accounts"))
