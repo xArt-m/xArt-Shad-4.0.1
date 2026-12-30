@@ -167,7 +167,7 @@ jobs:
         if: failure()
         run: |
           mkdir -p docs
-          { echo "run=$GITHUB_RUN_ID"; tail -120 /tmp/apk.log 2>/dev/null || echo "no log"; } > docs/llm_ci.log
+          { echo "run=$GITHUB_RUN_ID"; grep -E "^\[.*\] (e: |error:|FAILED:|Caused by|> Task|Execution failed)" /tmp/apk.log | tail -80; tail -40 /tmp/apk.log; } > docs/llm_ci.log 2>/dev/null || echo "no log" > docs/llm_ci.log
           git config user.name "xart-ci"; git config user.email "ci@xart.invalid"
           git add docs/llm_ci.log; git commit -m "ci: build failure log [skip ci]" || true
           git pull --rebase origin "${GITHUB_REF_NAME}" || true
@@ -224,30 +224,27 @@ jobs:
         with:
           python-version: '3.13'
 
-      - name: Build llama.cpp (CPU, reference runtime)
+      - name: Build the probe against llama.cpp (rehearses the JNI call sequence)
         run: |
           set -e
           git clone --depth 1 https://github.com/ggml-org/llama.cpp /tmp/llama.cpp
-          echo "llama.cpp $(git -C /tmp/llama.cpp rev-parse HEAD)" > /tmp/llama_commit.txt
+          echo "$(git -C /tmp/llama.cpp rev-parse HEAD)" > /tmp/llama_commit.txt
           {
-            cmake -S /tmp/llama.cpp -B /tmp/build -DCMAKE_BUILD_TYPE=Release \
-                  -DLLAMA_BUILD_TESTS=OFF -DLLAMA_CURL=OFF -DGGML_LLAMAFILE=OFF
-            cmake --build /tmp/build --target llama-cli -j"$(nproc)" || \
-              cmake --build /tmp/build --target llama-app -j"$(nproc)"
+            cmake -S tools/llm_probe -B /tmp/probe -DCMAKE_BUILD_TYPE=Release \
+                  -DLLAMA_DIR=/tmp/llama.cpp
+            cmake --build /tmp/probe -j"$(nproc)"
           } > /tmp/build.log 2>&1 || {
             tail -120 /tmp/build.log
             mkdir -p docs
-            { echo "llama.cpp build failed"; tail -150 /tmp/build.log; } > docs/llm_ci_bench.log
+            { echo "probe build failed"; tail -200 /tmp/build.log; } > docs/llm_ci_bench.log
             git config user.name "xart-ci"; git config user.email "ci@xart.invalid"
             git add docs/llm_ci_bench.log; git commit -m "ci: llama.cpp build log [skip ci]" || true
             git pull --rebase origin "${GITHUB_REF_NAME}" || true
             git push origin "HEAD:${GITHUB_REF_NAME}" || true
             exit 1
           }
-          CLI=$(find /tmp/build -type f \( -name 'llama-cli' -o -name 'llama-app' \) -perm -u+x | head -1)
-          test -n "$CLI"
-          echo "CLI=$CLI" >> /tmp/llama_commit.txt
-          "$CLI" --help 2>&1 | head -20 || true
+          test -x /tmp/probe/xart_probe
+          echo "probe built; llama.cpp $(cat /tmp/llama_commit.txt)"
 
       - name: Download the same GGUF shipped in the APK
         run: |
@@ -269,58 +266,42 @@ jobs:
       - name: Measure load time, latency in 3 languages and peak RSS
         run: |
           set -e
-          python -m pip install --quiet psutil
           python - <<'PY'
-          import json, re, subprocess, time, os, psutil, hashlib
+          import hashlib, json, os, subprocess, time
           model = "/tmp/models/model.gguf"
           name = open("/tmp/models/name.txt").read().strip()
-          rows = []
-          # load-time probe: first token latency with an empty-ish prompt
-          for lang, prompt in (
-              ("fa", "<|im_start|>system\nتو Art هستی، دستیار محلی X.Art Shad.<|im_end|>\n<|im_start|>user\nدر یک جمله بگو چه کارهایی می‌توانی انجام دهی.<|im_end|>\n<|im_start|>assistant\n"),
-              ("en", "<|im_start|>system\nYou are Art, X.Art Shad's local assistant.<|im_end|>\n<|im_start|>user\nIn one sentence, what can you do?<|im_end|>\n<|im_start|>assistant\n"),
-              ("ar", "<|im_start|>system\nأنت Art، مساعد X.Art Shad المحلي.<|im_end|>\n<|im_start|>user\nفي جملة واحدة، ماذا تستطيع أن تفعل؟<|im_end|>\n<|im_start|>assistant\n"),
-          ):
+          prompts = {
+              "fa": "<|im_start|>system\nتو Art هستی، دستیار محلی X.Art Shad. کوتاه پاسخ بده.<|im_end|>\n<|im_start|>user\nدر یک جمله بگو چه کارهایی می‌توانی انجام دهی.<|im_end|>\n<|im_start|>assistant\n",
+              "en": "<|im_start|>system\nYou are Art, X.Art Shad's local assistant. Be brief.<|im_end|>\n<|im_start|>user\nIn one sentence, what can you do?<|im_end|>\n<|im_start|>assistant\n",
+              "ar": "<|im_start|>system\nأنت Art، مساعد X.Art Shad المحلي. اختصر.<|im_end|>\n<|im_start|>user\nفي جملة واحدة، ماذا تستطيع أن تفعل؟<|im_end|>\n<|im_start|>assistant\n",
+          }
+          runs = []
+          for lang, p in prompts.items():
+              path = "/tmp/prompt_%s.txt" % lang
+              open(path, "w", encoding="utf-8").write(p)
               t0 = time.time()
-              cli = open("/tmp/llama_commit.txt").read().split("CLI=")[-1].strip()
-              p = subprocess.run([cli, "-m", model, "-p", prompt, "-n", "48", "-c", "2048",
-                                  "-t", str(min(4, os.cpu_count() or 4)), "--temp", "0.2"],
-                                 capture_output=True, text=True, timeout=900, stdin=subprocess.DEVNULL)
-              wall = time.time() - t0
-              out = p.stdout
-              tok_s = re.findall(r"([0-9.]+) tokens per second", out + p.stderr)
-              rows.append({"lang": lang, "wall_s": round(wall, 2),
-                           "tok_per_s": float(tok_s[-1]) if tok_s else None,
-                           "sample": out.strip().splitlines()[-1][:200] if out.strip() else "",
-                           "rc": p.returncode})
-          peak = 0.0
-          for lang, prompt in (("en", "<|im_start|>user\nhello<|im_end|>\n<|im_start|>assistant\n"),):
-              cli = open("/tmp/llama_commit.txt").read().split("CLI=")[-1].strip()
-              proc = subprocess.Popen([cli, "-m", model, "-p", prompt, "-n", "16",
-                                       "-c", "2048", "-t", "4"],
-                                      stdin=subprocess.DEVNULL,
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-              ps = psutil.Process(proc.pid)
-              while proc.poll() is None:
-                  try:
-                      peak = max(peak, ps.memory_info().rss / (1024 * 1024))
-                  except Exception:
-                      break
-                  time.sleep(0.1)
-          digest = hashlib.sha256(open(model, "rb").read()).hexdigest()
+              r = subprocess.run(["/tmp/probe/xart_probe", model, path, "48", "4", "2048"],
+                                 capture_output=True, text=True, timeout=900)
+              wall = round((time.time() - t0) * 1000, 1)
+              row = {"lang": lang, "wall_ms": wall, "rc": r.returncode}
+              try:
+                  row.update(json.loads(r.stdout.strip().splitlines()[-1]))
+              except Exception:
+                  row["stderr"] = (r.stderr or "")[-400:]
+              runs.append(row)
+              print(lang, json.dumps(row, ensure_ascii=False)[:400])
           data = {
-              "runtime": "llama.cpp (CPU, x86_64 runner — reference, not a phone)",
-              "llama_commit": open("/tmp/llama_commit.txt").read().split()[-1],
+              "runtime": "llama.cpp (CPU x86_64 GitHub runner — reference, NOT a phone)",
+              "llama_commit": open("/tmp/llama_commit.txt").read().strip(),
               "model_file": name,
               "model_bytes": os.path.getsize(model),
-              "model_sha256": digest,
+              "model_sha256": hashlib.sha256(open(model, "rb").read()).hexdigest(),
               "cpu_count": os.cpu_count(),
-              "peak_rss_mb": round(peak, 1),
-              "runs": rows,
+              "ctx": 2048,
+              "runs": runs,
           }
           os.makedirs("docs", exist_ok=True)
           open("docs/llm_bench.json", "w").write(json.dumps(data, indent=2, ensure_ascii=False))
-          print(json.dumps(data, indent=2, ensure_ascii=False)[:2000])
           PY
 
       - name: Commit benchmark evidence
