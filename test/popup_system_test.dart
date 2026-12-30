@@ -80,7 +80,7 @@ void main() {
       builder: (_) => const Text('first'),
     ));
     await tester.pumpAndSettle();
-    final second = await showArtBubble<void>(
+    final String? second = await showArtBubble<String>(
       context: ctx,
       tag: 'dup',
       builder: (_) => const Text('second'),
