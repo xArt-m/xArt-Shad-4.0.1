@@ -231,9 +231,9 @@ jobs:
           echo "llama.cpp $(git -C /tmp/llama.cpp rev-parse HEAD)" > /tmp/llama_commit.txt
           {
             cmake -S /tmp/llama.cpp -B /tmp/build -DCMAKE_BUILD_TYPE=Release \
-                  -DLLAMA_BUILD_TESTS=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_SERVER=OFF
+                  -DLLAMA_BUILD_TESTS=OFF -DLLAMA_CURL=OFF -DGGML_LLAMAFILE=OFF
             cmake --build /tmp/build --target llama-cli -j"$(nproc)" || \
-              cmake --build /tmp/build -j"$(nproc)"
+              cmake --build /tmp/build --target llama-app -j"$(nproc)"
           } > /tmp/build.log 2>&1 || {
             tail -120 /tmp/build.log
             mkdir -p docs
@@ -244,7 +244,7 @@ jobs:
             git push origin "HEAD:${GITHUB_REF_NAME}" || true
             exit 1
           }
-          CLI=$(find /tmp/build -type f -name 'llama-cli' -perm -u+x | head -1)
+          CLI=$(find /tmp/build -type f \( -name 'llama-cli' -o -name 'llama-app' \) -perm -u+x | head -1)
           test -n "$CLI"
           echo "CLI=$CLI" >> /tmp/llama_commit.txt
           "$CLI" --help 2>&1 | head -20 || true
