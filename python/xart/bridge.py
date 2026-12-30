@@ -1642,6 +1642,88 @@ def m_engine_chat(a):
     return _get_art().engine.chat(text, acc)
 
 
+def m_account_verify(a):
+    """Verify one account for real, then store its profile (stage E, §3)."""
+    from .account_health import verify_account
+    acc = _check_acc(a.get("account") or "")
+    rows = m_list_accounts({})["accounts"]
+    row = next((r for r in rows if r.get("account") == acc), {})
+    probe = _live_probe(acc)
+    prof = verify_account(_get_db(), store, acc, probe=probe, registry_row=row)
+    _save_profile(prof)
+    store.history_add("verify acc=%s level=%s" % (acc, prof["verification"]))
+    return prof
+
+
+def m_accounts_verify(a):
+    """Profiles for every registered account, with the verification level."""
+    from .account_health import verify_all
+    rows = m_list_accounts({})["accounts"]
+    probes = {r["account"]: _live_probe(r["account"]) for r in rows
+              if a.get("live", True)}
+    out = verify_all(_get_db(), store, rows, probes=probes)
+    for prof in out["accounts"]:
+        _save_profile(prof)
+    return out
+
+
+def m_accounts_profiles(a):
+    """Last stored profiles (real data, with the time they were checked)."""
+    return {"profiles": store.jload("account_profiles.json", {}),
+            "count": len(store.jload("account_profiles.json", {}))}
+
+
+def _save_profile(prof):
+    data = store.jload("account_profiles.json", {})
+    data[prof["account"]] = prof
+    store.jsave("account_profiles.json", data)
+    return prof
+
+
+def _live_probe(acc):
+    """What the service can tell us right now — or nothing, honestly.
+
+    Only an existing, live client is asked. No client means no answer, and the
+    profile says which fields are unknown instead of pretending they are fine.
+    """
+    client = _clients.get(acc)
+    if client is None:
+        return None
+    out = {"connection": True, "session": None, "send_capability": None, "limit": None}
+
+    async def ask():
+        me = await client.get_me()
+        return me is not None
+
+    try:
+        out["session"] = bool(run_async(ask(), 30))
+    except Exception as e:
+        out["connection"] = False
+        out["session"] = False
+        out["error"] = redact(str(e), 120)
+        return out
+    # A real send-capability check would transmit a message; we never do that
+    # silently, so it stays unknown until the user explicitly runs a test send.
+    out["send_capability"] = None
+    try:
+        lim = _get_db().active_limit(acc)
+        out["limit"] = {"blocked": bool(lim), "known": bool(lim and lim.get("known")),
+                        "wait_remaining_s": (lim or {}).get("wait_remaining_s", 0)}
+    except Exception:
+        out["limit"] = None
+    return out
+
+
+def m_art_suggestions(a):
+    """Chat suggestions computed from the real state of the app (§9)."""
+    from .account_health import suggestions
+    rows = m_list_accounts({})["accounts"]
+    stored = store.jload("account_profiles.json", {})
+    profiles = [stored[r["account"]] for r in rows if r["account"] in stored]
+    job = m_job_status({})
+    return {"suggestions": suggestions(_get_db(), store, rows, profiles, job)}
+
+
 def m_ai_scan_account(a):
     """Trigger a real account scan (read-only toward the platform)."""
     acc = _check_acc(a.get("account") or "")
