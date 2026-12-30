@@ -1,14 +1,13 @@
 exit=1
-commit=22f8bc04784953375f7c8eaee4ac73bf270b2a7d
-date=2026-12-30T23:47:08Z
-shown=1798674428022103333
-  error • Undefined name 'Bridge'. Try correcting the name to one that is defined, or defining the name • lib/ai/ai_chat_page.dart:53:23 • undefined_identifier
+commit=edf17f66cd83b5e2d01b98a87c5a8b94611458b6
+date=2026-12-30T23:49:45Z
+shown=1798674585264444358
+  error • This expression has a type of 'void' so its value can't be used. Try checking to see if you're using the correct API; there might be a function or call that returns void you didn't expect. Also check type parameters and variables which might also be void • test/popup_system_test.dart:89:12 • use_of_void_result
 --- raw (first 60 lines) ---
 Analyzing xArt-Shad-4.0.1...                                    
 
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ai/ai_chat_page.dart:2:1 • deprecated_member_use
 warning • The value of the field '_detailsOpen' isn't used. Try removing the field, or using it • lib/ai/ai_chat_page.dart:31:8 • unused_field
-  error • Undefined name 'Bridge'. Try correcting the name to one that is defined, or defining the name • lib/ai/ai_chat_page.dart:53:23 • undefined_identifier
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ai/art_actions.dart:1:1 • deprecated_member_use
    info • The import of 'dart:ui' is unnecessary because all of the used elements are also provided by the import of 'package:flutter/material.dart'. Try removing the import directive • lib/core/theme.dart:2:8 • unnecessary_import
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/core/theme.dart:3:1 • deprecated_member_use
@@ -58,5 +57,7 @@ warning • Unused import: '../design_system/motion.dart'. Try removing the impo
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/widgets/insights.dart:1:1 • deprecated_member_use
 warning • Unused import: '../core/i18n.dart'. Try removing the import directive • lib/widgets/insights.dart:2:8 • unused_import
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/widgets/island.dart:2:1 • deprecated_member_use
+   info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • test/popup_system_test.dart:9:1 • deprecated_member_use
+  error • This expression has a type of 'void' so its value can't be used. Try checking to see if you're using the correct API; there might be a function or call that returns void you didn't expect. Also check type parameters and variables which might also be void • test/popup_system_test.dart:89:12 • use_of_void_result
 
-52 issues found. (ran in 6.0s)
+53 issues found. (ran in 4.7s)
