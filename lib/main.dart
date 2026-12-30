@@ -97,6 +97,7 @@ class _RootGateState extends State<RootGate> {
     if (_onb) {
       return OnboardingPage(
         onDone: () {
+          if (app.replay) app.replay = false;
           setState(() => _onb = false);
         },
       );

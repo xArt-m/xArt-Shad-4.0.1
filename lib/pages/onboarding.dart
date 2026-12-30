@@ -65,6 +65,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
           if (_stage == _Stage.door) _doorOpen = true;
         });
         if (_stage == _Stage.tour) _startTourTimer();
+        if (_stage == _Stage.door) {
+          _after(const Duration(milliseconds: 1300), () {
+            if (mounted) widget.onDone();
+          });
+        }
       }
     } catch (_) {}
   }
