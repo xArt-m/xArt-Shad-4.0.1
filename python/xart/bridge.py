@@ -1400,7 +1400,8 @@ def _get_art():
             except Exception as e:
                 return {"ok": False, "error": friendly_error(e)}
 
-        art = Art(_get_db(), store, _accounts, _errors, _db_health)
+        art = Art(_get_db(), store, _accounts, _errors, _db_health,
+                  operation_status=_operation_status)
         _state["art"] = art
     return art
 
@@ -1607,6 +1608,30 @@ def m_ai_brains(a):
         "engine": "nlu_core",
         "llm_bundled": False,
     }
+
+
+def _operation_status():
+    if _job is None:
+        return {"status": "idle", "known": True}
+    snap = _job.snapshot()
+    snap["known"] = True
+    return snap
+
+
+def m_engine_status(a):
+    """Real status of the on-device engine (no network, LLM truth included)."""
+    return _get_art().engine.status()
+
+
+def m_engine_chat(a):
+    """Chat through the local engine: plan -> tools -> verification -> answer."""
+    text = str(a.get("text") or "").strip()
+    if not text:
+        raise ValueError("متن پیام خالی است.")
+    acc = str(a.get("account") or "")
+    if acc:
+        acc = _check_acc(acc)
+    return _get_art().engine.chat(text, acc)
 
 
 def m_ai_scan_account(a):

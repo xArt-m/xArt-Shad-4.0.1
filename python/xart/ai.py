@@ -239,7 +239,8 @@ class Art:
     """Central orchestrator: routes intents, synthesizes, gates sensitive ops."""
 
     def __init__(self, db, store, accounts_provider, errors_provider,
-                 db_health_provider=None, executor=None, lang="en"):
+                 db_health_provider=None, executor=None, lang="en",
+                 operation_status=None):
         self.db = db
         self.store = store
         self.lang = lang
@@ -253,7 +254,10 @@ class Art:
         self.tools = build_registry(db, store,
                                     {"sentinel": self.sentinel, "insight": self.insight,
                                      "guardian": self.guardian},
-                                    accounts_provider)
+                                    accounts_provider,
+                                    operation_status=operation_status)
+        from .local_engine import LocalEngine
+        self.engine = LocalEngine(db, store, self.tools, self.guardian, lang)
         self.memory = ArtMemory(store)
         self.executor = executor or (lambda plan: {"executed": False, "reason": "no_executor"})
         self._pending = {}

@@ -167,7 +167,20 @@ class Guardian:
                                     "en": "No restriction error is recorded for this account.",
                                     "ar": "لا يوجد خطأ قيد مسجل لهذا الحساب."}[lang]}
         last = dict(errs[0]) if errs else None
-        ex = self.explain_error((last or {}).get("message", ""), lang)
+        if last is not None:
+            ex = self.explain_error(last.get("message", ""), lang)
+        else:
+            # No error text survived, but a real official limit row does: explain
+            # that record instead of a generic message.
+            ex = {
+                "kind": "restriction", "restricted": True, "network_error": False,
+                "auth_error": False, "retry_after_s": int(lim.get("retry_after_s") or 0),
+                "certainty": "confirmed" if lim.get("official") else "documented",
+                "kb_id": None, "source": "send_limits row",
+                "explanation": limits.explain(lim, lang),
+                "safe_actions": self._actions(
+                    {"restricted": True, "network_error": False, "auth_error": False}, lang),
+            }
         ex.update({"account": account,
                    "restricted": bool(lim) or ex["restricted"],
                    "wait_remaining_s": (lim or {}).get("wait_remaining_s", 0),

@@ -247,6 +247,13 @@ def build_registry(db, store, brains, accounts_provider, operation_status=None):
     reg.register("generate_report", generate_report,
                  description="ساخت گزارش از داده واقعی (یک حساب یا همه)")
 
+    def explain_restriction(a):
+        acc = _need_account(a)["account"]
+        return guardian.why_restricted(acc, str(a.get("lang") or "en"))
+
+    reg.register("explain_restriction", explain_restriction,
+                 description="دلیل واقعی محدودیت یک حساب از خطاهای ثبت‌شده")
+
     def threshold_check(_a):
         return guardian.threshold_question("fa")
 
