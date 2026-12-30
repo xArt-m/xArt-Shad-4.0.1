@@ -43,11 +43,28 @@ class _ArtChatPageState extends State<ArtChatPage> {
     });
   }
 
+  /// Real suggestions for this user right now (unverified accounts, blocked
+  /// accounts, failed or unknown sends, a running operation…). Empty until the
+  /// backend answers, so nothing fake is ever shown.
+  List<Map<String, dynamic>> _sugg = [];
+
+  Future<void> _loadSuggestions() async {
+    try {
+      final d = await Bridge.map('art_suggestions');
+      final list = ((d['suggestions'] as List?) ?? [])
+          .map((e) => (e as Map).cast<String, dynamic>())
+          .toList();
+      if (!mounted) return;
+      setState(() => _sugg = list);
+    } catch (_) {}
+  }
+
   @override
   void initState() {
     super.initState();
     app.addListener(_onApp);
     _hello();
+    _loadSuggestions();
     if (widget.initialPrompt.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _send(widget.initialPrompt));
     }
@@ -88,6 +105,8 @@ class _ArtChatPageState extends State<ArtChatPage> {
   }
 
   Future<void> _send([String? preset]) async {
+    // suggestions follow the state, so they are refreshed with every turn
+    Future<void>.microtask(_loadSuggestions);
     final text = (preset ?? _in.text).trim();
     if (text.isEmpty || _busy) return;
     HapticFeedback.selectionClick();
@@ -709,6 +728,39 @@ class _ArtChatPageState extends State<ArtChatPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_sugg.isNotEmpty && !_busy)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: SizedBox(
+                height: 34,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: _sugg.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (_, i) {
+                    final sug = _sugg[i];
+                    return GestureDetector(
+                      onTap: () => _send(sug['text'] as String? ?? ''),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: DS.charcoal,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: DS.line, width: 0.8),
+                        ),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.auto_awesome_rounded, size: 13, color: DS.accent),
+                          const SizedBox(width: 6),
+                          Text(sug['text'] as String? ?? '',
+                              style: TextStyle(color: DS.fg, fontSize: 12.5,
+                                  fontWeight: FontWeight.w600)),
+                        ]),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
           Row(children: [
             Expanded(
               child: Container(

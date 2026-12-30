@@ -5,6 +5,7 @@ import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
 import '../design_system/ds.dart';
+import '../design_system/motion.dart';
 import '../widgets/common.dart';
 
 class AccountsPage extends StatefulWidget {
@@ -15,6 +16,50 @@ class AccountsPage extends StatefulWidget {
 
 class _AccountsPageState extends State<AccountsPage> {
   final Set<String> _busy = {};
+  /// Real verification profiles, keyed by account id (stage E, §3).
+  Map<String, Map<String, dynamic>> _profiles = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfiles();
+  }
+
+  Future<void> _loadProfiles() async {
+    try {
+      final d = await Bridge.map('accounts_profiles');
+      final raw = (d['profiles'] as Map?)?.cast<String, dynamic>() ?? {};
+      if (!mounted) return;
+      setState(() {
+        _profiles = raw.map((k, v) => MapEntry(k, (v as Map).cast<String, dynamic>()));
+      });
+    } catch (_) {}
+  }
+
+  /// Verification runs on its own after every login and can be re-run by hand.
+  Future<void> _verify(String acc) async {
+    await _run(acc, () async {
+      final p = await Bridge.map('account_verify', {'account': acc});
+      if (!mounted) return;
+      setState(() => _profiles = {..._profiles, acc: p});
+      final unknown = (p['unknown_fields'] as List?)?.length ?? 0;
+      showMsg(context, 'verify_done'.trf([p['verification'] ?? '', '$unknown']),
+          error: p['verification'] != 'complete');
+    });
+  }
+
+  Future<void> _verifyAll() async {
+    try {
+      final d = await Bridge.map('accounts_verify');
+      final list = (d['accounts'] as List?) ?? [];
+      if (!mounted) return;
+      setState(() {
+        _profiles = {
+          for (final p in list) (p as Map)['account'] as String: p.cast<String, dynamic>()
+        };
+      });
+    } catch (_) {}
+  }
 
   Future<void> _run(String acc, Future<void> Function() f) async {
     setState(() => _busy.add(acc));
@@ -28,8 +73,14 @@ class _AccountsPageState extends State<AccountsPage> {
   }
 
   Future<void> _addAccount() async {
-    final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const LoginPage()));
-    if (ok == true && mounted) showMsg(context, 'login_ok'.tr);
+    final ok = await Navigator.of(context).push<bool>(
+        ArtMotion.pageRoute(const LoginPage(), name: 'login'));
+    if (ok == true && mounted) {
+      showMsg(context, 'login_ok'.tr);
+      // §3: the account must be checked right after it enters, not later.
+      await app.refreshAccounts();
+      await _verifyAll();
+    }
   }
 
   void _info(Map<String, dynamic> a) {
@@ -202,6 +253,7 @@ class _AccountsPageState extends State<AccountsPage> {
           if (isActive) Pill('active'.tr, color: C.cyan, icon: Icons.star_rounded),
           a['connected'] == true ? Pill('connected'.tr, color: C.ok, icon: Icons.circle) : Pill('saved'.tr, color: C.warn, icon: Icons.lock_outline_rounded),
           Pill('${'contacts'.tr}: ${a['contacts'] ?? 0}', color: C.purple),
+          _verifyPill(acc),
         ]),
         const SizedBox(height: 12),
         Wrap(spacing: 8, runSpacing: 8, children: [
@@ -217,6 +269,12 @@ class _AccountsPageState extends State<AccountsPage> {
                       await app.refreshAccounts();
                       if (mounted) showMsg(context, 'connected'.tr);
                     }),
+          ),
+          GlassButton(
+            label: 'verify'.tr,
+            icon: Icons.fact_check_outlined,
+            color: C.cyan,
+            onPressed: busy ? null : () => _verify(acc),
           ),
           GlassButton(label: 'info'.tr, icon: Icons.info_outline_rounded, color: C.purple, onPressed: busy ? null : () => _info(a)),
           GlassButton(
@@ -234,6 +292,24 @@ class _AccountsPageState extends State<AccountsPage> {
         ]),
       ]),
     );
+  }
+}
+
+/// The verification state of one account, taken from its real profile.
+/// No profile means "not verified" — never an optimistic "ready".
+extension _VerifyPill on _AccountsPageState {
+  Widget _verifyPill(String acc) {
+    final p = _profiles[acc];
+    if (p == null) {
+      return Pill('verify_none'.tr, color: C.text2, icon: Icons.help_outline_rounded);
+    }
+    final level = '${p['verification'] ?? ''}';
+    if (level == 'complete') {
+      return Pill('verify_complete'.tr, color: C.ok, icon: Icons.verified_rounded);
+    }
+    final unknown = (p['unknown_fields'] as List?)?.length ?? 0;
+    return Pill('${'verify_partial'.tr} · $unknown', color: C.warn,
+        icon: Icons.fact_check_outlined);
   }
 }
 
