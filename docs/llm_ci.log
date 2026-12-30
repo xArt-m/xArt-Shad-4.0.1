@@ -1,93 +1,93 @@
-run=52825931493
-[        ] 	at org.gradle.internal.execution.steps.LoadPreviousExecutionStateStep.execute(LoadPreviousExecutionStateStep.java:23)
-[        ] 	at org.gradle.internal.execution.steps.HandleStaleOutputsStep.execute(HandleStaleOutputsStep.java:75)
-[        ] 	at org.gradle.internal.execution.steps.HandleStaleOutputsStep.execute(HandleStaleOutputsStep.java:41)
-[        ] 	at org.gradle.internal.execution.steps.AssignMutableWorkspaceStep.lambda$execute$0(AssignMutableWorkspaceStep.java:35)
-[        ] 	at org.gradle.api.internal.tasks.execution.TaskExecution$4.withWorkspace(TaskExecution.java:289)
-[        ] 	at org.gradle.internal.execution.steps.AssignMutableWorkspaceStep.execute(AssignMutableWorkspaceStep.java:31)
-[        ] 	at org.gradle.internal.execution.steps.AssignMutableWorkspaceStep.execute(AssignMutableWorkspaceStep.java:22)
-[        ] 	at org.gradle.internal.execution.steps.ChoosePipelineStep.execute(ChoosePipelineStep.java:40)
-[        ] 	at org.gradle.internal.execution.steps.ChoosePipelineStep.execute(ChoosePipelineStep.java:23)
-[        ] 	at org.gradle.internal.execution.steps.ExecuteWorkBuildOperationFiringStep.lambda$execute$2(ExecuteWorkBuildOperationFiringStep.java:67)
-[        ] 	at java.base/java.util.Optional.orElseGet(Optional.java:364)
-[        ] 	at org.gradle.internal.execution.steps.ExecuteWorkBuildOperationFiringStep.execute(ExecuteWorkBuildOperationFiringStep.java:67)
-[        ] 	at org.gradle.internal.execution.steps.ExecuteWorkBuildOperationFiringStep.execute(ExecuteWorkBuildOperationFiringStep.java:39)
-[        ] 	at org.gradle.internal.execution.steps.IdentityCacheStep.execute(IdentityCacheStep.java:46)
-[        ] 	at org.gradle.internal.execution.steps.IdentityCacheStep.execute(IdentityCacheStep.java:34)
-[        ] 	at org.gradle.internal.execution.steps.IdentifyStep.execute(IdentifyStep.java:48)
-[        ] 	at org.gradle.internal.execution.steps.IdentifyStep.execute(IdentifyStep.java:35)
-[        ] 	at org.gradle.internal.execution.impl.DefaultExecutionEngine$1.execute(DefaultExecutionEngine.java:61)
-[        ] 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.executeIfValid(ExecuteActionsTaskExecuter.java:127)
-[        ] 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.execute(ExecuteActionsTaskExecuter.java:116)
-[        ] 	at org.gradle.api.internal.tasks.execution.ProblemsTaskPathTrackingTaskExecuter.execute(ProblemsTaskPathTrackingTaskExecuter.java:40)
-[        ] 	at org.gradle.api.internal.tasks.execution.FinalizePropertiesTaskExecuter.execute(FinalizePropertiesTaskExecuter.java:46)
-[        ] 	at org.gradle.api.internal.tasks.execution.ResolveTaskExecutionModeExecuter.execute(ResolveTaskExecutionModeExecuter.java:51)
-[        ] 	at org.gradle.api.internal.tasks.execution.SkipTaskWithNoActionsExecuter.execute(SkipTaskWithNoActionsExecuter.java:57)
-[        ] 	at org.gradle.api.internal.tasks.execution.SkipOnlyIfTaskExecuter.execute(SkipOnlyIfTaskExecuter.java:74)
-[        ] 	at org.gradle.api.internal.tasks.execution.CatchExceptionTaskExecuter.execute(CatchExceptionTaskExecuter.java:36)
-[        ] 	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter$1.executeTask(EventFiringTaskExecuter.java:77)
-[        ] 	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter$1.call(EventFiringTaskExecuter.java:55)
-[        ] 	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter$1.call(EventFiringTaskExecuter.java:52)
-[        ] 	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:209)
-[        ] 	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:204)
-[        ] 	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
-[        ] 	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
-[        ] 	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:166)
-[        ] 	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
-[        ] 	at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:53)
-[        ] 	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter.execute(EventFiringTaskExecuter.java:52)
-[        ] 	at org.gradle.execution.plan.LocalTaskNodeExecutor.execute(LocalTaskNodeExecutor.java:42)
-[        ] 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$InvokeNodeExecutorsAction.execute(DefaultTaskExecutionGraph.java:331)
-[        ] 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$InvokeNodeExecutorsAction.execute(DefaultTaskExecutionGraph.java:318)
-[        ] 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$BuildOperationAwareExecutionAction.lambda$execute$0(DefaultTaskExecutionGraph.java:314)
-[        ] 	at org.gradle.internal.operations.CurrentBuildOperationRef.with(CurrentBuildOperationRef.java:85)
-[        ] 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$BuildOperationAwareExecutionAction.execute(DefaultTaskExecutionGraph.java:314)
-[        ] 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$BuildOperationAwareExecutionAction.execute(DefaultTaskExecutionGraph.java:303)
-[        ] 	at org.gradle.execution.plan.DefaultPlanExecutor$ExecutorWorker.execute(DefaultPlanExecutor.java:459)
-[        ] 	at org.gradle.execution.plan.DefaultPlanExecutor$ExecutorWorker.run(DefaultPlanExecutor.java:376)
-[        ] 	at org.gradle.internal.concurrent.ExecutorPolicy$CatchAndRecordFailures.onExecute(ExecutorPolicy.java:64)
-[        ] 	at org.gradle.internal.concurrent.AbstractManagedExecutor$1.run(AbstractManagedExecutor.java:48)
-[        ] 	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136)
-[        ] 	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635)
-[        ] 	at java.base/java.lang.Thread.run(Thread.java:840)
+run=52827630832
+[        ] > Task :shared_preferences_android:generateReleaseRFile
+[  +88 ms] > Task :app:stripReleaseDebugSymbols
+[ +795 ms] > Task :app:extractReleasePythonBuildPackages
+[ +198 ms] > Task :app:extractReleaseNativeSymbolTables
+[+1798 ms] > Task :shared_preferences_android:compileReleaseKotlin
+[+1701 ms] > Task :shared_preferences_android:compileReleaseKotlin
+[ +397 ms] > Task :app:mergeReleaseNativeDebugMetadata
+[        ] > Task :app:installReleasePythonRequirements
+[ +399 ms] > Task :shared_preferences_android:compileReleaseKotlin
+[+1599 ms] > Task :app:installReleasePythonRequirements
+[+1999 ms] > Task :shared_preferences_android:compileReleaseJavaWithJavac
+[        ] > Task :shared_preferences_android:mergeReleaseGeneratedProguardFiles
+[        ] > Task :shared_preferences_android:exportReleaseConsumerProguardFiles
+[  +99 ms] > Task :app:mergeReleasePythonSources
+[        ] > Task :app:generateReleasePythonProxies
+[        ] > Task :app:cleanMergeReleaseAssets UP-TO-DATE
+[        ] > Task :shared_preferences_android:writeReleaseAarMetadata
+[        ] > Task :app:mergeReleaseShaders
+[        ] > Task :app:compileReleaseShaders NO-SOURCE
+[        ] > Task :app:generateReleaseAssets UP-TO-DATE
+[        ] > Task :app:checkReleaseAarMetadata
+[ +693 ms] > Task :app:generateReleasePythonMiscAssets
+[ +502 ms] > Task :app:generateReleasePythonRequirementsAssets
+[        ] > Task :app:generateReleasePythonSourceAssets
+[        ] > Task :app:generateReleasePythonBuildAssets
+[        ] > Task :shared_preferences_android:mergeReleaseShaders
+[   +1 ms] > Task :shared_preferences_android:compileReleaseShaders NO-SOURCE
+[        ] > Task :shared_preferences_android:generateReleaseAssets UP-TO-DATE
+[        ] > Task :shared_preferences_android:mergeReleaseAssets
+[+1493 ms] > Task :app:mergeReleaseAssets
+[        ] > Task :app:copyFlutterAssetsRelease
+[        ] > Task :app:generateReleaseResValues
+[  +93 ms] > Task :app:mapReleaseSourceSetPaths
+[        ] > Task :app:generateReleaseResources
+[ +100 ms] > Task :app:packageReleaseResources
+[        ] > Task :app:createReleaseCompatibleScreenManifests
+[        ] > Task :app:extractDeepLinksRelease
+[        ] > Task :shared_preferences_android:extractDeepLinksRelease
+[        ] > Task :app:parseReleaseLocalResources
+[        ] > Task :shared_preferences_android:processReleaseManifest
+[ +199 ms] > Task :app:javaPreCompileRelease
+[        ] > Task :shared_preferences_android:bundleLibCompileToJarRelease
+[ +102 ms] > Task :app:processReleaseMainManifest
+[  +66 ms] > Task :app:processReleaseManifest
+[        ] > Task :shared_preferences_android:prepareReleaseArtProfile
+[        ] > Task :app:mergeReleaseArtProfile
+[        ] > Task :shared_preferences_android:bundleLibRuntimeToJarRelease
+[        ] > Task :app:extractProguardFiles
+[        ] > Task :shared_preferences_android:processReleaseJavaRes
+[        ] > Task :app:mergeReleaseStartupProfile
+[        ] > Task :app:processReleaseManifestForPackage
+[  +96 ms] > Task :app:extractReleaseVersionControlInfo
+[        ] > Task :shared_preferences_android:createFullJarRelease
+[        ] > Task :shared_preferences_android:extractProguardFiles
+[ +198 ms] > Task :app:mergeReleaseResources
+[ +978 ms] > Task :app:compressReleaseAssets
+[ +500 ms] > Task :shared_preferences_android:generateReleaseLintModel
+[        ] > Task :shared_preferences_android:stripReleaseDebugSymbols NO-SOURCE
+[        ] > Task :shared_preferences_android:prepareLintJarForPublish
+[        ] > Task :shared_preferences_android:extractDeepLinksForAarRelease
+[        ] > Task :shared_preferences_android:copyReleaseJniLibsProjectAndLocalJars
+[ +195 ms] > Task :app:processReleaseResources
+[+1796 ms] > Task :shared_preferences_android:extractReleaseAnnotations
+[        ] > Task :shared_preferences_android:mergeReleaseConsumerProguardFiles
+[        ] > Task :shared_preferences_android:mergeReleaseJavaResource
+[        ] > Task :shared_preferences_android:writeReleaseLintModelMetadata
+[        ] > Task :shared_preferences_android:syncReleaseLibJars
+[        ] > Task :shared_preferences_android:bundleReleaseLocalLintAar
+[ +192 ms] > Task :shared_preferences_android:generateReleaseLintVitalModel
+[ +298 ms] > Task :app:collectReleaseDependencies
+[ +101 ms] > Task :app:sdkReleaseDependencyData
+[+1098 ms] > Task :app:compileReleaseKotlin
+[        ] e: file:///home/runner/work/xArt-Shad-4.0.1/xArt-Shad-4.0.1/android/app/src/main/kotlin/com/xart/shad/MainActivity.kt:48:17 Unresolved reference 'ModelProvisioner'.
+[        ] e: file:///home/runner/work/xArt-Shad-4.0.1/xArt-Shad-4.0.1/android/app/src/main/kotlin/com/xart/shad/ModelProvisioner.kt:70:1 Syntax error: Unclosed comment.
+[        ] > Task :app:compileReleaseKotlin FAILED
+[        ] > Task :app:validateSigningRelease
+[  +98 ms] > Task :shared_preferences_android:lintVitalAnalyzeRelease
+[        ] Execution failed for task ':app:compileReleaseKotlin'.
+[        ] Caused by: org.gradle.workers.internal.DefaultWorkerExecutor$WorkExecutionException: A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
 [        ] Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilation error. See log for more details
-[        ] 	at org.jetbrains.kotlin.gradle.tasks.TasksUtilsKt.throwExceptionIfCompilationFailed(tasksUtils.kt:21)
-[        ] 	at org.jetbrains.kotlin.compilerRunner.GradleKotlinCompilerWork.run(GradleKotlinCompilerWork.kt:119)
-[        ] 	at org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction.execute(GradleCompilerRunnerWithWorkers.kt:76)
-[        ] 	at org.gradle.workers.internal.DefaultWorkerServer.execute(DefaultWorkerServer.java:63)
-[        ] 	at org.gradle.workers.internal.NoIsolationWorkerFactory$1$1.create(NoIsolationWorkerFactory.java:66)
-[        ] 	at org.gradle.workers.internal.NoIsolationWorkerFactory$1$1.create(NoIsolationWorkerFactory.java:62)
-[        ] 	at org.gradle.internal.classloader.ClassLoaderUtils.executeInClassloader(ClassLoaderUtils.java:100)
-[        ] 	at org.gradle.workers.internal.NoIsolationWorkerFactory$1.lambda$execute$0(NoIsolationWorkerFactory.java:62)
-[        ] 	at org.gradle.workers.internal.AbstractWorker$1.call(AbstractWorker.java:44)
-[        ] 	at org.gradle.workers.internal.AbstractWorker$1.call(AbstractWorker.java:41)
-[        ] 	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:209)
-[        ] 	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:204)
-[        ] 	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
-[        ] 	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
-[        ] 	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:166)
-[        ] 	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
-[        ] 	at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:53)
-[        ] 	at org.gradle.workers.internal.AbstractWorker.executeWrappedInBuildOperation(AbstractWorker.java:41)
-[        ] 	at org.gradle.workers.internal.NoIsolationWorkerFactory$1.execute(NoIsolationWorkerFactory.java:59)
-[        ] 	at org.gradle.workers.internal.DefaultWorkerExecutor.lambda$submitWork$0(DefaultWorkerExecutor.java:174)
-[        ] 	at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:264)
-[        ] 	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.runExecution(DefaultConditionalExecutionQueue.java:194)
-[        ] 	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.access$700(DefaultConditionalExecutionQueue.java:127)
-[        ] 	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner$1.run(DefaultConditionalExecutionQueue.java:169)
-[        ] 	at org.gradle.internal.Factories$1.create(Factories.java:31)
-[        ] 	at org.gradle.internal.work.DefaultWorkerLeaseService.withLocks(DefaultWorkerLeaseService.java:263)
-[        ] 	at org.gradle.internal.work.DefaultWorkerLeaseService.runAsWorkerThread(DefaultWorkerLeaseService.java:127)
-[        ] 	at org.gradle.internal.work.DefaultWorkerLeaseService.runAsWorkerThread(DefaultWorkerLeaseService.java:132)
-[        ] 	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.runBatch(DefaultConditionalExecutionQueue.java:164)
-[        ] 	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.run(DefaultConditionalExecutionQueue.java:133)
-[        ] 	at java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:539)
-[        ] 	at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:264)
-[        ] 	... 5 more
-[        ] BUILD FAILED in 6m 24s
-[ +410 ms] Running Gradle task 'assembleRelease'... (completed in 385.2s)
-[   +2 ms] "flutter apk" took 385,440ms.
-[   +5 ms] Gradle task assembleRelease failed with exit code 1
+[        ] BUILD FAILED in 5m 57s
+[        ] Deprecated Gradle features were used in this build, making it incompatible with Gradle 9.0.
+[        ] You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+[        ] For more on this, please refer to https://docs.gradle.org/8.12/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+[        ] 91 actionable tasks: 86 executed, 5 up-to-date
+[        ] Gradle was unable to watch the file system for changes. Unable to watch same file twice via different paths: Already watching path: /home/runner/work/xArt-Shad-4.0.1/xArt-Shad-4.0.1/android.
+[ +478 ms] Running Gradle task 'assembleRelease'... (completed in 358.0s)
+[   +1 ms] "flutter apk" took 358,197ms.
+[   +4 ms] Gradle task assembleRelease failed with exit code 1
 [        ] 
            #0      throwToolExit (package:flutter_tools/src/base/common.dart:34:3)
            #1      AndroidGradleBuilder.buildGradleApp (package:flutter_tools/src/android/gradle.dart:600:7)
