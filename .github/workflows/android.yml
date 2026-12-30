@@ -159,7 +159,19 @@ jobs:
           exit $code
 
       - name: Build APK
-        run: flutter build apk --release --target-platform android-arm64,android-x64
+        run: |
+          set -o pipefail
+          flutter build apk --release --target-platform android-arm64,android-x64 --verbose 2>&1 | tee /tmp/apk.log
+
+      - name: Report build failure (evidence committed, not hidden)
+        if: failure()
+        run: |
+          mkdir -p docs
+          { echo "run=$GITHUB_RUN_ID"; tail -120 /tmp/apk.log 2>/dev/null || echo "no log"; } > docs/llm_ci.log
+          git config user.name "xart-ci"; git config user.email "ci@xart.invalid"
+          git add docs/llm_ci.log; git commit -m "ci: build failure log [skip ci]" || true
+          git pull --rebase origin "${GITHUB_REF_NAME}" || true
+          git push origin "HEAD:${GITHUB_REF_NAME}" || true
 
       - name: Verify package id and label
         run: |
@@ -217,11 +229,24 @@ jobs:
           set -e
           git clone --depth 1 https://github.com/ggml-org/llama.cpp /tmp/llama.cpp
           echo "llama.cpp $(git -C /tmp/llama.cpp rev-parse HEAD)" > /tmp/llama_commit.txt
-          cmake -S /tmp/llama.cpp -B /tmp/build -DCMAKE_BUILD_TYPE=Release \
-                -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_CURL=OFF \
-                -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=ON
-          cmake --build /tmp/build --target llama-cli -j"$(nproc)"
-          /tmp/build/bin/llama-cli --version || true
+          {
+            cmake -S /tmp/llama.cpp -B /tmp/build -DCMAKE_BUILD_TYPE=Release \
+                  -DLLAMA_BUILD_TESTS=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_SERVER=OFF
+            cmake --build /tmp/build -j"$(nproc)"
+          } > /tmp/build.log 2>&1 || {
+            tail -120 /tmp/build.log
+            mkdir -p docs
+            { echo "llama.cpp build failed"; tail -150 /tmp/build.log; } > docs/llm_ci.log
+            git config user.name "xart-ci"; git config user.email "ci@xart.invalid"
+            git add docs/llm_ci.log; git commit -m "ci: llama.cpp build log [skip ci]" || true
+            git pull --rebase origin "${GITHUB_REF_NAME}" || true
+            git push origin "HEAD:${GITHUB_REF_NAME}" || true
+            exit 1
+          }
+          CLI=$(find /tmp/build -type f -name 'llama-cli' -perm -u+x | head -1)
+          test -n "$CLI"
+          echo "CLI=$CLI" >> /tmp/llama_commit.txt
+          "$CLI" --help 2>&1 | head -20 || true
 
       - name: Download the same GGUF shipped in the APK
         run: |
@@ -256,10 +281,10 @@ jobs:
               ("ar", "<|im_start|>system\nأنت Art، مساعد X.Art Shad المحلي.<|im_end|>\n<|im_start|>user\nفي جملة واحدة، ماذا تستطيع أن تفعل؟<|im_end|>\n<|im_start|>assistant\n"),
           ):
               t0 = time.time()
-              p = subprocess.run(["/tmp/build/bin/llama-cli", "-m", model, "-p", prompt,
-                                  "-n", "48", "-c", "2048", "-t", str(min(4, os.cpu_count() or 4)),
-                                  "--temp", "0.2", "--no-display-prompt", "-no-cnv"],
-                                 capture_output=True, text=True, timeout=900)
+              cli = open("/tmp/llama_commit.txt").read().split("CLI=")[-1].strip()
+              p = subprocess.run([cli, "-m", model, "-p", prompt, "-n", "48", "-c", "2048",
+                                  "-t", str(min(4, os.cpu_count() or 4)), "--temp", "0.2"],
+                                 capture_output=True, text=True, timeout=900, stdin=subprocess.DEVNULL)
               wall = time.time() - t0
               out = p.stdout
               tok_s = re.findall(r"([0-9.]+) tokens per second", out + p.stderr)
@@ -269,9 +294,10 @@ jobs:
                            "rc": p.returncode})
           peak = 0.0
           for lang, prompt in (("en", "<|im_start|>user\nhello<|im_end|>\n<|im_start|>assistant\n"),):
-              proc = subprocess.Popen(["/tmp/build/bin/llama-cli", "-m", model, "-p", prompt,
-                                       "-n", "16", "-c", "2048", "-t", "4", "-no-cnv",
-                                       "--no-display-prompt"],
+              cli = open("/tmp/llama_commit.txt").read().split("CLI=")[-1].strip()
+              proc = subprocess.Popen([cli, "-m", model, "-p", prompt, "-n", "16",
+                                       "-c", "2048", "-t", "4"],
+                                      stdin=subprocess.DEVNULL,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
               ps = psutil.Process(proc.pid)
               while proc.poll() is None:

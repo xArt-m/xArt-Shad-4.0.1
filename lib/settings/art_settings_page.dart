@@ -731,7 +731,7 @@ class _AIModelPageState extends State<AIModelPage> {
                 GlassCard(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [
-                      const ArtAvatar(size: 34, speaking: active),
+                      ArtAvatar(size: 34, speaking: active),
                       const SizedBox(width: 10),
                       Expanded(child: Text(A.t('model_active'), style: DS.h2)),
                       ArtPill(
