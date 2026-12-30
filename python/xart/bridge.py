@@ -1676,6 +1676,56 @@ def m_llm_unload(a):
     return {"unload": art.model.unload(), "status": art.model.status()}
 
 
+_downloader = None
+DEFAULT_MANIFEST_URL = ("https://github.com/xArt-m/xArt-Shad-4.0.1/releases/download/"
+                        "v5.0.2/model-manifest.json")
+
+
+def _get_downloader():
+    global _downloader
+    if _downloader is None:
+        from .model_download import ModelDownloader
+        _downloader = ModelDownloader(_get_art().model.models_dir())
+    return _downloader
+
+
+def _install_if_done(st):
+    """After a verified download, register the model — and only then."""
+    if not st.get("done") or st.get("installed"):
+        return st
+    try:
+        art = _get_art()
+        path = os.path.join(art.model.models_dir(), st["name"])
+        rep = art.model.install(path, expected_sha256=st.get("sha256", ""))
+        st["install"] = rep
+        st["installed"] = bool(rep.get("ok", True))
+        st["status"] = art.model.status()
+    except Exception as e:
+        st["install"] = {"ok": False, "error": str(e)}
+        st["installed"] = False
+    return st
+
+
+def m_llm_download(a):
+    d = _get_downloader()
+    manifest = a.get("manifest")
+    if not manifest:
+        import json as _json
+        import urllib.request as _u
+        url = str(a.get("manifest_url") or DEFAULT_MANIFEST_URL)
+        with _u.urlopen(url, timeout=30) as r:
+            manifest = _json.loads(r.read().decode("utf-8"))
+    return {"download": d.start(manifest, in_background=True)}
+
+
+def m_llm_download_status(a):
+    return {"download": _install_if_done(_get_downloader().status())}
+
+
+def m_llm_download_cancel(a):
+    return {"download": _get_downloader().cancel()}
+
+
 def m_llm_install(a):
     """Install a GGUF that the user picked (GUID path or app storage path)."""
     src = str(a.get("path") or "")

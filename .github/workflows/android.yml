@@ -48,6 +48,9 @@ jobs:
           python tests/test_local_engine.py
           python tests/test_llm.py
           python tests/test_conversation_fa.py
+          python tests/test_account_ops.py
+          python tests/test_planner_safety.py
+          python tests/test_model_download.py
 
       - name: Inspect darkob requirements (info only)
         continue-on-error: true
@@ -92,7 +95,7 @@ jobs:
       - name: Download local GGUF model
         run: |
           set -e
-          mkdir -p android/app/src/main/assets/models
+          mkdir -p /tmp/models assets/models
           python - <<'PY'
           import json, os, sys, urllib.request
           repo = "Qwen/Qwen2.5-0.5B-Instruct-GGUF"
@@ -114,8 +117,7 @@ jobs:
           if pick is None:
               print("no Q4_K_M gguf in repo", files); sys.exit(1)
           url = "https://huggingface.co/%s/resolve/main/%s" % (repo, pick)
-          dst = os.path.join("android/app/src/main/assets/models",
-                             "qwen2.5-0.5b-instruct-q4_k_m.gguf")
+          dst = "/tmp/models/qwen2.5-0.5b-instruct-q4_k_m.gguf"
           print("downloading", url)
           urllib.request.urlretrieve(url, dst)
           size = os.path.getsize(dst)
@@ -126,7 +128,7 @@ jobs:
               "repo=%s\nfile=%s\nbytes=%d\nsha256=%s\n" % (
                   repo, pick, size, __import__("hashlib").sha256(open(dst, "rb").read()).hexdigest()))
           PY
-          sha256sum android/app/src/main/assets/models/*.gguf
+          sha256sum /tmp/models/*.gguf
           {
             echo "# Local model build facts"
             echo
@@ -195,7 +197,10 @@ jobs:
           } > docs/apk_contents.txt
           cat docs/apk_contents.txt
           grep -q "lib/arm64-v8a/libxart_llama.so" /tmp/ziplist.txt
-          grep -q "assets/models/.*\.gguf" /tmp/ziplist.txt || grep -qi "gguf" /tmp/ziplist.txt
+          if grep -qi "\.gguf" /tmp/ziplist.txt; then
+            echo "the base APK must not bundle weights (stage E, size)"; exit 1
+          fi
+          echo "base APK is weight-free: $(stat -c%s "$APK") bytes"
           git config user.name "xart-ci"; git config user.email "ci@xart.invalid"
           git add docs/apk_contents.txt
           git commit -m "ci: APK contents (native runtime + model) [skip ci]" || true
@@ -210,7 +215,7 @@ jobs:
 
       # Checksum + installable release, published from inside CI so the APK is
       # reachable even when the build logs are not.
-      - name: Publish checksum and release
+      - name: Publish checksum, model bundle and release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -221,20 +226,46 @@ jobs:
           mkdir -p docs
           printf 'file: app-release.apk\nsha256: %s\nbytes: %s\nversion: 5.0.2+502\nrun_id: %s\ncommit: %s\n' \
             "$SUM" "$SIZE" "$GITHUB_RUN_ID" "$GITHUB_SHA" > docs/apk_sha256.txt
-          cat docs/apk_sha256.txt
+
+          # The model ships as a separate, verifiable bundle (base APK stays light).
+          MODEL=$(ls /tmp/models/*.gguf | head -1)
+          MNAME=$(basename "$MODEL")
+          MSHA=$(sha256sum "$MODEL" | cut -d' ' -f1)
+          MSIZE=$(stat -c%s "$MODEL")
+          python - "$MODEL" "$MNAME" "$MSHA" "$MSIZE" <<'PY'
+          import json, os, sys
+          model, name, sha, size = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+          repo = os.environ.get("GITHUB_REPOSITORY", "xArt-m/xArt-Shad-4.0.1")
+          man = {
+              "model": name,
+              "url": "https://github.com/%s/releases/download/v5.0.2/%s" % (repo, name),
+              "sha256": sha,
+              "bytes": size,
+              "format": "GGUF Q4_K_M",
+              "license": "Apache-2.0",
+              "about": "Qwen2.5-0.5B-Instruct, ChatML",
+          }
+          os.makedirs("docs", exist_ok=True)
+          json.dump(man, open("docs/model-manifest.json", "w"), indent=2)
+          open("docs/model-manifest.json", "a").write("\n")
+          print("manifest:", json.dumps(man, ensure_ascii=False))
+          PY
+          cat docs/apk_sha256.txt docs/model-manifest.json
+
           git config user.name "xart-ci"
           git config user.email "ci@xart.invalid"
-          git add docs/apk_sha256.txt docs/LLM_BUILD.md
-          git commit -m "ci: APK SHA-256 for run ${GITHUB_RUN_ID} [skip ci]" || true
+          git add docs/apk_sha256.txt docs/LLM_BUILD.md docs/model-manifest.json
+          git commit -m "ci: APK SHA-256 and model manifest for run ${GITHUB_RUN_ID} [skip ci]" || true
           git pull --rebase origin "${GITHUB_REF_NAME}" || true
           git push origin "HEAD:${GITHUB_REF_NAME}" || true
-          if gh release view v5.0.2 >/dev/null 2>&1; then
-            gh release upload v5.0.2 "$APK" --clobber
-          else
-            gh release create v5.0.2 "$APK" \
-              --title "X.Art Shad 5.0.2+502 — Art Mother AI" \
-              --notes "Installable APK built from ${GITHUB_SHA} (run ${GITHUB_RUN_ID}). SHA-256: ${SUM}."
+
+          if ! gh release view v5.0.2 >/dev/null 2>&1; then
+            gh release create v5.0.2 --title "X.Art Shad 5.0.2+502 — Art Mother AI" \
+              --notes "APK built from ${GITHUB_SHA} (run ${GITHUB_RUN_ID})."
           fi
+          gh release upload v5.0.2 "$MODEL" --clobber
+          gh release upload v5.0.2 docs/model-manifest.json --clobber
+          gh release upload v5.0.2 "$APK" --clobber
 
   llm-bench:
     runs-on: ubuntu-latest

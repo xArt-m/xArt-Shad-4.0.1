@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -611,6 +612,10 @@ class _AuditPageState extends State<AuditPage> {
 
 /// AI Model Management — reports the real engine and the real disk state.
 /// It never pretends a local LLM is installed when it is not.
+/// Where the verified model bundle lives (published by CI with its SHA-256).
+const String kModelManifestUrl =
+    'https://github.com/xArt-m/xArt-Shad-4.0.1/releases/download/v5.0.2/model-manifest.json';
+
 class AIModelPage extends StatefulWidget {
   const AIModelPage({super.key});
   @override
@@ -626,6 +631,8 @@ class _AIModelPageState extends State<AIModelPage> {
   bool _busy = false;
   bool _loading = true;
   String _err = '';
+  Map<String, dynamic> _dl = {};
+  Timer? _dlTimer;
   final TextEditingController _path = TextEditingController();
 
   @override
@@ -636,8 +643,43 @@ class _AIModelPageState extends State<AIModelPage> {
 
   @override
   void dispose() {
+    _dlTimer?.cancel();
     _path.dispose();
     super.dispose();
+  }
+
+  /// Real download of the model bundle: resumable, SHA-256 verified by the core.
+  Future<void> _download() async {
+    setState(() => _busy = true);
+    try {
+      final d = await Bridge.map('llm_download', {'manifest_url': kModelManifestUrl});
+      if (!mounted) return;
+      setState(() => _dl = ((d['download'] as Map?) ?? {}).cast<String, dynamic>());
+      _dlTimer?.cancel();
+      _dlTimer = Timer.periodic(const Duration(milliseconds: 600), (t) async {
+        if (!mounted) return t.cancel();
+        final st = await Bridge.map('llm_download_status');
+        if (!mounted) return;
+        final dl = ((st['download'] as Map?) ?? {}).cast<String, dynamic>();
+        setState(() => _dl = dl);
+        if (dl['active'] != true) {
+          t.cancel();
+          await _load();
+        }
+      });
+    } catch (e) {
+      if (mounted) setState(() => _err = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _cancelDownload() async {
+    try {
+      await Bridge.map('llm_download_cancel');
+    } catch (e) {
+      if (mounted) setState(() => _err = e.toString());
+    }
   }
 
   Future<void> _load() async {
@@ -780,6 +822,48 @@ class _AIModelPageState extends State<AIModelPage> {
                     ),
                   ),
                 ]),
+                const SizedBox(height: 12),
+                GlassCard(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(A.t('llm_download_title'), style: DS.h2),
+                    const SizedBox(height: 6),
+                    Text(A.t('llm_download_note'), style: TextStyle(color: DS.fg2, fontSize: 12)),
+                    const SizedBox(height: 8),
+                    if (_dl.isNotEmpty) ...[
+                      _line(A.t('llm_download_state'),
+                          _dl['active'] == true
+                              ? '${_mb((_dl['bytes'] as num?))} / ${_mb((_dl['expected'] as num?))}'
+                              : (_dl['done'] == true ? A.t('llm_download_done') : A.t('model_inactive')),
+                          danger: _dl['active'] != true && _dl['done'] != true),
+                      if (_dl['active'] == true)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: LinearProgressIndicator(
+                            value: ((_dl['expected'] as num?) ?? 0) > 0
+                                ? (((_dl['bytes'] as num?) ?? 0) / ((_dl['expected'] as num?) ?? 1)).clamp(0.0, 1.0).toDouble()
+                                : null,
+                            minHeight: 4,
+                            backgroundColor: DS.line,
+                            color: DS.accent,
+                          ),
+                        ),
+                      if ((_dl['error'] ?? '').toString().isNotEmpty)
+                        _line(A.t('error_generic'), _dl['error'].toString(), danger: true),
+                      if (_dl['resumed'] == true) _line(A.t('llm_download_resumed'), '✓'),
+                    ],
+                    const SizedBox(height: 8),
+                    Row(children: [
+                      Expanded(
+                        child: ArtButton(
+                          label: _dl['active'] == true ? A.t('llm_download_stop') : A.t('llm_download'),
+                          icon: _dl['active'] == true ? Icons.stop_rounded : Icons.download_rounded,
+                          busy: _busy,
+                          onTap: _dl['active'] == true ? _cancelDownload : _download,
+                        ),
+                      ),
+                    ]),
+                  ]),
+                ),
                 if (_bench['rows'] != null) ...[
                   const SizedBox(height: 12),
                   GlassCard(
