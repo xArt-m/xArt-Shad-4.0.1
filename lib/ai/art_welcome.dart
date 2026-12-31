@@ -3,7 +3,11 @@ import 'package:flutter/material.dart';
 import '../core/bridge.dart';
 import '../core/state.dart';
 import '../design_system/ds.dart';
+import '../design_system/motion.dart';
 import '../localization/art_strings.dart';
+import '../pages/account_check.dart';
+import '../pages/accounts.dart';
+import '../pages/contacts.dart';
 import '../widgets/common.dart';
 
 /// Entry view of the AI space.
@@ -78,6 +82,11 @@ class _ArtEntryViewState extends State<ArtEntryView> {
   }
 
   String get _who => (_m(_d['user'])['name'] ?? '').toString();
+
+  void _open(Widget page) {
+    if (page is AccountsPage) app.refreshAccounts();
+    Navigator.of(context).push(ArtMotion.pageRoute(page, name: 'welcome'));
+  }
 
   String _now() {
     final n = DateTime.now();
@@ -271,16 +280,19 @@ class _ArtEntryViewState extends State<ArtEntryView> {
       children: [
         _row([
           _stat(A.t('dash_accounts'), '${acc['total'] ?? 0}',
-              onTap: () => app.refreshAccounts(),
+              onTap: () => _open(const AccountsPage()),
               note: '${acc['connected'] ?? 0} ${A.t('chat_connected')} · ${acc['with_session'] ?? 0} ${A.t('dash_session')}'),
           _stat(A.t('dash_contacts'), '${contacts['total'] ?? 0}',
+              onTap: () => _open(const ContactsPage()),
               note: '${contacts['accounts_scanned'] ?? 0} ${A.t('dash_scanned')}'),
         ]),
         _row([
           _stat(A.t('del_sent'), checked ? '${totals['main_sent'] ?? 0}' : '—',
-              color: DS.ok, note: A.t('del_state_main')),
+              color: DS.ok, note: A.t('del_state_main'),
+              onTap: () => _open(AccountCheckPage(account: app.active))),
           _stat(A.t('del_remaining'), checked ? '${totals['main_remaining'] ?? 0}' : '—',
-              color: DS.warn, note: A.t('del_state_main')),
+              color: DS.warn, note: A.t('del_state_main'),
+              onTap: () => _open(AccountCheckPage(account: app.active))),
         ]),
         _row([
           _stat(A.t('del_sent'), checked ? '${totals['verify_sent'] ?? 0}' : '—', note: A.t('del_state_verify')),
@@ -288,8 +300,10 @@ class _ArtEntryViewState extends State<ArtEntryView> {
               color: DS.warn, note: A.t('del_state_verify')),
         ]),
         _row([
-          _stat(A.t('del_unknown'), unknownLabel, color: DS.warn),
-          _stat(A.t('del_failed'), checked ? '${totals['main_failed'] ?? 0}' : '—', color: DS.err),
+          _stat(A.t('del_unknown'), unknownLabel, color: DS.warn,
+              onTap: () => _open(AccountCheckPage(account: app.active))),
+          _stat(A.t('del_failed'), checked ? '${totals['main_failed'] ?? 0}' : '—', color: DS.err,
+              onTap: () => _open(AccountCheckPage(account: app.active))),
         ]),
         GlassCard(
           radius: 16,
