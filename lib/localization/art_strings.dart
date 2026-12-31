@@ -211,6 +211,7 @@ class A {
       'g8': 'You can stop any operation at any moment, per account.',
       // settings
       'appearance': 'Appearance', 'light': 'Light', 'dark': 'Dark',
+      'text_size': 'Text size',
       'language': 'Language', 'english': 'English', 'farsi': 'فارسی', 'arabic': 'العربية',
       'account_mgmt': 'Account management', 'ai_settings': 'AI settings', 'ai_memory': 'AI memory',
       'campaign_settings': 'Campaign settings', 'notifications': 'Notifications',
@@ -375,6 +376,7 @@ class A {
       'g7': 'ارسال انبوه مسئولیت شماست. محدودیت‌های رسمی شاد همیشه رعایت می‌شود.',
       'g8': 'هر عملیات را در هر لحظه و برای هر حساب می‌توانید متوقف کنید.',
       'appearance': 'ظاهر', 'light': 'روشن', 'dark': 'تیره',
+      'text_size': 'اندازهٔ متن',
       'language': 'زبان', 'english': 'English', 'farsi': 'فارسی', 'arabic': 'العربية',
       'account_mgmt': 'مدیریت حساب‌ها', 'ai_settings': 'تنظیمات هوش مصنوعی', 'ai_memory': 'حافظه هوش مصنوعی',
       'campaign_settings': 'تنظیمات کمپین', 'notifications': 'اعلان‌ها',
@@ -539,6 +541,7 @@ class A {
       'g7': 'الإرسال الجماعي مسؤوليتك. حدود شاد الرسمية تُحترم دائماً.',
       'g8': 'يمكنك إيقاف أي عملية في أي لحظة ولكل حساب.',
       'appearance': 'المظهر', 'light': 'فاتح', 'dark': 'داكن',
+      'text_size': 'حجم النص',
       'language': 'اللغة', 'english': 'English', 'farsi': 'فارسی', 'arabic': 'العربية',
       'account_mgmt': 'إدارة الحسابات', 'ai_settings': 'إعدادات الذكاء', 'ai_memory': 'ذاكرة الذكاء',
       'campaign_settings': 'إعدادات الحملة', 'notifications': 'الإشعارات',

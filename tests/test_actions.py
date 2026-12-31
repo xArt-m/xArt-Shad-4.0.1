@@ -31,6 +31,20 @@ class TestActionIntents(unittest.TestCase):
     def chat(self, text, account="acc1"):
         return json.loads(bridge.call("ai_chat", json.dumps({"text": text, "account": account})))["data"]
 
+    def test_font_size_commands_are_real_bounded_actions(self):
+        cases = {
+            "فونت رو بزرگ کن": ("font_bigger", "1.2"),
+            "فونت رو کوچک کن": ("font_smaller", "0.9"),
+            "فونت پیش‌فرض": ("font_normal", "1.0"),
+            "bigger font": ("font_bigger", "1.2"),
+        }
+        for text, (intent, value) in cases.items():
+            d = self.chat(text)
+            self.assertEqual(d["intent"], intent, text)
+            self.assertEqual(d["data"]["action"], {"type": "set_font_scale", "value": value}, text)
+            self.assertGreaterEqual(float(value), 0.85)
+            self.assertLessEqual(float(value), 1.30)
+
     def test_settings_commands_map_to_real_actions(self):
         cases = {
             "برنامه رو تاریک کن": ("theme_dark", "set_theme", "dark"),

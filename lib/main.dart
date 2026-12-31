@@ -62,9 +62,14 @@ class XArtShadApp extends StatelessWidget {
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           builder: (context, child) => Directionality(
             textDirection: L10n.rtl ? TextDirection.rtl : TextDirection.ltr,
-            child: KeyedSubtree(
-              key: ValueKey('lang-$lang'),
-              child: child ?? const SizedBox.shrink(),
+            child: MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(app.fontScale),
+              ),
+              child: KeyedSubtree(
+                key: ValueKey('lang-$lang'),
+                child: child ?? const SizedBox.shrink(),
+              ),
             ),
           ),
           home: const _SplashGate(),

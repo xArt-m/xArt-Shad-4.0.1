@@ -84,6 +84,33 @@ class _ArtSettingsPageState extends State<ArtSettingsPage> {
               ),
             ]),
 
+            // ---------------- text size (persisted, applied globally)
+            ArtSection(title: A.t('text_size'), children: [
+              GlassCard(
+                padding: const EdgeInsets.fromLTRB(14, 6, 10, 6),
+                child: Row(children: [
+                  Icon(Icons.format_size_rounded, size: 18, color: DS.fg2),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Slider(
+                      value: app.fontScale,
+                      min: 0.85,
+                      max: 1.30,
+                      divisions: 9,
+                      label: '${(app.fontScale * 100).round()}%',
+                      onChanged: (v) => app.setFontScale(v),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 44,
+                    child: Text('${(app.fontScale * 100).round()}%',
+                        textAlign: TextAlign.end,
+                        style: TextStyle(color: DS.fg2, fontSize: 12)),
+                  ),
+                ]),
+              ),
+            ]),
+
             // ---------------- language
             ArtSection(title: A.t('language'), children: [
               GlassCard(

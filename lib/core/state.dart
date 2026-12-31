@@ -30,6 +30,8 @@ class AppState extends ChangeNotifier {
   final ValueNotifier<String> langN = ValueNotifier<String>('fa');
   String lang = 'fa';
   double glass = 0.10;
+  /// Text zoom the user chose in settings (0.85 … 1.30). Applied globally.
+  double fontScale = 1.0;
   bool notifications = true;
   String themeId = 'midnight';
   /// Display name captured by Art during the cinematic onboarding (non-sensitive).
@@ -91,6 +93,7 @@ class AppState extends ChangeNotifier {
       lang = p.getString('lang') ?? 'en';
       userName = p.getString('art_user_name') ?? '';
       glass = p.getDouble('glass') ?? 0.10;
+      fontScale = (p.getDouble('fontScale') ?? 1.0).clamp(0.85, 1.30).toDouble();
       notifications = p.getBool('notifications') ?? true;
       themeId = p.getString('themeId') ?? 'obsidian';
       shellId = p.getString('shellId') ?? 'prism';
@@ -129,6 +132,12 @@ class AppState extends ChangeNotifier {
     glass = v;
     GlassCfg.level.value = v;
     (await SharedPreferences.getInstance()).setDouble('glass', v);
+  }
+
+  Future<void> setFontScale(double v) async {
+    fontScale = v.clamp(0.85, 1.30).toDouble();
+    (await SharedPreferences.getInstance()).setDouble('fontScale', fontScale);
+    notifyListeners();
   }
 
   Future<void> setNotifications(bool v) async {

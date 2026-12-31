@@ -37,6 +37,15 @@ class ArtActionService {
           await _audit('notifications_changed', on ? 'on' : 'off');
           return ArtActionResult.ok('notifications=${on ? 'on' : 'off'}');
 
+        case 'set_font_scale':
+          final scale = double.tryParse(value);
+          if (scale == null || scale < 0.85 || scale > 1.30) {
+            return ArtActionResult.fail('invalid font scale: $value');
+          }
+          await app.setFontScale(scale);
+          await _audit('font_scale_changed', value);
+          return ArtActionResult.ok('font_scale=$value');
+
         case 'set_motion':
           final reduced = value == 'reduced' || value == 'less' || value == 'off';
           await app.setLiteMode(reduced);
