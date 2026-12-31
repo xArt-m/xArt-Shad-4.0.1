@@ -84,6 +84,17 @@ _INTENTS = [
     ("duplicate_check", ["تکراری", "تكراري", "تكرارات", "duplicate", "مكرر", "تکراری‌ها"]),
     ("verify_stats", ["متن تأیید", "متن تایید", "تایید", "تأیید", "verify", "confirmation",
                       "تأكيد", "تاكيد"]),
+    ("show_texts", ["متن اصلی رو نشون بده", "متن اصلی را نشان بده", "متن اصلی چیه", "متن اصلی چیست",
+                    "متن تایید رو نشون", "متن تأیید رو نشون", "متن تأیید چیه", "متن تایید چیه",
+                    "متن‌ها رو نشون", "متن ها رو نشون", "show the main text", "show the verify text",
+                    "show the texts", "اعرض النص الرئيسي"]),
+    ("set_text", ["متن اصلی این کمپین رو تغییر بده", "متن اصلی رو تغییر بده", "متن اصلی را تغییر بده",
+                  "متن اصلی این کمپین را عوض کن", "متن اصلی رو عوض کن", "متن اصلی رو ذخیره کن",
+                  "متن اصلی را ذخیره کن", "متن اصلی رو ویرایش کن", "متن تایید رو تغییر بده",
+                  "متن تأیید رو تغییر بده", "متن تأیید را تغییر بده", "متن تأیید رو ویرایش کن",
+                  "متن تایید رو ویرایش کن", "متن تأیید رو ذخیره کن", "متن تایید رو ذخیره کن",
+                  "change the main text", "edit the main text", "save the main text",
+                  "change the verify text", "edit the verify text", "edit confirmation text"]),
     ("main_stats", ["متن اصلی", "متن اصلي", "main message", "main text", "الرسالة الرئيسية", "الرئيسية",
                     "وضعیت ارسال", "ارسال ها", "ارسالهای امروز", "ارسال های امروز",
                     "delivery status", "sent today", "حالة الإرسال"]),
@@ -291,6 +302,20 @@ def split_clauses(text):
     return loose
 
 
+_SHOW_WORDS = ("نشون", "نشان", "ببینم", "چیه", "چیست", "چی هست", "محتوا",
+               "show", "what is", "what's", "display")
+
+
+def _asks_to_show_text(text):
+    """True when the sentence asks to read a text, not to measure it."""
+    t = normalize_text(text)
+    if not t or ("متن" not in t and "text" not in t):
+        return False
+    if any(w in t for w in ("وضعیت", "آمار", "چند", "تعداد", "گزارش", "stats", "count")):
+        return False
+    return any(w in t for w in _SHOW_WORDS)
+
+
 def parse_intent(text, names=()):
     """Offline keyword intent parser. Returns (intent, confidence).
 
@@ -423,6 +448,7 @@ def _report(request_id, agent, task, result, confidence, warnings=None,
 
 _DELIVERY_INTENTS = {"refresh_stats", "delivery_remaining", "delivery_main_check",
                      "prepare_send", "campaign_report", "account_check"}
+_TEXT_INTENTS = {"show_texts", "set_text"}
 
 
 class CampaignAgent:
@@ -546,6 +572,127 @@ _SENSITIVE_ACTIONS = {"set_account_name", "set_account_bio", "set_active_account
 class Art:
     """Central orchestrator: routes intents, synthesizes, gates sensitive ops."""
 
+
+    _TEXT_VERIFY_WORDS = ("تأیید", "تایید", "تاييد", "تأييد", "verify", "confirmation")
+
+    @staticmethod
+    def _text_kind(sentence):
+        # Only the instruction counts: the body itself may contain «تأیید کنید».
+        instr = (sentence or "").split(":", 1)[0].split("：", 1)[0]
+        low = instr.lower()
+        if any(w in low for w in Art._TEXT_VERIFY_WORDS):
+            return "verify"
+        if any(w in low for w in ("اصلی", "main")):
+            return "main"
+        return ""
+
+    @staticmethod
+    def _text_body(sentence):
+        """The new text the user dictated, if they dictated one.
+
+        Supported shapes: after a colon, inside «...» or "...", or after "به".
+        Anything else returns "" and Art asks for the text instead of guessing.
+        """
+        s = (sentence or "").strip()
+        for opener, closer in (("«", "»"), ("\u201c", "\u201d"), ('"', '"'), ("'", "'")):
+            i = s.find(opener)
+            if i >= 0:
+                j = s.find(closer, i + 1)
+                if j > i + 1:
+                    return s[i + 1:j].strip()
+        for sep in (":", "："):
+            if sep in s:
+                after = s.split(sep, 1)[1].strip()
+                if after:
+                    return after
+        for token in (" به ", " becomes ", " to "):
+            if token in s:
+                after = s.split(token, 1)[1].strip()
+                if after and len(after) > 4:
+                    return after
+        return ""
+
+    def _text_command(self, intent, acc, text, lang, conf, request_id):
+        """Show or change the campaign text through the real tools.
+
+        Nothing is written before the user sees the preview and confirms; a
+        sentence with no new text only asks for it.
+        """
+        fa = lang != "en"
+        kind = self._text_kind(text)
+        tail = text.split(":", 1)[1].strip() if ":" in text else (
+            text.split("：", 1)[1].strip() if "：" in text else "")
+        if intent == "show_texts":
+            try:
+                res = self.tools.call("get_campaign_texts", {"account": acc}, acc)
+            except ToolError as e:
+                msg = ("برای این حساب کمپینی ثبت نشده است؛ اول کمپین و متن‌ها را بساز."
+                       if e.code == "NO_CAMPAIGN" else e.message)
+                return self._art_payload(request_id, lang, intent, conf, msg,
+                                         data={"ok": False, "error": e.code}, tool="get_campaign_texts")
+            data = res.get("data") or {}
+            t = data.get("texts") or {}
+            main = t.get("main") or {}
+            ver = t.get("verify") or {}
+            def block(label, item):
+                if not item.get("present"):
+                    return "%s: ثبت نشده" % label
+                return "%s (نسخهٔ %s، %s نویسه):\n%s" % (
+                    label, item.get("version", 0), len(item.get("body") or ""), item.get("body"))
+            reply = (block("متن اصلی", main) + "\n\n" + block("متن تأیید", ver)) if fa else (
+                block("Main", main) + "\n\n" + block("Verify", ver))
+            return self._art_payload(request_id, lang, intent, conf, reply,
+                                     data={"tool": "get_campaign_texts", "tool_data": data,
+                                           "executed": False}, tool="get_campaign_texts")
+
+        # set_text
+        if not kind:
+            reply = ("متن اصلی یا متن تأیید را می‌گویی؟" if fa
+                     else "Do you mean the main text or the verification text?")
+            return self._art_payload(request_id, lang, intent, conf, reply,
+                                     data={"ok": False, "reason": "kind_unknown"})
+        body = tail or self._text_body(text)
+        if not body:
+            reply = (("متن جدید %s را بنویس؛ مثلاً: متن اصلی این کمپین رو تغییر بده: <متن جدید>." %
+                      ("اصلی" if kind == "main" else "تأیید")) if fa else
+                     ("Send the new %s text, e.g. 'change the main text: <new text>'." %
+                      ("main" if kind == "main" else "verification")))
+            return self._art_payload(request_id, lang, intent, conf, reply,
+                                     data={"ok": False, "reason": "body_missing", "kind": kind})
+        try:
+            res = self.tools.call("set_campaign_text",
+                                  {"account": acc, "kind": kind, "body": body, "dry_run": True}, acc)
+        except ToolError as e:
+            return self._art_payload(request_id, lang, intent, conf, e.message,
+                                     data={"ok": False, "error": e.code}, tool="set_campaign_text")
+        data = res.get("data") or {}
+        pv = data.get("preview") or {}
+        same = bool(data.get("same_as_current"))
+        if same:
+            reply = ("این متن با نسخهٔ فعال یکی است؛ چیزی برای ذخیره نیست." if fa
+                     else "This is identical to the active version; nothing to save.")
+            return self._art_payload(request_id, lang, intent, conf, reply,
+                                     data={"tool_data": data, "executed": False},
+                                     tool="set_campaign_text")
+        label = ("متن اصلی" if kind == "main" else "متن تأیید")
+        reply = (("پیش‌نمایش %s — نسخهٔ %s (فعلی: %s)، %s نویسه:\n%s\n\nذخیره شود؟" % (
+                    label, pv.get("next_version", 0), pv.get("current_version", 0),
+                    pv.get("chars", 0), pv.get("body", ""))) if fa else
+                 ("%s preview — version %s (current %s), %s chars:\n%s\n\nSave it?" % (
+                    ("Main text" if kind == "main" else "Verification text"),
+                    pv.get("next_version", 0), pv.get("current_version", 0),
+                    pv.get("chars", 0), pv.get("body", ""))))
+        token = "art-" + uuid.uuid4().hex[:8]
+        self._pending[token] = {
+            "tool": "set_campaign_text",
+            "args": {"account": acc, "kind": kind, "body": body, "dry_run": False, "confirm": True},
+            "account": acc, "lang": lang, "kind": kind,
+            "intent": intent,
+        }
+        self.memory.short["pending"] = token
+        return self._art_payload(request_id, lang, intent, conf, reply,
+                                 data={"tool_data": data, "pending": True, "kind": kind},
+                                 requires=True, token=token, tool="set_campaign_text")
 
     def _delivery_command(self, intent, acc, lang, conf, request_id):
         """Run one campaign command through the tool registry and report the result.
@@ -1079,6 +1226,11 @@ class Art:
         request_id = "art-" + uuid.uuid4().hex[:8]
         lang = detect_language(text)
         intent, conf = parse_intent(text, self._account_names())
+        # «متن اصلی چیه؟» asks to show the text, not for statistics; the generic
+        # "متن اصلی" keyword would otherwise win on the stats intent.
+        if intent in ("main_stats", "verify_stats", "campaign_stats", "unknown") \
+                and _asks_to_show_text(text):
+            intent, conf = "show_texts", max(conf, 0.8)
         self.memory.short["last_intent"] = intent
         acc = self._account(text, account_hint)
         if acc:
@@ -1103,6 +1255,11 @@ class Art:
 
         # ---- delivery commands: executed through the registered tools and
         # answered with the numbers that came back (never from a counter).
+        if intent in _TEXT_INTENTS:
+            out = self._text_command(intent, acc, text, lang, conf, request_id)
+            self.memory.add_turn("assistant", out.get("reply", ""))
+            return out
+
         if intent in _DELIVERY_INTENTS:
             out = self._delivery_command(intent, acc, lang, conf, request_id)
             self.memory.add_turn("assistant", out.get("reply", ""))
@@ -1411,6 +1568,32 @@ class Art:
         if plan is None:
             raise RuntimeError("توکن تأیید نامعتبر یا منقضی است.")
         self.memory.short["pending"] = None
+        if isinstance(plan, dict) and plan.get("tool"):
+            # A confirmed tool runs here, in Python, against the real tables.
+            try:
+                res = self.tools.call(plan["tool"], plan.get("args") or {},
+                                      plan.get("account") or "")
+            except ToolError as e:
+                return {"kind": "tool", "ok": False, "reply": e.message,
+                        "error": e.code, "tool": plan["tool"]}
+            data = res.get("data") or {}
+            lang = plan.get("lang") or self.lang
+            fa = lang != "en"
+            kind = (data.get("result") or {}).get("kind") or plan.get("kind") or "main"
+            label = ("متن اصلی" if kind == "main" else "متن تأیید") if fa else (
+                "Main text" if kind == "main" else "Verification text")
+            if data.get("saved"):
+                r = data.get("result") or {}
+                reply = (("%s ذخیره شد؛ نسخهٔ %s فعال است و از همین حالا در موتور ارسال استفاده می‌شود. "
+                          "%s مخاطبِ قبلی دست نخورد." % (label, r.get("version", 0), r.get("carried", 0)))
+                         if fa else
+                         ("%s saved; version %s is active and is used by the sending engine now. "
+                          "%s previously reached contacts were left untouched." %
+                          (label, r.get("version", 0), r.get("carried", 0))))
+            else:
+                reply = ("ذخیره نشد." if fa else "Not saved.")
+            return {"kind": "tool", "ok": bool(data.get("saved")), "reply": reply,
+                    "data": data, "tool": plan["tool"]}
         if isinstance(plan, dict) and "action" in plan:
             # Handed to the app service layer (Dart) which re-validates and applies it.
             return {"kind": "action", "action": plan["action"],

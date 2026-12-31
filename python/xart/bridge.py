@@ -2671,6 +2671,145 @@ def m_account_check_contacts(a):
             "report_at": rep.get("created_at")}
 
 
+TEXT_KINDS = ("main", "verify")
+TEXT_MAX_CHARS = 6000
+
+
+def _text_block(delivery, db, campaign_id, kind):
+    """One card's data: the active text, its version and the version count."""
+    row = delivery.text_with_version(db, campaign_id, kind)
+    versions = delivery.versions(db, campaign_id, kind)
+    edits = delivery.text_edits(db, campaign_id, kind, limit=1)
+    if not row:
+        return {"present": False, "body": "", "chars": 0, "version": 0, "text_id": 0,
+                "saved_at": 0, "active": False, "versions": len(versions),
+                "lines": 0, "last_change": 0, "last_source": ""}
+    return {
+        "present": True,
+        "text_id": row["id"],
+        "body": row["body"],
+        "chars": len(row["body"] or ""),
+        "lines": len([ln for ln in (row["body"] or "").splitlines() if ln.strip()]),
+        "version": row["version"],
+        "saved_at": row["created_at"],
+        "active": True,
+        "versions": len(versions),
+        "last_change": (edits[0]["created_at"] if edits else row["created_at"]),
+        "last_source": (edits[0]["source"] if edits else "initial"),
+    }
+
+
+def m_texts_overview(a):
+    """The two independent texts of every campaign, with real versions.
+
+    This is what the text-management screen and Art both read. Nothing is
+    invented: a campaign with no text says `present: false`.
+    """
+    delivery, db = _delivery()
+    delivery.init(db)
+    account = str(a.get("account") or "").strip()
+    sql = "SELECT * FROM campaigns"
+    args = []
+    if account:
+        sql += " WHERE account=?"
+        args.append(account)
+    sql += " ORDER BY id DESC LIMIT 50"
+    out = []
+    for c in db.conn.execute(sql, args).fetchall():
+        camp = dict(c)
+        out.append({
+            "id": camp["id"],
+            "name": camp.get("name") or ("#%s" % camp["id"]),
+            "account": camp.get("account") or "",
+            "kind": camp.get("kind") or "main",
+            "main": _text_block(delivery, db, camp["id"], "main"),
+            "verify": _text_block(delivery, db, camp["id"], "verify"),
+            "edits": len(delivery.text_edits(db, camp["id"], limit=50)),
+        })
+    return {"campaigns": out, "count": len(out),
+            "defaults": {"message": store.load_msg(), "template": store.load_tpl()},
+            "limits": {"max_chars": TEXT_MAX_CHARS}}
+
+
+def m_texts_versions(a):
+    delivery, db = _delivery()
+    c, db = _camp(a)
+    kind = str(a.get("kind") or "main")
+    if kind not in TEXT_KINDS:
+        raise ValueError("نوع متن نامعتبر است.")
+    return {"campaign_id": c["id"], "kind": kind,
+            "versions": delivery.versions(db, c["id"], kind),
+            "edits": delivery.text_edits(db, c["id"], kind, limit=50)}
+
+
+def m_text_save(a):
+    """Preview (default) or save a new version of main/verify.
+
+    dry_run=True returns exactly what would change; saving needs confirm=True.
+    Saving never deletes an earlier version and never re-opens the queue for
+    people who already received the older one.
+    """
+    delivery, db = _delivery()
+    c, db = _camp(a)
+    kind = str(a.get("kind") or "main")
+    if kind not in TEXT_KINDS:
+        raise ValueError("نوع متن نامعتبر است.")
+    body = str(a.get("body") or "")
+    if not body.strip():
+        raise ValueError("متن خالی است.")
+    if len(body) > TEXT_MAX_CHARS:
+        raise ValueError("متن بیش از حد بلند است (%s نویسه)." % TEXT_MAX_CHARS)
+    dry = bool(a.get("dry_run", True))
+    cur = delivery.text_with_version(db, c["id"], kind)
+    versions = delivery.versions(db, c["id"], kind)
+    same = bool(cur) and cur["body"] == body.strip()
+    preview = {
+        "campaign_id": c["id"],
+        "kind": kind,
+        "body": body.strip(),
+        "chars": len(body.strip()),
+        "lines": len([ln for ln in body.strip().splitlines() if ln.strip()]),
+        "next_version": (len(versions) + (0 if same else 1)) if not same else (cur["version"] if cur else 1),
+        "current_version": cur["version"] if cur else 0,
+        "same_as_current": same,
+        "would_change": not same,
+    }
+    if dry:
+        return {"preview": preview, "saved": False, "requires_confirmation": not same,
+                "campaign": {"id": c["id"], "name": c.get("name") or "", "account": c.get("account") or ""}}
+    if not a.get("confirm"):
+        return {"preview": preview, "saved": False, "reason": "confirmation_required"}
+    res = delivery.set_text(db, c["id"], kind, body, source=str(a.get("source") or "app"))
+    db.add_audit("campaign_text_saved",
+                 "campaign=%s kind=%s version=%s changed=%s carried=%s" %
+                 (c["id"], kind, res["version"], res["changed"], res["carried"]),
+                 account=c.get("account") or "")
+    return {"saved": True, "result": res, "preview": preview,
+            "text": _text_block(delivery, db, c["id"], kind)}
+
+
+def m_text_activate(a):
+    """Make an older version current again (restore) — additive, never deleting."""
+    delivery, db = _delivery()
+    c, db = _camp(a)
+    kind = str(a.get("kind") or "main")
+    text_id = int(a.get("text_id") or 0)
+    if not text_id:
+        raise ValueError("شناسهٔ نسخه لازم است.")
+    res = delivery.activate_text(db, c["id"], kind, text_id)
+    db.add_audit("campaign_text_activated",
+                 "campaign=%s kind=%s version=%s" % (c["id"], kind, res["version"]),
+                 account=c.get("account") or "")
+    return {"restored": True, "result": res,
+            "text": _text_block(delivery, db, c["id"], kind)}
+
+
+def m_texts_edits(a):
+    delivery, db = _delivery()
+    c, db = _camp(a)
+    return {"campaign_id": c["id"], "edits": delivery.text_edits(db, c["id"], None, limit=50)}
+
+
 def m_delivery_stats(a):
     delivery, db = _delivery()
     c, db = _camp(a)

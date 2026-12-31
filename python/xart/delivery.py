@@ -128,6 +128,27 @@ def init(db):
         CREATE INDEX IF NOT EXISTS idx_chat_msgs
             ON chat_messages(session_id, id);
 
+        CREATE TABLE IF NOT EXISTS campaign_text_edits (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            campaign_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            text_id INTEGER NOT NULL,
+            version INTEGER NOT NULL,
+            previous_version INTEGER DEFAULT 0,
+            previous_text_id INTEGER DEFAULT 0,
+            account TEXT DEFAULT '',
+            source TEXT DEFAULT 'app',
+            created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS campaign_text_active (
+            campaign_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,              -- main | verify
+            text_id INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (campaign_id, kind)
+        );
+
         CREATE TABLE IF NOT EXISTS campaign_refreshes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             campaign_id INTEGER NOT NULL,
@@ -173,12 +194,202 @@ def ensure_text(db, campaign_id, kind, body):
     return dict(row)
 
 
+def _version_number(db, campaign_id, kind, text_id):
+    """1-based position of a text inside its campaign/kind, in creation order."""
+    row = db.conn.execute(
+        "SELECT COUNT(*) AS n FROM campaign_texts WHERE campaign_id=? AND kind=? AND id<=?",
+        (campaign_id, kind, int(text_id)),
+    ).fetchone()
+    return int(row["n"] or 1)
+
+
+def text_with_version(db, campaign_id, kind):
+    """The active text plus its version number, or None."""
+    row = text_for(db, campaign_id, kind)
+    if not row:
+        return None
+    row = dict(row)
+    row["version"] = _version_number(db, campaign_id, kind, row["id"])
+    row["active"] = True
+    return row
+
+
+def versions(db, campaign_id, kind):
+    """Every stored version of one text, newest first, with its state."""
+    active_id = active_text_id(db, campaign_id, kind)
+    rows = db.conn.execute(
+        "SELECT * FROM campaign_texts WHERE campaign_id=? AND kind=? ORDER BY id ASC",
+        (campaign_id, kind),
+    ).fetchall()
+    out = []
+    total = len(rows)
+    for i, r in enumerate(rows):
+        out.append({
+            "id": r["id"],
+            "version": i + 1,
+            "body": r["body"],
+            "content_hash": r["content_hash"],
+            "created_at": r["created_at"],
+            "chars": len(r["body"] or ""),
+            "active": (r["id"] == active_id) if active_id else (i == total - 1),
+        })
+    out.reverse()
+    return out
+
+
+def active_text_id(db, campaign_id, kind):
+    row = db.conn.execute(
+        "SELECT text_id FROM campaign_text_active WHERE campaign_id=? AND kind=?",
+        (campaign_id, kind),
+    ).fetchone()
+    return int(row["text_id"]) if row else 0
+
+
 def text_for(db, campaign_id, kind):
+    """The text the engine must send now.
+
+    It is the explicitly activated version when one exists, otherwise the newest
+    stored version — so a plain old campaign keeps working unchanged.
+    """
+    active_id = active_text_id(db, campaign_id, kind)
+    if active_id:
+        row = db.conn.execute(
+            "SELECT * FROM campaign_texts WHERE campaign_id=? AND kind=? AND id=?",
+            (campaign_id, kind, active_id),
+        ).fetchone()
+        if row:
+            return dict(row)
     row = db.conn.execute(
         "SELECT * FROM campaign_texts WHERE campaign_id=? AND kind=? ORDER BY id DESC LIMIT 1",
         (campaign_id, kind),
     ).fetchone()
     return dict(row) if row else None
+
+
+def _carry_previous_proof(db, campaign_id, kind, new_text_id, now=None):
+    """Copy proven outcomes of older versions onto the new version.
+
+    Without this a text edit would silently re-open the queue for people who
+    already received the old version — the exact duplicate the user forbids.
+    Only proven states travel; pending/failed/unknown stay as they were.
+    """
+    now = _now() if now is None else int(now)
+    rows = db.conn.execute(
+        "SELECT guid, state, server_message_id, reason, reach, last_checked FROM contact_deliveries"
+        " WHERE campaign_id=? AND kind=? AND text_id<>? AND state IN ('sent','confirmed')"
+        " ORDER BY id",
+        (campaign_id, kind, new_text_id),
+    ).fetchall()
+    carried = 0
+    for r in rows:
+        key = _key(campaign_id, new_text_id, r["guid"], kind)
+        db.conn.execute(
+            "INSERT INTO contact_deliveries (dkey, campaign_id, text_id, account, guid, kind,"
+            " state, reach, attempts, reason, server_message_id, last_checked, created_at, updated_at)"
+            " VALUES (?,?,?,?,?,?,?,?,1,?,?,?,?,?)"
+            " ON CONFLICT(dkey) DO UPDATE SET"
+            "   state=CASE WHEN contact_deliveries.state IN ('sent','confirmed')"
+            "              THEN contact_deliveries.state ELSE excluded.state END,"
+            "   server_message_id=CASE WHEN contact_deliveries.server_message_id<>''"
+            "              THEN contact_deliveries.server_message_id ELSE excluded.server_message_id END,"
+            "   reason=CASE WHEN contact_deliveries.reason<>'' THEN contact_deliveries.reason"
+            "              ELSE excluded.reason END,"
+            "   updated_at=excluded.updated_at",
+            (key, campaign_id, new_text_id, _account_of(db, campaign_id), r["guid"], kind,
+             r["state"], "previously_sent" if r["reach"] == "reachable" else r["reach"],
+             "previous_version", str(r["server_message_id"] or ""), now, now, now),
+        )
+        carried += 1
+    db.conn.commit()
+    return carried
+
+
+def _account_of(db, campaign_id):
+    row = db.conn.execute("SELECT account FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
+    return row["account"] if row else ""
+
+
+def set_text(db, campaign_id, kind, body, now=None, source="app"):
+    """Save a new version of main/verify and make it the one the engine sends.
+
+    Returns everything the UI needs to report honestly: the new version number,
+    the previous one, whether anything actually changed, and how many already
+    delivered contacts were carried over so they are never messaged twice.
+    """
+    if kind not in ("main", "verify"):
+        raise ValueError("invalid_kind")
+    body = (body or "").strip()
+    if not body:
+        raise ValueError("empty_text")
+    now = _now() if now is None else int(now)
+    prev = text_for(db, campaign_id, kind)
+    prev_version = _version_number(db, campaign_id, kind, prev["id"]) if prev else 0
+    text = ensure_text(db, campaign_id, kind, body)
+    version = _version_number(db, campaign_id, kind, text["id"])
+    db.conn.execute(
+        "INSERT INTO campaign_text_active (campaign_id, kind, text_id, updated_at)"
+        " VALUES (?,?,?,?) ON CONFLICT(campaign_id, kind) DO UPDATE SET"
+        " text_id=excluded.text_id, updated_at=excluded.updated_at",
+        (campaign_id, kind, text["id"], now),
+    )
+    db.conn.commit()
+    sync(db, campaign_id, kind)
+    carried = _carry_previous_proof(db, campaign_id, kind, text["id"], now)
+    db.conn.execute(
+        "INSERT INTO campaign_text_edits (campaign_id, kind, text_id, version, previous_version,"
+        " previous_text_id, account, source, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+        (campaign_id, kind, text["id"], version, prev_version,
+         prev["id"] if prev else 0, text.get("account", ""), source, now),
+    )
+    db.conn.commit()
+    return {
+        "campaign_id": campaign_id,
+        "kind": kind,
+        "text_id": text["id"],
+        "version": version,
+        "previous_version": prev_version,
+        "previous_text_id": prev["id"] if prev else 0,
+        "changed": (prev["id"] != text["id"]) if prev else True,
+        "body": text["body"],
+        "chars": len(text["body"]),
+        "carried": carried,
+        "saved_at": now,
+        "source": source,
+    }
+
+
+def text_edits(db, campaign_id, kind=None, limit=20):
+    sql = ("SELECT e.*, t.body FROM campaign_text_edits e"
+           " LEFT JOIN campaign_texts t ON t.id=e.text_id WHERE e.campaign_id=?")
+    args = [campaign_id]
+    if kind:
+        sql += " AND e.kind=?"
+        args.append(kind)
+    sql += " ORDER BY e.id DESC LIMIT ?"
+    args.append(int(limit))
+    return [dict(r) for r in db.conn.execute(sql, args).fetchall()]
+
+
+def activate_text(db, campaign_id, kind, text_id, now=None):
+    """Make an earlier version current again, without deleting anything."""
+    now = _now() if now is None else int(now)
+    row = db.conn.execute(
+        "SELECT * FROM campaign_texts WHERE id=? AND campaign_id=? AND kind=?",
+        (int(text_id), campaign_id, kind),
+    ).fetchone()
+    if not row:
+        raise ValueError("unknown_text")
+    db.conn.execute(
+        "INSERT INTO campaign_text_active (campaign_id, kind, text_id, updated_at)"
+        " VALUES (?,?,?,?) ON CONFLICT(campaign_id, kind) DO UPDATE SET"
+        " text_id=excluded.text_id, updated_at=excluded.updated_at",
+        (campaign_id, kind, row["id"], now),
+    )
+    db.conn.commit()
+    sync(db, campaign_id, kind)
+    carried = _carry_previous_proof(db, campaign_id, kind, row["id"], now)
+    return {"text_id": row["id"], "version": _version_number(db, campaign_id, kind, row["id"]),
+            "body": row["body"], "carried": carried}
 
 
 # ------------------------------------------------------------- classification
@@ -307,11 +518,14 @@ def claim(db, campaign_id, kind, guid, operation_id="", now=None):
         main_text = text_for(db, campaign_id, "main")
         if not main_text:
             return False, None, "no_main_text"
+        # Any proven main delivery counts, whichever text version carried it:
+        # editing the main text must never re-open the confirmation gate.
         m = db.conn.execute(
-            "SELECT state FROM contact_deliveries WHERE campaign_id=? AND text_id=? AND guid=? AND kind='main'",
-            (campaign_id, main_text["id"], guid),
+            "SELECT state FROM contact_deliveries WHERE campaign_id=? AND guid=? AND kind='main'"
+            " AND state IN ('sent','confirmed') LIMIT 1",
+            (campaign_id, guid),
         ).fetchone()
-        if not m or m["state"] not in ("sent", "confirmed"):
+        if not m:
             return False, None, "main_not_delivered"
     cur = db.conn.execute(
         "UPDATE contact_deliveries SET state='sending', attempts=attempts+1,"
@@ -362,7 +576,9 @@ def finish(db, campaign_id, kind, guid, result, server_message_id="", reason="",
                               "unknown" if result == "unknown" else
                               ("sent" if result == "sent" else "failed"),
                               server_message_id=str(server_message_id or ""),
-                              error=reason or "", campaign_id=campaign_id)
+                              error=reason or "", campaign_id=campaign_id,
+                              text_id=text["id"],
+                              text_version=_version_number(db, campaign_id, kind, text["id"]))
     except Exception:
         pass
     row = db.conn.execute("SELECT * FROM contact_deliveries WHERE dkey=?", (key,)).fetchone()
@@ -445,33 +661,46 @@ def queue(db, campaign_id, kind, limit=0, include_failed=True):
 
     main   : people with no proven delivery (pending, optionally failed),
              reachable, valid id, no official restriction, not ``unknown``.
-    verify : only people whose *main* row is sent/confirmed for this campaign,
-             whose verify row is still owed, and who are reachable.
+    verify : only people whose *main* row is sent for this campaign, whose verify
+             row is still owed.
+
+    A person already reached under another version of the same text is never in
+    the queue: editing a text must not message the same people twice.
     """
     text = text_for(db, campaign_id, kind)
     if not text:
         return []
     states = ["pending"] + (["failed"] if include_failed else [])
     ph = ",".join("?" for _ in states)
+    already = (
+        "SELECT 1 FROM contact_deliveries d WHERE d.campaign_id=x.campaign_id"
+        " AND d.guid=x.guid AND d.kind=x.kind AND d.text_id<>x.text_id"
+        " AND d.state IN ('sent','confirmed','sending')"
+    )
     if kind == "main":
         sql = (
-            "SELECT * FROM contact_deliveries WHERE campaign_id=? AND text_id=? AND kind='main'"
-            " AND state IN (%s) AND reach='reachable' ORDER BY id" % ph
-        )
+            "SELECT * FROM contact_deliveries x WHERE x.campaign_id=? AND x.text_id=?"
+            " AND x.kind='main' AND x.state IN (%s) AND x.reach='reachable'"
+            " AND NOT EXISTS (" + already + ") ORDER BY x.id"
+        ) % ph
         args = [campaign_id, text["id"]] + states
     elif kind == "verify":
         main_text = text_for(db, campaign_id, "main")
         if not main_text:
             return []
+        # Verify is owed only to a proven main receiver who has not confirmed.
         sql = (
             "SELECT v.* FROM contact_deliveries v"
             " JOIN contact_deliveries m ON m.campaign_id=v.campaign_id AND m.guid=v.guid"
-            "  AND m.kind='main' AND m.text_id=?"
+            "  AND m.kind='main' AND m.state='sent'"
             " WHERE v.campaign_id=? AND v.text_id=? AND v.kind='verify'"
-            "  AND v.state IN (%s) AND v.reach='reachable' AND m.state='sent'"
-            " ORDER BY v.id" % ph
-        )
-        args = [main_text["id"], campaign_id, text["id"]] + states
+            "  AND v.state IN (%s) AND v.reach='reachable'"
+            "  AND NOT EXISTS (" + already.replace("x.", "v.") + ")"
+            "  AND NOT EXISTS (SELECT 1 FROM contact_deliveries c WHERE c.campaign_id=v.campaign_id"
+            "   AND c.guid=v.guid AND c.kind='main' AND c.state='confirmed')"
+            " ORDER BY v.id"
+        ) % ph
+        args = [campaign_id, text["id"]] + states
     else:
         raise ValueError("invalid_kind")
     if limit:

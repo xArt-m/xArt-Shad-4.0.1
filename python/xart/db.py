@@ -274,12 +274,29 @@ class ShadDB:
             """
         )
         self.conn.commit()
+        # Additive migrations: new columns on old databases, never a rewrite.
+        self._ensure_columns()
         # The per-contact delivery engine owns its own tables (campaign_texts,
         # contact_deliveries, campaign_refreshes); creating them here means an
         # existing database gains them without a manual migration step.
         from .delivery import init as _delivery_init
 
         _delivery_init(self)
+
+    def _ensure_columns(self):
+        """Add columns that newer code needs, keeping existing rows untouched."""
+        wanted = {
+            "message_history": (
+                ("text_id", "INTEGER DEFAULT 0"),
+                ("text_version", "INTEGER DEFAULT 0"),
+            ),
+        }
+        for table, cols in wanted.items():
+            have = {r[1] for r in self.conn.execute("PRAGMA table_info(%s)" % table).fetchall()}
+            for name, decl in cols:
+                if name not in have:
+                    self.conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, decl))
+        self.conn.commit()
 
     # ------------------------------------------------------------ contacts
     def upsert_contact(self, account, guid, display_name="", phone="", username="", last_online=0, state=None):
@@ -406,8 +423,14 @@ class ShadDB:
 
         return True, "ok"
 
-    def record_send_result(self, account, guid, kind, body, status, server_message_id="", error="", campaign_id=None):
-        """Records a real send attempt and updates the contact state machine atomically."""
+    def record_send_result(self, account, guid, kind, body, status, server_message_id="", error="",
+                           campaign_id=None, text_id=0, text_version=0):
+        """Records a real send attempt and updates the contact state machine atomically.
+
+        The text version that was actually transmitted is stored with the row, so
+        history keeps answering "which text did this person receive?" even after
+        the campaign text is edited.
+        """
         if status not in ("sent", "failed", "unknown"):
             raise ValueError(f"Invalid send status: {status}")
         now = _now()
@@ -415,10 +438,12 @@ class ShadDB:
         cur = self.conn.cursor()
         cur.execute(
             """
-            INSERT INTO message_history (account, guid, campaign_id, kind, content_hash, body, status, server_message_id, error, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO message_history (account, guid, campaign_id, kind, content_hash, body, status,
+                                         server_message_id, error, created_at, text_id, text_version)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (account, guid, campaign_id, kind, h, body, status, str(server_message_id or ""), str(error or ""), now),
+            (account, guid, campaign_id, kind, h, body, status, str(server_message_id or ""),
+             str(error or ""), now, int(text_id or 0), int(text_version or 0)),
         )
         if status == "sent" and server_message_id:
             cur.execute(

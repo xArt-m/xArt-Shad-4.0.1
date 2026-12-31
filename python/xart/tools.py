@@ -382,6 +382,65 @@ def build_registry(db, store, brains, accounts_provider, operation_status=None,
             "texts": rep["texts"],
         }
 
+    def get_campaign_texts(a):
+        """Both texts of a campaign with their versions — read from the table."""
+        camp = _campaign(a)
+        out = {}
+        for kind in ("main", "verify"):
+            cur = delivery_engine.text_with_version(db, camp["id"], kind)
+            out[kind] = {
+                "present": bool(cur),
+                "body": cur["body"] if cur else "",
+                "version": cur["version"] if cur else 0,
+                "versions": len(delivery_engine.versions(db, camp["id"], kind)),
+                "saved_at": cur["created_at"] if cur else 0,
+            }
+        return {"campaign": {"id": camp["id"], "name": camp.get("name") or "",
+                             "account": camp.get("account") or ""},
+                "texts": out}
+
+    reg.register("get_campaign_texts", get_campaign_texts,
+                 description="متن اصلی و متن تأیید همین کمپین با نسخهٔ فعال")
+
+    def set_campaign_text(a):
+        """Preview (default) or save one text of a campaign, as a new version."""
+        camp = _campaign(a)
+        kind = str(a.get("kind") or "main")
+        if kind not in ("main", "verify"):
+            raise ToolError("BAD_KIND", "نوع متن باید main یا verify باشد.")
+        body = str(a.get("body") or "")
+        if not body.strip():
+            raise ToolError("EMPTY_TEXT", "متن خالی است.")
+        if len(body) > 6000:
+            raise ToolError("TEXT_TOO_LONG", "متن بیش از حد بلند است.")
+        cur = delivery_engine.text_with_version(db, camp["id"], kind)
+        same = bool(cur) and cur["body"] == body.strip()
+        if a.get("text_id"):  # activating an earlier version instead of a new body
+            res = delivery_engine.activate_text(db, camp["id"], kind, int(a["text_id"]))
+            db.add_audit("campaign_text_activated",
+                         "campaign=%s kind=%s version=%s" % (camp["id"], kind, res["version"]),
+                         account=camp.get("account") or "")
+            return {"saved": True, "activated": True, "result": res}
+        if a.get("dry_run", True) or not a.get("confirm"):
+            return {"saved": False, "dry_run": True, "same_as_current": same,
+                    "preview": {
+                        "campaign_id": camp["id"], "kind": kind, "body": body.strip(),
+                        "chars": len(body.strip()),
+                        "current_version": cur["version"] if cur else 0,
+                        "next_version": (cur["version"] if same and cur else
+                                         (len(delivery_engine.versions(db, camp["id"], kind)) + 1)),
+                        "current_body": cur["body"] if cur else "",
+                    },
+                    "requires_confirmation": not same}
+        res = delivery_engine.set_text(db, camp["id"], kind, body, source="art")
+        db.add_audit("campaign_text_saved",
+                     "campaign=%s kind=%s version=%s source=art" % (camp["id"], kind, res["version"]),
+                     account=camp.get("account") or "")
+        return {"saved": True, "result": res}
+
+    reg.register("set_campaign_text", set_campaign_text, permission="sensitive",
+                 description="پیش‌نمایش یا ذخیرهٔ نسخهٔ جدید متن اصلی/تأیید (با تأیید کاربر)")
+
     reg.register("account_check", account_check, permission="read",
                  description="بررسی کامل یک حساب در ۱۵ گام با گزارش ذخیره‌شده")
 

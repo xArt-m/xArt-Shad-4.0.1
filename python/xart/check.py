@@ -62,6 +62,8 @@ CREATE TABLE IF NOT EXISTS detections (
     decision TEXT NOT NULL,
     confidence REAL NOT NULL DEFAULT 0,
     reason TEXT DEFAULT '',
+    text_id INTEGER DEFAULT 0,
+    text_version INTEGER DEFAULT 0,
     created_at INTEGER NOT NULL,
     UNIQUE(account, campaign_id, guid, direction, message_id, decision)
 );
@@ -71,6 +73,11 @@ CREATE INDEX IF NOT EXISTS idx_det_contact ON detections(account, campaign_id, g
 
 def init(db):
     db.conn.executescript(_REPORT_SCHEMA)
+    # Older databases gain the version columns without losing a row.
+    have = {r[1] for r in db.conn.execute("PRAGMA table_info(detections)").fetchall()}
+    for name in ("text_id", "text_version"):
+        if name not in have:
+            db.conn.execute("ALTER TABLE detections ADD COLUMN %s INTEGER DEFAULT 0" % name)
     db.conn.commit()
 
 
@@ -84,10 +91,12 @@ def record_detection(db, account, campaign_id, guid, hit, direction="out", now=N
     now = _now() if now is None else int(now)
     db.conn.execute(
         "INSERT OR IGNORE INTO detections (account, campaign_id, guid, kind, direction,"
-        " message_id, decision, confidence, reason, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        " message_id, decision, confidence, reason, text_id, text_version, created_at)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (account, campaign_id, guid, hit.get("kind", ""), direction,
          str(hit.get("message_id") or ""), hit.get("decision", ""),
-         float(hit.get("confidence") or 0.0), hit.get("reason", ""), now),
+         float(hit.get("confidence") or 0.0), hit.get("reason", ""),
+         int(hit.get("text_id") or 0), int(hit.get("text_version") or 0), now),
     )
     db.conn.commit()
 
@@ -114,13 +123,42 @@ def apply_history(db, campaign_id, account, history, now=None):
     Returns per-guid decisions so the caller can report them.
     """
     now = _now() if now is None else int(now)
-    texts = {
+    active = {
         "main": (D.text_for(db, campaign_id, "main") or {}).get("body", ""),
         "verify": (D.text_for(db, campaign_id, "verify") or {}).get("body", ""),
     }
+    # Older versions stay part of the reference set: an old message in the chat
+    # is still the campaign's text, and editing the text never rewrites history.
+    candidates = {
+        kind: [v for v in D.versions(db, campaign_id, kind)] for kind in ("main", "verify")
+    }
+    texts = active
+    def best(body):
+        """Best (kind, version) match for one message across every version."""
+        winner = None
+        for kind in ("main", "verify"):
+            for v in candidates.get(kind) or []:
+                m = X.match_text(body, v["body"], kind)
+                if winner is None or m["confidence"] > winner["confidence"]:
+                    winner = dict(m, kind=kind, text_id=v["id"], text_version=v["version"])
+        return winner or {"decision": "not_matched", "kind": "", "confidence": 0.0,
+                          "reason": "no_config", "text_id": 0, "text_version": 0}
+
     out = {}
     for guid, messages in (history or {}).items():
-        hits = X.detect_messages(messages, texts)
+        hits = []
+        seen = set()
+        for msg in messages or []:
+            body_ = msg.get("text") or msg.get("body") or ""
+            hit = best(body_)
+            if hit["decision"] in ("main", "verify"):
+                key = (hit["kind"], X.skeleton(body_))
+                if key in seen:
+                    hit = dict(hit, decision="duplicate", confidence=1.0, reason="duplicate")
+                else:
+                    seen.add(key)
+            hits.append(dict(hit, message_id=str(msg.get("id") or msg.get("message_id") or ""),
+                             out=bool(msg.get("out", True))))
         for h in hits:
             record_detection(db, account, campaign_id, guid, h, "out", now)
         main_hit = next((h for h in hits if h["decision"] == "main"), None)
@@ -150,13 +188,16 @@ def apply_history(db, campaign_id, account, history, now=None):
         if main_hit:
             _upgrade(db, campaign_id, guid, "main", "sent",
                      server_message_id=str(main_hit.get("message_id") or ""),
-                     reason="history:%s" % main_hit["reason"], now=now)
+                     reason="history:%s" % main_hit["reason"], now=now,
+                     text_id=main_hit.get("text_id") or 0)
         if verify_hit:
             _upgrade(db, campaign_id, guid, "verify", "sent",
                      server_message_id=str(verify_hit.get("message_id") or ""),
-                     reason="history:%s" % verify_hit["reason"], now=now)
+                     reason="history:%s" % verify_hit["reason"], now=now,
+                     text_id=verify_hit.get("text_id") or 0)
         if confirm and main_hit:
-            _upgrade(db, campaign_id, guid, "main", "confirmed", reason="confirmed_reply", now=now)
+            _upgrade(db, campaign_id, guid, "main", "confirmed", reason="confirmed_reply", now=now,
+                     text_id=main_hit.get("text_id") or 0)
             db.conn.execute(
                 "INSERT INTO phone_confirmations (account, guid, phone, status, response_text, updated_at)"
                 " VALUES (?,?,?,?,?,?) ON CONFLICT(account, guid) DO UPDATE SET"
@@ -186,17 +227,30 @@ _RANK = {"pending": 0, "failed": 0, "unknown": 1, "unreachable": 1, "restricted"
          "skipped": 1, "sending": 2, "sent": 3, "confirmed": 4}
 
 
-def _upgrade(db, campaign_id, guid, kind, state, server_message_id="", reason="", now=None):
+def _upgrade(db, campaign_id, guid, kind, state, server_message_id="", reason="", now=None,
+             text_id=0):
     """Move a row forward only.
 
     A recorded success is never overwritten by weaker or older evidence, and a
     confirmation may be added on top of a proven send.
+
+    `text_id` names the version the evidence belongs to (the message matched that
+    version's text). Proof found on an older version is mirrored onto the active
+    version as `previously_sent` — the contact did receive the campaign text, and
+    pretending otherwise would resend to them.
     """
     now = _now() if now is None else int(now)
-    row = db.conn.execute(
-        "SELECT * FROM contact_deliveries WHERE campaign_id=? AND guid=? AND kind=?",
-        (campaign_id, guid, kind),
-    ).fetchone()
+    row = None
+    if text_id:
+        row = db.conn.execute(
+            "SELECT * FROM contact_deliveries WHERE campaign_id=? AND guid=? AND kind=? AND text_id=?",
+            (campaign_id, guid, kind, int(text_id)),
+        ).fetchone()
+    if not row:
+        row = db.conn.execute(
+            "SELECT * FROM contact_deliveries WHERE campaign_id=? AND guid=? AND kind=?",
+            (campaign_id, guid, kind),
+        ).fetchone()
     if not row:
         return False
     cur = row["state"]
@@ -209,6 +263,17 @@ def _upgrade(db, campaign_id, guid, kind, state, server_message_id="", reason=""
         " reason=?, last_checked=?, updated_at=? WHERE id=?",
         (state, server_message_id, server_message_id, reason, now, now, row["id"]),
     )
+    active_id = D.active_text_id(db, campaign_id, kind)
+    if active_id and row["text_id"] != active_id:
+        act = db.conn.execute(
+            "SELECT * FROM contact_deliveries WHERE campaign_id=? AND guid=? AND kind=? AND text_id=?",
+            (campaign_id, guid, kind, active_id),
+        ).fetchone()
+        if act and _RANK.get(act["state"], 0) < _RANK.get(state, 0):
+            db.conn.execute(
+                "UPDATE contact_deliveries SET state=?, reason='previously_sent', updated_at=? WHERE id=?",
+                (state, now, act["id"]),
+            )
     db.conn.commit()
     return True
 
