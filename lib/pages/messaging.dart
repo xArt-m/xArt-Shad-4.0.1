@@ -450,7 +450,7 @@ class _MessagingPageState extends State<MessagingPage> {
       radius: 18,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       child: Row(children: [
-        const Icon(Icons.campaign_rounded, size: 18, color: DS.fg2),
+        Icon(Icons.campaign_rounded, size: 18, color: DS.fg2),
         const SizedBox(width: 10),
         Expanded(
           child: DropdownButtonHideUnderline(
@@ -481,7 +481,7 @@ class _MessagingPageState extends State<MessagingPage> {
         ),
         IconButton(
           tooltip: A.t('del_create'),
-          icon: const Icon(Icons.add_rounded, size: 20, color: DS.fg2),
+          icon: Icon(Icons.add_rounded, size: 20, color: DS.fg2),
           onPressed: _createCampaign,
         ),
       ]),
@@ -543,7 +543,7 @@ class _MessagingPageState extends State<MessagingPage> {
             isDense: true,
             hintText: A.t('del_search'),
             hintStyle: DS.caption,
-            prefixIcon: const Icon(Icons.search_rounded, size: 18, color: DS.fg3),
+            prefixIcon: Icon(Icons.search_rounded, size: 18, color: DS.fg3),
             filled: true,
             fillColor: DS.charcoal.withValues(alpha: 0.4),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
