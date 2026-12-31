@@ -38,7 +38,7 @@ Head: the commit that carries this file.
 | Text mandate §5: detection reads the configured version | **done** | `check.apply_history` matches each message against **every stored version** (`X.match_text` scoring) and records the winning `text_id`/`text_version`; proof found on an older version is mirrored onto the active version as `previously_sent` (never a false "new text sent" claim, never a resend) |
 | Text mandate §6: Art changes the texts for real, after a preview | **done** | tools `get_campaign_texts` + `set_campaign_text` (preview by default, `confirm` required to write), intents `show_texts`/`set_text`, token confirmation, `tests/test_text_management.py::TestArtCommand` |
 | Text mandate §7: management screen (two glass cards, RTL editor, preview, copy, versions, restore) | **built, analyzer-clean** | `lib/pages/text_manage.dart`; entry in the sending screen (`lib/pages/messaging.dart`) and in Art's command menu (`lib/ai/ai_chat_page.dart`); trilingual strings; `flutter analyze` + widget tests in CI run `52957483278` — **on-device look is not verified in this sandbox** |
-| §26 installable APK | **built from this head** | `android.yml` run `52949430477` on `65d14e4` → APK `bd7e8648…52adc0`, 99,917,559 B (see `docs/apk_sha256.txt`) |
+| §26 installable APK | **built from this head** | `android.yml` run `52957686737` on `189c57d` → APK `daf6d7e0…d030ee`, 99,999,471 B (see `docs/apk_sha256.txt`) |
 
 ---
 
@@ -169,5 +169,7 @@ Contract of the pieces:
 Honest gaps for this part: the screen has only been analyzer- and widget-test
 checked here — no Flutter SDK and no device exist in this sandbox, so the
 on-device look and keyboard behaviour of `lib/pages/text_manage.dart` are not
-claimed as verified. The APK pinned in `docs/apk_sha256.txt` is built from
-`65d14e4`; a build from the current head is dispatched after this document.
+claimed as verified. The APK pinned in `docs/apk_sha256.txt` was built from
+`189c57d` by run `52957686737` (`sha256 daf6d7e0…d030ee`, 99,999,471 B), so the
+screen is inside the installable build even though its on-device look was not
+seen here.
