@@ -231,14 +231,14 @@ jobs:
             SUM=$(sha256sum "$APK" | cut -d' ' -f1)
             SIZE=$(stat -c%s "$APK")
             mkdir -p docs
-            printf 'file: app-release.apk\nsha256: %s\nbytes: %s\nversion: 5.0.2+502\nrun_id: %s\ncommit: %s\n' \
-              "$SUM" "$SIZE" "$GITHUB_RUN_ID" "$GITHUB_SHA" > docs/apk_sha256.txt
-
             # The model ships as a separate, verifiable bundle (base APK stays light).
             MODEL=$(ls /tmp/models/*.gguf | head -1)
             MNAME=$(basename "$MODEL")
             MSHA=$(sha256sum "$MODEL" | cut -d' ' -f1)
             MSIZE=$(stat -c%s "$MODEL")
+            printf 'file: app-release.apk\nsha256: %s\nbytes: %s\nversion: 5.0.2+502\nrun_id: %s\ncommit: %s\nmodel_sha256: %s\nmodel_bytes: %s\nshown: %s\n' \
+              "$SUM" "$SIZE" "$GITHUB_RUN_ID" "$GITHUB_SHA" "$MSHA" "$MSIZE" "$(date -u +%s%N)" > docs/apk_sha256.txt
+
             python - "$MODEL" "$MNAME" "$MSHA" "$MSIZE" <<'PY'
           import json, os, sys
           model, name, sha, size = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
@@ -264,9 +264,11 @@ jobs:
             for f in docs/apk_sha256.txt docs/LLM_BUILD.md docs/model-manifest.json; do
               [ -f "$f" ] && git add "$f"
             done
-            git commit -m "ci: APK SHA-256 and model manifest for run ${GITHUB_RUN_ID} [skip ci]" || true
-            git pull --rebase origin "${GITHUB_REF_NAME}" || true
-            git push origin "HEAD:${GITHUB_REF_NAME}" || true
+            git commit -m "ci: APK SHA-256 and model manifest for run ${GITHUB_RUN_ID} [skip ci]"
+            git fetch origin "${GITHUB_REF_NAME}"
+            git rebase "origin/${GITHUB_REF_NAME}" || git rebase --abort || true
+            git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}" || \
+              echo "push of the checksum failed; the release asset still carries it"
 
             # Release assets: clobber freely, the checksum file is the reference.
             gh release view v5.0.2 >/dev/null 2>&1 || \
