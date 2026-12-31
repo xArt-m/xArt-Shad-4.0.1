@@ -1,8 +1,10 @@
 exit=1
-commit=edf17f66cd83b5e2d01b98a87c5a8b94611458b6
-date=2026-12-30T23:49:45Z
-shown=1798674585264444358
-  error • This expression has a type of 'void' so its value can't be used. Try checking to see if you're using the correct API; there might be a function or call that returns void you didn't expect. Also check type parameters and variables which might also be void • test/popup_system_test.dart:89:12 • use_of_void_result
+commit=f6ef2f8622ecb3693fc441419519793664c2326a
+date=2026-12-31T08:47:39Z
+shown=1798706859240673227
+  error • Arguments of a constant creation must be constant expressions. Try making the argument a valid constant, or use 'new' to call the constructor • lib/pages/messaging.dart:453:61 • const_with_non_constant_argument
+  error • Arguments of a constant creation must be constant expressions. Try making the argument a valid constant, or use 'new' to call the constructor • lib/pages/messaging.dart:484:64 • const_with_non_constant_argument
+  error • Arguments of a constant creation must be constant expressions. Try making the argument a valid constant, or use 'new' to call the constructor • lib/pages/messaging.dart:546:75 • const_with_non_constant_argument
 --- raw (first 60 lines) ---
 Analyzing xArt-Shad-4.0.1...                                    
 
@@ -38,8 +40,10 @@ warning • The value of the field '_ready' isn't used. Try removing the field, 
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/pages/contacts.dart:1:1 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/pages/home.dart:1:1 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/pages/license_gate.dart:1:1 • deprecated_member_use
-   info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/pages/messaging.dart:1:1 • deprecated_member_use
-warning • The member 'setState' can only be used within instance members of subclasses of 'State' • lib/pages/messaging.dart:98:24 • invalid_use_of_protected_member
+   info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/pages/messaging.dart:3:1 • deprecated_member_use
+  error • Arguments of a constant creation must be constant expressions. Try making the argument a valid constant, or use 'new' to call the constructor • lib/pages/messaging.dart:453:61 • const_with_non_constant_argument
+  error • Arguments of a constant creation must be constant expressions. Try making the argument a valid constant, or use 'new' to call the constructor • lib/pages/messaging.dart:484:64 • const_with_non_constant_argument
+  error • Arguments of a constant creation must be constant expressions. Try making the argument a valid constant, or use 'new' to call the constructor • lib/pages/messaging.dart:546:75 • const_with_non_constant_argument
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/pages/onboarding.dart:1:1 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/pages/reports.dart:1:1 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/pages/settings.dart:1:1 • deprecated_member_use
@@ -58,6 +62,5 @@ warning • Unused import: '../design_system/motion.dart'. Try removing the impo
 warning • Unused import: '../core/i18n.dart'. Try removing the import directive • lib/widgets/insights.dart:2:8 • unused_import
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/widgets/island.dart:2:1 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • test/popup_system_test.dart:9:1 • deprecated_member_use
-  error • This expression has a type of 'void' so its value can't be used. Try checking to see if you're using the correct API; there might be a function or call that returns void you didn't expect. Also check type parameters and variables which might also be void • test/popup_system_test.dart:89:12 • use_of_void_result
 
-53 issues found. (ran in 4.7s)
+54 issues found. (ran in 6.3s)
