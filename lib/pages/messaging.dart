@@ -223,6 +223,21 @@ class _MessagingPageState extends State<MessagingPage> {
     await _load();
   }
 
+  /// The mandatory entry point: the two campaign texts, edited in their own screen.
+  Future<void> _openTexts() async {
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => TextManagePage(
+        campaignId: _campaignId,
+        kind: _kind,
+        account: app.active,
+      ),
+    ));
+    if (!mounted) return;
+    await _load();
+    if (!mounted) return;
+    await _loadStats();
+  }
+
   Future<void> _prepare() async {
     if (_campaignId == 0) return;
     try {
