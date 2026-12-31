@@ -1816,6 +1816,16 @@ def m_chat_append(a):
                                a.get("meta") or {})
 
 
+def m_chat_search(a):
+    from . import delivery
+    q = str(a.get("query") or "").strip()
+    if not q:
+        return {"query": q, "sessions": []}
+    db = _get_db()
+    delivery.init(db)
+    return {"query": q, "sessions": delivery.chat_search(db, q, int(a.get("limit") or 30))}
+
+
 def m_chat_clear(a):
     from . import delivery
     delivery.init(_get_db())

@@ -371,100 +371,33 @@ class _ArtChatPageState extends State<ArtChatPage> {
   }
 
   Future<void> _openHistory() async {
-    Map<String, dynamic> data = const {};
-    try {
-      data = await Bridge.map('chat_sessions');
-    } catch (_) {}
-    if (!mounted) return;
     await showArtBubble<void>(
       context: context,
       tag: 'chat_history',
-      builder: (ctx) => GlassCard(
-        padding: const EdgeInsets.all(16),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 420),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(A.t('chat_history'), style: DS.h2),
-              const SizedBox(height: 6),
-              Row(children: [
-                Expanded(
-                  child: TextButton.icon(
-                    style: TextButton.styleFrom(
-                      foregroundColor: DS.fg2,
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                      alignment: AlignmentDirectional.centerStart,
-                    ),
-                    icon: const Icon(Icons.add_comment_outlined, size: 17),
-                    label: Text(A.t('chat_new'), maxLines: 1, overflow: TextOverflow.ellipsis),
-                    onPressed: () async {
-                      Navigator.of(ctx).pop();
-                      await _newSession();
-                      if (mounted) setState(_msgs.clear);
-                    },
-                  ),
-                ),
-                Expanded(
-                  child: TextButton.icon(
-                    style: TextButton.styleFrom(
-                      foregroundColor: DS.fg2,
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                      alignment: AlignmentDirectional.centerStart,
-                    ),
-                    icon: const Icon(Icons.delete_sweep_outlined, size: 17),
-                    label: Text(A.t('chat_clear'), maxLines: 1, overflow: TextOverflow.ellipsis),
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      _clearChat();
-                    },
-                  ),
-                ),
-              ]),
-              const SizedBox(height: 6),
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final s in (((data['sessions'] as List?) ?? const [])))
-                      Builder(builder: (_) {
-                        final m = (s as Map).cast<String, dynamic>();
-                        final id = (m['id'] ?? '').toString();
-                        final title = (m['title'] ?? '').toString();
-                        return ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(Icons.chat_bubble_outline_rounded,
-                              size: 18, color: id == _sid ? DS.ok : DS.fg3),
-                          title: Text(
-                            title.isEmpty ? A.t('chat_untitled') : title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: DS.fg, fontSize: 13.5),
-                          ),
-                          subtitle: Text('${m['messages'] ?? 0} ${A.t('chat_messages_unit')}', style: DS.caption),
-                          onTap: () async {
-                            Navigator.of(ctx).pop();
-                            setState(() => _sid = id);
-                            await _loadMessages();
-                          },
-                          onLongPress: () async {
-                            try {
-                              await Bridge.map('chat_delete', {'session_id': id});
-                            } catch (_) {}
-                            if (ctx.mounted) Navigator.of(ctx).pop();
-                            if (id == _sid) await _newSession();
-                            if (mounted) setState(() {});
-                          },
-                        );
-                      }),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
+      builder: (ctx) => _HistorySheet(
+        currentId: _sid,
+        onPick: (id) async {
+          Navigator.of(ctx).pop();
+          setState(() => _sid = id);
+          await _loadMessages();
+        },
+        onNew: () async {
+          Navigator.of(ctx).pop();
+          await _newSession();
+          if (mounted) setState(_msgs.clear);
+        },
+        onClear: () {
+          Navigator.of(ctx).pop();
+          _clearChat();
+        },
+        onDelete: (id) async {
+          try {
+            await Bridge.map('chat_delete', {'session_id': id});
+          } catch (_) {}
+          if (id == _sid) await _newSession();
+          if (mounted) setState(() {});
+        },
+        onClose: () => Navigator.of(ctx).pop(),
       ),
     );
   }
@@ -713,6 +646,190 @@ class _ArtChatPageState extends State<ArtChatPage> {
 
 /// Minimal block renderer: paragraphs, bullets, headings and code fences.
 /// Text stays selectable so the user can highlight any part of an answer.
+/// Conversation history with a real search over the stored messages.
+class _HistorySheet extends StatefulWidget {
+  final String currentId;
+  final Future<void> Function(String) onPick;
+  final Future<void> Function() onNew;
+  final void Function() onClear;
+  final Future<void> Function(String) onDelete;
+  final VoidCallback onClose;
+  const _HistorySheet({
+    required this.currentId,
+    required this.onPick,
+    required this.onNew,
+    required this.onClear,
+    required this.onDelete,
+    required this.onClose,
+  });
+
+  @override
+  State<_HistorySheet> createState() => _HistorySheetState();
+}
+
+class _HistorySheetState extends State<_HistorySheet> {
+  final _q = TextEditingController();
+  List<dynamic> _sessions = const [];
+  bool _loading = true;
+  Timer? _debounce;
+  String _error = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _q.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final q = _q.text.trim();
+      final d = q.isEmpty
+          ? await Bridge.map('chat_sessions')
+          : await Bridge.map('chat_search', {'query': q});
+      if (!mounted) return;
+      setState(() {
+        _sessions = ((d['sessions'] as List?) ?? const []).cast<dynamic>();
+        _loading = false;
+        _error = '';
+      });
+    } on BridgeError catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+    }
+  }
+
+  void _search(String value) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 250), _load);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 460),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(A.t('chat_history'), style: DS.h2),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _q,
+            onChanged: _search,
+            style: TextStyle(color: DS.fg, fontSize: 13.5),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: A.t('chat_search_hint'),
+              hintStyle: DS.caption,
+              prefixIcon: Icon(Icons.search_rounded, size: 18, color: DS.fg3),
+              filled: true,
+              fillColor: DS.charcoal.withValues(alpha: 0.55),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: TextButton.icon(
+                style: TextButton.styleFrom(
+                  foregroundColor: DS.fg2,
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                  alignment: AlignmentDirectional.centerStart,
+                ),
+                icon: const Icon(Icons.add_comment_outlined, size: 17),
+                label: Text(A.t('chat_new'), maxLines: 1, overflow: TextOverflow.ellipsis),
+                onPressed: widget.onNew,
+              ),
+            ),
+            Expanded(
+              child: TextButton.icon(
+                style: TextButton.styleFrom(
+                  foregroundColor: DS.fg2,
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                  alignment: AlignmentDirectional.centerStart,
+                ),
+                icon: const Icon(Icons.delete_sweep_outlined, size: 17),
+                label: Text(A.t('chat_clear'), maxLines: 1, overflow: TextOverflow.ellipsis),
+                onPressed: widget.onClear,
+              ),
+            ),
+          ]),
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 18),
+              child: Center(
+                child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+              ),
+            )
+          else if (_error.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: Text(_error, style: DS.caption),
+            )
+          else if (_sessions.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Text(A.t('chat_empty_history'), style: DS.caption),
+            )
+          else
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final s in _sessions)
+                    Builder(builder: (_) {
+                      final m = (s as Map).cast<String, dynamic>();
+                      final id = (m['id'] ?? '').toString();
+                      final title = (m['title'] ?? '').toString();
+                      final snippet = (m['snippet'] ?? '').toString();
+                      return ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.chat_bubble_outline_rounded,
+                            size: 18, color: id == widget.currentId ? DS.ok : DS.fg3),
+                        title: Text(
+                          title.isEmpty ? A.t('chat_untitled') : title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: DS.fg, fontSize: 13.5),
+                        ),
+                        subtitle: Text(
+                          snippet.isNotEmpty
+                              ? snippet
+                              : '${m['messages'] ?? 0} ${A.t('chat_messages_unit')}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: DS.caption,
+                        ),
+                        onTap: () => widget.onPick(id),
+                        onLongPress: () => widget.onDelete(id),
+                      );
+                    }),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _RichBody extends StatelessWidget {
   final String text;
   const _RichBody({required this.text});

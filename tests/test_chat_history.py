@@ -121,5 +121,71 @@ class BridgeLevel(unittest.TestCase):
             bridge.m_chat_list({})
 
 
+class TestSearch(unittest.TestCase):
+    """History search over old conversations (mandate §10)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        store.init(self.tmp.name)
+        bridge._state["data"] = self.tmp.name
+        bridge._state["db"] = None
+
+    def tearDown(self):
+        try:
+            bridge._get_db().close()
+        except Exception:
+            pass
+        bridge._state["db"] = None
+        bridge._state["data"] = None
+        self.tmp.cleanup()
+
+    def new(self, title=""):
+        return bridge.m_chat_new({"account": "acc1", "title": title})["id"]
+
+    def append(self, sid, role, body):
+        bridge.m_chat_append({"session_id": sid, "role": role, "body": body})
+
+    def test_search_finds_a_session_by_its_text(self):
+        sid = self.new()
+        self.append(sid, "user", "قیمت محصول چنده؟")
+        self.append(sid, "art", "قیمت از جدول خوانده می‌شود.")
+        out = bridge.m_chat_search({"query": "محصول"})
+        self.assertEqual(len(out["sessions"]), 1)
+        self.assertEqual(out["sessions"][0]["id"], sid)
+        self.assertIn("محصول", out["sessions"][0]["snippet"])
+
+    def test_search_matches_the_title_too(self):
+        sid = self.new(title="کمپین نوروز")
+        self.append(sid, "user", "سلام")
+        out = bridge.m_chat_search({"query": "نوروز"})
+        self.assertEqual([s["id"] for s in out["sessions"]], [sid])
+
+    def test_one_row_per_session_even_with_many_hits(self):
+        sid = self.new()
+        for _ in range(3):
+            self.append(sid, "user", "تکرار پیام")
+        out = bridge.m_chat_search({"query": "تکرار"})
+        self.assertEqual(len(out["sessions"]), 1)
+
+    def test_empty_query_returns_nothing(self):
+        self.append(self.new(), "user", "x")
+        self.assertFalse(bridge.m_chat_search({"query": "  "})["sessions"])
+
+    def test_search_does_not_leak_other_sessions(self):
+        a = self.new()
+        b = self.new()
+        self.append(a, "user", "پیدا کن من")
+        self.append(b, "user", "متفاوت")
+        out = bridge.m_chat_search({"query": "پیدا"})
+        self.assertEqual([s["id"] for s in out["sessions"]], [a])
+
+    def test_result_carries_the_message_count(self):
+        sid = self.new()
+        self.append(sid, "user", "یک")
+        self.append(sid, "art", "دو")
+        out = bridge.m_chat_search({"query": "یک"})
+        self.assertEqual(out["sessions"][0]["messages"], 2)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

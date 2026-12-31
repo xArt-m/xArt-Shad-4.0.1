@@ -705,6 +705,56 @@ def chat_append(db, session_id, role, body, meta=None):
     return {"id": cur.lastrowid, "created_at": now}
 
 
+def chat_search(db, query, limit=30):
+    """Find old conversations by their text (mandate §10: history search).
+
+    A session can match through its title or through any message. The snippet
+    comes from the newest message that really contains the query; when the match
+    came from the title, the title is the snippet. One row per session.
+    """
+    q = (query or "").strip()
+    if not q:
+        return []
+    safe = q.replace("%", "").replace("_", "")
+    like = "%" + safe + "%"
+    needle = safe.lower()
+    rows = db.conn.execute(
+        "SELECT m.session_id AS sid, m.role, m.body, m.created_at,"
+        "       s.title AS title,"
+        " (SELECT COUNT(*) FROM chat_messages x WHERE x.session_id=s.id) AS messages"
+        "  FROM chat_messages m JOIN chat_sessions s ON s.id=m.session_id"
+        " WHERE m.body LIKE ? OR s.title LIKE ?"
+        " ORDER BY m.id DESC LIMIT ?",
+        (like, like, int(limit) * 4),
+    ).fetchall()
+    best = {}
+    for r in rows:
+        body = r["body"] or ""
+        title = r["title"] or ""
+        in_body = needle in body.lower()
+        if not in_body and needle not in title.lower():
+            continue
+        cur = best.get(r["sid"])
+        # Prefer a real body match; among equals keep the newest (rows arrive
+        # newest first, so the first one seen wins).
+        if cur is None or (not cur["in_body"] and in_body):
+            idx = body.lower().find(needle)
+            start = max(0, idx - 40) if idx >= 0 else 0
+            best[r["sid"]] = {
+                "id": r["sid"],
+                "title": title,
+                "role": r["role"],
+                "messages": r["messages"],
+                "created_at": r["created_at"],
+                "snippet": (body[start:start + 120] if in_body else title),
+                "in_body": in_body,
+            }
+    out = list(best.values())
+    for row in out:
+        row.pop("in_body", None)
+    return out[:int(limit)]
+
+
 def chat_messages(db, session_id, limit=500):
     rows = db.conn.execute(
         "SELECT id, role, body, meta_json, created_at FROM chat_messages"
