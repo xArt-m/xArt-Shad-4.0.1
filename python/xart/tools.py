@@ -315,6 +315,115 @@ def build_registry(db, store, brains, accounts_provider, operation_status=None,
     reg.register("explain_error", explain_error,
                  description="تحلیل خطای سرویس با پایگاه دانش محلی")
 
+
+    # ---------------------------------------------------------- delivery engine
+    # The campaign's real per-contact state. These tools read and write the same
+    # rows the send loop uses, so "Art says 60 sent" and the database agree.
+    from . import delivery as delivery_engine
+
+    def _campaign(a):
+        cid = int(a.get("campaign_id") or 0)
+        if cid:
+            row = db.conn.execute("SELECT * FROM campaigns WHERE id=?", (cid,)).fetchone()
+            if not row:
+                raise ToolError("NO_CAMPAIGN", "کمپین پیدا نشد.")
+            return dict(row)
+        acc = str(a.get("account") or "").strip()
+        row = db.conn.execute(
+            "SELECT * FROM campaigns WHERE account=? ORDER BY id DESC LIMIT 1", (acc,)).fetchone()
+        if not row:
+            raise ToolError("NO_CAMPAIGN", "برای این حساب کمپینی ثبت نشده است.")
+        return dict(row)
+
+    def refresh_campaign_stats(a):
+        camp = _campaign(a)
+        rep = delivery_engine.refresh(db, camp["id"], source="ai")
+        db.add_audit("campaign_refreshed", "campaign=%s report=%s" % (camp["id"], rep.get("report_id")),
+                     account=camp["account"])
+        return rep
+
+    reg.register("refresh_campaign_stats", refresh_campaign_stats, permission="write",
+                 description="بازخوانی واقعی مخاطبان و سوابق و به‌روزرسانی آمار کمپین")
+
+    def campaign_report(a):
+        camp = _campaign(a)
+        return {"campaign": {"id": camp["id"], "name": camp["name"], "account": camp["account"]},
+                "main": delivery_engine._kind_block(db, camp["id"], "main"),
+                "verify": delivery_engine._kind_block(db, camp["id"], "verify"),
+                "reach": delivery_engine.stats(db, camp["id"])["by_reach"],
+                "needs_review": len(delivery_engine.review_list(db, camp["id"]))}
+
+    reg.register("get_campaign_report", campaign_report,
+                 description="گزارش دقیق کمپین از جدول تحویل هر مخاطب")
+
+    def delivery_queue(a):
+        camp = _campaign(a)
+        kind = str(a.get("kind") or "main")
+        limit = int(a.get("limit") or 20)
+        rows = delivery_engine.queue(db, camp["id"], kind, limit=limit)
+        return {"campaign_id": camp["id"], "kind": kind, "count": len(rows),
+                "guids": [r["guid"] for r in rows]}
+
+    reg.register("get_delivery_queue", delivery_queue,
+                 description="افراد واجد شرایط اجرای بعدی (بقیه هرگز وارد نمی‌شوند)")
+
+    def delivery_groups(a):
+        camp = _campaign(a)
+        st = delivery_engine.stats(db, camp["id"], a.get("kind") or "main")
+        return {"campaign_id": camp["id"], "by_state": st["by_state"], "by_reach": st["by_reach"],
+                "total": st["total_contacts"], "duplicates": st["duplicates"]}
+
+    reg.register("get_delivery_groups", delivery_groups,
+                 description="تعداد هر دسته: ارسال‌شده، ناموفق، نامشخص، غیرقابل‌دسترس، محدود")
+
+    def delivery_review(a):
+        camp = _campaign(a)
+        rows = delivery_engine.review_list(db, camp["id"], a.get("kind") or None)
+        return {"campaign_id": camp["id"], "count": len(rows),
+                "items": [{"guid": r["guid"], "kind": r["kind"], "reason": r["reason"]} for r in rows]}
+
+    reg.register("get_unknown_deliveries", delivery_review,
+                 description="ارسال‌های نامشخص که نیاز به تصمیم دارند")
+
+    def resolve_unknown(a):
+        camp = _campaign(a)
+        guid = str(a.get("guid") or "").strip()
+        decision = str(a.get("decision") or "")
+        if decision not in ("retry", "assume_sent", "skip"):
+            raise ToolError("BAD_DECISION", "تصمیم باید retry یا assume_sent یا skip باشد.")
+        ok = delivery_engine.resolve_unknown(db, camp["id"], str(a.get("kind") or "main"), guid, decision)
+        return {"plan": {"type": "resolve_delivery", "campaign_id": camp["id"], "guid": guid,
+                         "decision": decision, "executed": True},
+                "resolved": ok, "requires_confirmation": False}
+
+    reg.register("resolve_unknown_delivery", resolve_unknown, permission="sensitive",
+                 description="تصمیم صریح درباره ارسال نامشخص (تلاش دوباره/فرض موفق/رد)")
+
+    def confirm_recipient(a):
+        camp = _campaign(a)
+        ok, why = delivery_engine.confirm(db, camp["id"], str(a.get("guid") or ""))
+        return {"confirmed": ok, "reason": why, "campaign_id": camp["id"]}
+
+    reg.register("confirm_recipient", confirm_recipient, permission="write",
+                 description="ثبت تأیید واقعی برای کسی که متن اصلی را دریافت کرده است")
+
+    def prepare_send(a):
+        camp = _campaign(a)
+        kind = str(a.get("kind") or "main")
+        rows = delivery_engine.queue(db, camp["id"], kind, limit=int(a.get("limit") or 0))
+        block = delivery_engine._kind_block(db, camp["id"], kind)
+        cap = limits.capacity(db, camp["account"], requested=len(rows))
+        return {"plan": {"type": "campaign_send", "campaign_id": camp["id"], "kind": kind,
+                         "guids": [r["guid"] for r in rows], "executed": False,
+                         "requires_client_execution": True},
+                "count": len(rows), "owed": block["remaining"],
+                "blocked": bool(cap.get("blocked")), "reason": cap.get("reason", ""),
+                "wait_s": cap.get("wait_remaining_s", 0),
+                "requires_confirmation": True}
+
+    reg.register("prepare_campaign_send", prepare_send, permission="sensitive",
+                 description="آماده‌سازی اجرای بعدی از صف واقعی (نیازمند تأیید)")
+
     # ---------------------------------------------------------------- sensitive
     def update_name(a):
         acc = _need_account(a)["account"]

@@ -274,6 +274,12 @@ class ShadDB:
             """
         )
         self.conn.commit()
+        # The per-contact delivery engine owns its own tables (campaign_texts,
+        # contact_deliveries, campaign_refreshes); creating them here means an
+        # existing database gains them without a manual migration step.
+        from .delivery import init as _delivery_init
+
+        _delivery_init(self)
 
     # ------------------------------------------------------------ contacts
     def upsert_contact(self, account, guid, display_name="", phone="", username="", last_online=0, state=None):

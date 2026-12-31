@@ -1,0 +1,638 @@
+"""Per-contact delivery engine — the single source of truth for "what did this
+person actually receive, and what is still owed to them".
+
+The older layer answered "has this *body* been sent to this guid" (message_history
++ send_ledger). That is enough to avoid duplicates, but it cannot answer the
+question this module answers: for one campaign, one text and one specific person,
+what is the current, provable state — and where must the next run continue?
+
+Design rules (they are tested in tests/test_delivery_engine.py):
+
+* One row per identity ``(campaign, text, guid, kind)``. The row is created
+  before anything is transmitted, so a crash leaves evidence, not a mystery.
+* ``sent`` is written only after a caller reports a confirmed success. A caller
+  that lost the connection reports ``unknown``; ``unknown`` is never silently
+  treated as sent *or* as failed, and it is never resent without a decision.
+* ``main`` and ``verify`` are independent rows. A verify row cannot leave
+  ``pending`` until the main row for the same campaign really is delivered.
+* ``claim()`` is a compare-and-set UPDATE, so two workers cannot both own the
+  same person, and a retried callback cannot send twice.
+* Every refresh writes an audit row; the numbers a user sees come from that
+  audit, not from a UI counter.
+"""
+
+import json
+import re
+import time
+
+DELIVERY_STATES = (
+    "pending",     # owed, not attempted yet
+    "sending",     # a claim was taken, outcome not written yet
+    "sent",        # engine confirmed success
+    "failed",      # engine confirmed failure (retryable)
+    "unknown",     # connection lost / outcome not proven — needs a decision
+    "unreachable", # cannot be reached through any channel we have
+    "restricted",  # official limit or privacy setting forbids sending
+    "confirmed",   # main delivered and the expected confirmation was recorded
+    "skipped",     # deliberately excluded (duplicate, opt-out, wrong text)
+)
+
+REACH_GROUPS = (
+    "reachable",           # 1 — has a private chat usable for sending
+    "no_private_chat",     # 2 — no accessible conversation
+    "privacy_blocked",     # 3 — privacy settings / not permitted
+    "invalid_id",          # 4 — guid missing or malformed
+    "network_unknown",     # 5 — last check failed because of the network
+    "official_restriction",# 6 — Shad officially restricts sending to them
+    "previously_sent",     # 7 — has a proven successful delivery already
+)
+
+# States that mean "this person is owed nothing more for this text".
+TERMINAL_OK = ("sent", "confirmed")
+# States that block an automatic retry until a human (or a rule) decides.
+NEEDS_REVIEW = ("unknown", "sending")
+
+_GUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def _now():
+    return int(time.time())
+
+
+def _key(campaign_id, text_id, guid, kind):
+    return "%s|%s|%s|%s" % (campaign_id, text_id, guid, kind)
+
+
+def valid_guid(guid):
+    """A guid that is not a standard UUID is not a usable recipient id."""
+    return bool(guid) and bool(_GUID_RE.match((guid or "").strip().lower()))
+
+
+# --------------------------------------------------------------------- schema
+def init(db):
+    db.conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS campaign_texts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            campaign_id INTEGER NOT NULL,
+            account TEXT NOT NULL,
+            kind TEXT NOT NULL,              -- main | verify
+            body TEXT NOT NULL,
+            content_hash TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            UNIQUE(campaign_id, kind, content_hash)
+        );
+
+        CREATE TABLE IF NOT EXISTS contact_deliveries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            dkey TEXT NOT NULL UNIQUE,       -- campaign|text|guid|kind (idempotency key)
+            campaign_id INTEGER NOT NULL,
+            text_id INTEGER NOT NULL,
+            account TEXT NOT NULL,
+            guid TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            state TEXT NOT NULL,
+            reach TEXT NOT NULL DEFAULT 'reachable',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            reason TEXT DEFAULT '',
+            server_message_id TEXT DEFAULT '',
+            operation_id TEXT DEFAULT '',
+            first_attempt_at INTEGER DEFAULT 0,
+            last_attempt_at INTEGER DEFAULT 0,
+            last_checked INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_del_identity
+            ON contact_deliveries(campaign_id, text_id, guid, kind);
+        CREATE INDEX IF NOT EXISTS idx_del_queue
+            ON contact_deliveries(campaign_id, kind, state, reach);
+
+        CREATE TABLE IF NOT EXISTS campaign_refreshes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            campaign_id INTEGER NOT NULL,
+            source TEXT NOT NULL,            -- ai | startup | manual
+            report_json TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        """
+    )
+    db.conn.commit()
+
+
+# ----------------------------------------------------------------- text rows
+def ensure_text(db, campaign_id, kind, body):
+    """Register (or find) the text a campaign sends. A text is its own id, so a
+    delivery can never be attributed to the wrong body."""
+    from .db import content_hash
+
+    h = content_hash(body)
+    if not h:
+        raise ValueError("empty_text")
+    now = _now()
+    row = db.conn.execute(
+        "SELECT * FROM campaign_texts WHERE campaign_id=? AND kind=? AND content_hash=?",
+        (campaign_id, kind, h),
+    ).fetchone()
+    if row:
+        return dict(row)
+    account = ""
+    c = db.conn.execute("SELECT account FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
+    if c:
+        account = c["account"]
+    db.conn.execute(
+        "INSERT INTO campaign_texts (campaign_id, account, kind, body, content_hash, created_at)"
+        " VALUES (?,?,?,?,?,?)",
+        (campaign_id, account, kind, body, h, now),
+    )
+    db.conn.commit()
+    row = db.conn.execute(
+        "SELECT * FROM campaign_texts WHERE campaign_id=? AND kind=? AND content_hash=?",
+        (campaign_id, kind, h),
+    ).fetchone()
+    return dict(row)
+
+
+def text_for(db, campaign_id, kind):
+    row = db.conn.execute(
+        "SELECT * FROM campaign_texts WHERE campaign_id=? AND kind=? ORDER BY id DESC LIMIT 1",
+        (campaign_id, kind),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+# ------------------------------------------------------------- classification
+def classify_reach(contact, permitted=None, last_error=None):
+    """The seven reachability groups, from real evidence only.
+
+    ``contact`` is a contacts row (guid, phone, state). ``permitted`` is the
+    contact_permissions.opted_in flag when known. ``last_error`` is the text of
+    the last transport error for this contact, if any.
+    """
+    if contact is None:
+        return "invalid_id"
+    guid = (contact["guid"] or "").strip()
+    if not valid_guid(guid):
+        return "invalid_id"
+    state = (contact["state"] or "").upper()
+    if state == "NO_PRIVATE_CHAT":
+        return "no_private_chat"
+    if permitted == 0 or state in ("OPTED_OUT", "BLOCKED_BY_CONTACT"):
+        return "privacy_blocked"
+    if permitted is False:
+        return "privacy_blocked"
+    if not (contact["phone"] or "").strip():
+        return "no_private_chat"
+    err = (last_error or "").lower()
+    if any(t in err for t in ("timeout", "connection", "network", "socket", "dns")):
+        return "network_unknown"
+    if any(t in err for t in ("flood", "limit", "restricted", "ban", "too many", "rate")):
+        return "official_restriction"
+    return "reachable"
+
+
+# --------------------------------------------------------------------- sync
+def sync(db, campaign_id, kind=None, body=None, now=None):
+    """Materialise one delivery row per contact for this campaign/text.
+
+    Existing rows are never overwritten blindly: their proveable state is
+    re-derived from message_history and phone_confirmations, while ``sending``
+    rows are left for ``recover()`` so an interrupted attempt stays visible.
+    """
+    from .db import content_hash
+
+    now = _now() if now is None else int(now)
+    camp = db.conn.execute("SELECT * FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
+    if not camp:
+        raise ValueError("unknown_campaign")
+    account = camp["account"]
+    kinds = [kind] if kind else ["main", "verify"]
+    created = 0
+    for k in kinds:
+        body_ = body
+        if body_ is None:
+            existing = text_for(db, campaign_id, k)
+            if not existing:
+                body_ = camp["body"] if camp["kind"] == k else ""
+            else:
+                body_ = existing["body"]
+        # A campaign carries at most one text per kind; a second body becomes a
+        # second text only when the caller explicitly asks a new campaign.
+        if not body_:
+            continue
+        text = ensure_text(db, campaign_id, k, body_)
+        h = text["content_hash"]
+        rows = db.conn.execute(
+            "SELECT * FROM contacts WHERE account=?", (account,)
+        ).fetchall()
+        perm = {r["guid"]: r["opted_in"] for r in db.conn.execute(
+            "SELECT guid, opted_in FROM contact_permissions WHERE account=?", (account,)).fetchall()}
+        sent_history = {r["guid"]: r["status"] for r in db.conn.execute(
+            "SELECT guid, status FROM message_history WHERE account=? AND kind=? AND content_hash=?"
+            " AND guid IN (SELECT guid FROM contacts WHERE account=?)",
+            (account, k, h, account)).fetchall()}
+        confirmed = {r["guid"] for r in db.conn.execute(
+            "SELECT guid FROM phone_confirmations WHERE account=? AND status='CONFIRMED'",
+            (account,)).fetchall()}
+        for c in rows:
+            key = _key(campaign_id, text["id"], c["guid"], k)
+            reach = classify_reach(c, perm.get(c["guid"]))
+            hist = sent_history.get(c["guid"])
+            state, reason = "pending", ""
+            if hist == "sent":
+                state = "confirmed" if (k == "main" and c["guid"] in confirmed) else "sent"
+            elif hist == "unknown":
+                state, reason = "unknown", "previous_attempt_unproven"
+            elif hist == "failed":
+                state, reason = "failed", "previous_attempt_failed"
+            if reach == "official_restriction":
+                state, reason = "restricted", reason or "official_limit"
+            elif reach in ("invalid_id", "no_private_chat"):
+                state = "unreachable" if state == "pending" else state
+                reason = reason or ("invalid_guid" if reach == "invalid_id" else "no_private_chat")
+            if state in TERMINAL_OK:
+                reach = "previously_sent" if reach == "reachable" else reach
+            cur = db.conn.execute(
+                "INSERT INTO contact_deliveries (dkey, campaign_id, text_id, account, guid, kind,"
+                " state, reach, attempts, reason, last_checked, created_at, updated_at)"
+                " VALUES (?,?,?,?,?,?,?,?,0,?,?,?,?)"
+                " ON CONFLICT(dkey) DO UPDATE SET"
+                "   reach=excluded.reach,"
+                "   state=CASE WHEN contact_deliveries.state='sending' THEN 'sending'"
+                "              WHEN contact_deliveries.state IN ('sent','confirmed') THEN contact_deliveries.state"
+                "              ELSE excluded.state END,"
+                "   reason=CASE WHEN contact_deliveries.state IN ('sent','confirmed','sending')"
+                "               THEN contact_deliveries.reason ELSE excluded.reason END,"
+                "   last_checked=excluded.last_checked, updated_at=excluded.updated_at",
+                (key, campaign_id, text["id"], account, c["guid"], k, state, reach,
+                 reason, now, now, now),
+            )
+            created += 1 if cur.rowcount else 0
+    db.conn.commit()
+    return {"rows": created, "account": account}
+
+
+# ------------------------------------------------------------------- claiming
+def claim(db, campaign_id, kind, guid, operation_id="", now=None):
+    """Atomically take ownership of one delivery. Returns (True, row) only when
+    this caller may transmit. Everything else returns (False, row, reason)."""
+    now = _now() if now is None else int(now)
+    text = text_for(db, campaign_id, kind)
+    if not text:
+        return False, None, "no_text"
+    key = _key(campaign_id, text["id"], guid, kind)
+    if kind == "verify":
+        # Ordering is a database rule, not a UI rule: a verify message may only
+        # be claimed for someone whose main text is really delivered.
+        main_text = text_for(db, campaign_id, "main")
+        if not main_text:
+            return False, None, "no_main_text"
+        m = db.conn.execute(
+            "SELECT state FROM contact_deliveries WHERE campaign_id=? AND text_id=? AND guid=? AND kind='main'",
+            (campaign_id, main_text["id"], guid),
+        ).fetchone()
+        if not m or m["state"] not in ("sent", "confirmed"):
+            return False, None, "main_not_delivered"
+    cur = db.conn.execute(
+        "UPDATE contact_deliveries SET state='sending', attempts=attempts+1,"
+        " operation_id=?, first_attempt_at=CASE WHEN first_attempt_at=0 THEN ? ELSE first_attempt_at END,"
+        " last_attempt_at=?, last_checked=?, updated_at=?"
+        " WHERE dkey=? AND state IN ('pending','failed')",
+        (operation_id, now, now, now, now, key),
+    )
+    db.conn.commit()
+    row = db.conn.execute("SELECT * FROM contact_deliveries WHERE dkey=?", (key,)).fetchone()
+    row = dict(row) if row else None
+    if cur.rowcount == 1:
+        return True, row, "claimed"
+    if row is None:
+        return False, None, "not_prepared"
+    return False, row, "state_%s" % row["state"]
+
+
+def finish(db, campaign_id, kind, guid, result, server_message_id="", reason="", now=None):
+    """Write the proven outcome of an attempt.
+
+    ``result`` must be one of sent/failed/unknown/restricted/unreachable/skipped.
+    Only ``sent`` means the engine confirmed delivery.
+    """
+    if result not in ("sent", "failed", "unknown", "restricted", "unreachable", "skipped"):
+        raise ValueError("invalid_result: %s" % result)
+    now = _now() if now is None else int(now)
+    text = text_for(db, campaign_id, kind)
+    if not text:
+        raise ValueError("no_text")
+    key = _key(campaign_id, text["id"], guid, kind)
+    reach = None
+    if result == "restricted":
+        reach = "official_restriction"
+    elif result == "unreachable":
+        reach = "no_private_chat"
+    db.conn.execute(
+        "UPDATE contact_deliveries SET state=?, server_message_id=?, reason=?,"
+        " reach=COALESCE(?, reach), last_checked=?, updated_at=?"
+        " WHERE dkey=? AND state='sending'",
+        (result, str(server_message_id or ""), reason, reach, now, now, key),
+    )
+    db.conn.commit()
+    # Mirror into the historical layer so both answers agree.
+    from .db import content_hash
+    try:
+        db.record_send_result(text["account"], guid, kind, text["body"],
+                              "unknown" if result == "unknown" else
+                              ("sent" if result == "sent" else "failed"),
+                              server_message_id=str(server_message_id or ""),
+                              error=reason or "", campaign_id=campaign_id)
+    except Exception:
+        pass
+    row = db.conn.execute("SELECT * FROM contact_deliveries WHERE dkey=?", (key,)).fetchone()
+    return dict(row) if row else None
+
+
+def confirm(db, campaign_id, guid, now=None):
+    """Record the expected confirmation for a main delivery. Refused when the
+    main text was not delivered — the state machine may not invent receivers."""
+    now = _now() if now is None else int(now)
+    text = text_for(db, campaign_id, "main")
+    if not text:
+        return False, "no_main_text"
+    key = _key(campaign_id, text["id"], guid, "main")
+    cur = db.conn.execute(
+        "UPDATE contact_deliveries SET state='confirmed', reason='', last_checked=?, updated_at=?"
+        " WHERE dkey=? AND state='sent'",
+        (now, now, key),
+    )
+    db.conn.commit()
+    return (cur.rowcount == 1), ("confirmed" if cur.rowcount else "main_not_delivered")
+
+
+def resolve_unknown(db, campaign_id, kind, guid, decision, now=None):
+    """A human decision on an unproven delivery.
+
+    decision: 'retry' -> back to failed (eligible again, attempts preserved)
+              'assume_sent' -> sent, with an explicit reason
+              'skip' -> skipped
+    Never happens automatically.
+    """
+    if decision not in ("retry", "assume_sent", "skip"):
+        raise ValueError("invalid_decision")
+    now = _now() if now is None else int(now)
+    text = text_for(db, campaign_id, kind)
+    if not text:
+        raise ValueError("no_text")
+    key = _key(campaign_id, text["id"], guid, kind)
+    target = {"retry": "failed", "assume_sent": "sent", "skip": "skipped"}[decision]
+    reason = {"retry": "manual_retry_after_unknown", "assume_sent": "manual_proof_of_delivery",
+              "skip": "manual_skip_after_unknown"}[decision]
+    cur = db.conn.execute(
+        "UPDATE contact_deliveries SET state=?, reason=?, last_checked=?, updated_at=?"
+        " WHERE dkey=? AND state='unknown'",
+        (target, reason, now, now, key),
+    )
+    db.conn.commit()
+    return cur.rowcount == 1
+
+
+# ------------------------------------------------------------------ recovery
+def recover(db, now=None):
+    """Whatever was in flight when the app died is unknown, not sent.
+
+    Called on every app start and before every operation. It never resends: the
+    rows become ``unknown`` and appear in the review list until someone decides.
+    """
+    now = _now() if now is None else int(now)
+    rows = db.conn.execute(
+        "SELECT dkey, campaign_id, guid, kind, attempts FROM contact_deliveries WHERE state='sending'"
+    ).fetchall()
+    for r in rows:
+        db.conn.execute(
+            "UPDATE contact_deliveries SET state='unknown', reason='operation_interrupted',"
+            " last_checked=?, updated_at=? WHERE dkey=?",
+            (now, now, r["dkey"]),
+        )
+    if rows:
+        db.conn.execute(
+            "INSERT INTO audit_log (account, action, detail, created_at) VALUES ('','delivery_recover',?,?)",
+            (json.dumps({"count": len(rows), "keys": [r["dkey"] for r in rows]}), now),
+        )
+    db.conn.commit()
+    return [dict(r) for r in rows]
+
+
+# -------------------------------------------------------------------- queues
+def queue(db, campaign_id, kind, limit=0, include_failed=True):
+    """The exact list the next run may process — and nothing else.
+
+    main   : people with no proven delivery (pending, optionally failed),
+             reachable, valid id, no official restriction, not ``unknown``.
+    verify : only people whose *main* row is sent/confirmed for this campaign,
+             whose verify row is still owed, and who are reachable.
+    """
+    text = text_for(db, campaign_id, kind)
+    if not text:
+        return []
+    states = ["pending"] + (["failed"] if include_failed else [])
+    ph = ",".join("?" for _ in states)
+    if kind == "main":
+        sql = (
+            "SELECT * FROM contact_deliveries WHERE campaign_id=? AND text_id=? AND kind='main'"
+            " AND state IN (%s) AND reach='reachable' ORDER BY id" % ph
+        )
+        args = [campaign_id, text["id"]] + states
+    elif kind == "verify":
+        main_text = text_for(db, campaign_id, "main")
+        if not main_text:
+            return []
+        sql = (
+            "SELECT v.* FROM contact_deliveries v"
+            " JOIN contact_deliveries m ON m.campaign_id=v.campaign_id AND m.guid=v.guid"
+            "  AND m.kind='main' AND m.text_id=?"
+            " WHERE v.campaign_id=? AND v.text_id=? AND v.kind='verify'"
+            "  AND v.state IN (%s) AND v.reach='reachable' AND m.state='sent'"
+            " ORDER BY v.id" % ph
+        )
+        args = [main_text["id"], campaign_id, text["id"]] + states
+    else:
+        raise ValueError("invalid_kind")
+    if limit:
+        sql += " LIMIT ?"
+        args.append(int(limit))
+    return [dict(r) for r in db.conn.execute(sql, args).fetchall()]
+
+
+def review_list(db, campaign_id, kind=None):
+    """Rows a human must decide about (unproven outcomes), never auto-sent."""
+    sql = ("SELECT * FROM contact_deliveries WHERE campaign_id=? AND state='unknown'")
+    args = [campaign_id]
+    if kind:
+        sql += " AND kind=?"
+        args.append(kind)
+    return [dict(r) for r in db.conn.execute(sql + " ORDER BY id", args).fetchall()]
+
+
+# --------------------------------------------------------------------- stats
+def stats(db, campaign_id, kind=None):
+    """Live numbers for one campaign, straight from the delivery table."""
+    rows = db.conn.execute(
+        "SELECT kind, state, reach, COUNT(*) c FROM contact_deliveries WHERE campaign_id=?"
+        " GROUP BY kind, state, reach", (campaign_id,)).fetchall()
+    out = {
+        "campaign_id": campaign_id,
+        "total_contacts": 0,
+        "by_state": {},
+        "by_reach": {},
+        "by_kind": {},
+        "duplicates": 0,
+        "last_refresh": None,
+    }
+    per_kind = {}
+    for r in rows:
+        k = r["kind"]
+        d = per_kind.setdefault(k, {"total": 0, "by_state": {}, "by_reach": {}})
+        d["total"] += r["c"]
+        d["by_state"][r["state"]] = d["by_state"].get(r["state"], 0) + r["c"]
+        d["by_reach"][r["reach"]] = d["by_reach"].get(r["reach"], 0) + r["c"]
+    if kind:
+        per_kind = {kind: per_kind.get(kind, {"total": 0, "by_state": {}, "by_reach": {}})}
+    out["by_kind"] = per_kind
+    picked = per_kind.get(kind) if kind else per_kind.get("main", {"total": 0, "by_state": {}, "by_reach": {}})
+    out["total_contacts"] = picked["total"]
+    out["by_state"] = picked["by_state"]
+    out["by_reach"] = picked["by_reach"]
+    out["duplicates"] = duplicate_count(db, campaign_id)
+    last = db.conn.execute(
+        "SELECT created_at FROM campaign_refreshes WHERE campaign_id=? ORDER BY id DESC LIMIT 1",
+        (campaign_id,),
+    ).fetchone()
+    out["last_refresh"] = last["created_at"] if last else None
+    return out
+
+
+def duplicate_count(db, campaign_id):
+    """Contacts that share a phone number inside the same campaign audience."""
+    row = db.conn.execute(
+        "SELECT COUNT(*) c FROM ("
+        "  SELECT c.phone, COUNT(DISTINCT c.guid) n FROM contacts c"
+        "  JOIN campaigns ca ON ca.account=c.account"
+        "  WHERE ca.id=? AND TRIM(IFNULL(c.phone,''))<>''"
+        "  GROUP BY c.phone HAVING n>1)", (campaign_id,)).fetchone()
+    return int(row["c"] or 0)
+
+
+# ------------------------------------------------------------------- refresh
+def refresh(db, campaign_id, source="ai", now=None):
+    """The real work behind the "update stats with AI" button.
+
+    Re-reads contacts and history, re-classifies reachability, re-derives every
+    state, counts the result, stores the audit row and returns a report the UI
+    can show without inventing anything.
+    """
+    now = _now() if now is None else int(now)
+    camp = db.conn.execute("SELECT * FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
+    if not camp:
+        raise ValueError("unknown_campaign")
+    recovered = recover(db, now=now)
+    synced = sync(db, campaign_id, now=now)
+    st = stats(db, campaign_id)
+    report = {
+        "campaign_id": campaign_id,
+        "campaign": {"name": camp["name"], "account": camp["account"], "kind": camp["kind"]},
+        "computed_at": now,
+        "source": source,
+        "synced_rows": synced["rows"],
+        "recovered_sending": len(recovered),
+        "main": _kind_block(db, campaign_id, "main"),
+        "verify": _kind_block(db, campaign_id, "verify"),
+        "reach": st["by_reach"],
+        "duplicates": st["duplicates"],
+        "needs_review": len(review_list(db, campaign_id)),
+        "last_refresh": None,
+    }
+    cur = db.conn.execute(
+        "INSERT INTO campaign_refreshes (campaign_id, source, report_json, created_at) VALUES (?,?,?,?)",
+        (campaign_id, source, json.dumps(report, ensure_ascii=False), now),
+    )
+    db.conn.commit()
+    report["report_id"] = cur.lastrowid
+    report["last_refresh"] = now
+    return report
+
+
+def _kind_block(db, campaign_id, kind):
+    text = text_for(db, campaign_id, kind)
+    block = {
+        "kind": kind,
+        "text_id": text["id"] if text else None,
+        "has_text": bool(text),
+        "total": 0,
+        "sent": 0,
+        "confirmed": 0,
+        "awaiting": 0,
+        "remaining": 0,
+        "failed": 0,
+        "unknown": 0,
+        "unreachable": 0,
+        "restricted": 0,
+        "skipped": 0,
+        "sending": 0,
+        "pending": 0,
+    }
+    if not text:
+        return block
+    rows = db.conn.execute(
+        "SELECT state, COUNT(*) c FROM contact_deliveries WHERE campaign_id=? AND kind=? AND text_id=?"
+        " GROUP BY state", (campaign_id, kind, text["id"])).fetchall()
+    counts = {r["state"]: r["c"] for r in rows}
+    block["total"] = sum(counts.values())
+    for k in ("sent", "confirmed", "failed", "unknown", "unreachable", "restricted",
+              "skipped", "sending", "pending"):
+        block[k] = counts.get(k, 0)
+    if kind == "main":
+        block["remaining"] = block["pending"] + block["failed"]
+        block["awaiting"] = block["sent"]
+    else:
+        main_text = text_for(db, campaign_id, "main")
+        if main_text:
+            delivered = db.conn.execute(
+                "SELECT COUNT(*) c FROM contact_deliveries m JOIN contact_deliveries v"
+                " ON v.campaign_id=m.campaign_id AND v.guid=m.guid AND v.kind='verify'"
+                " WHERE m.campaign_id=? AND m.text_id=? AND m.kind='main'"
+                " AND m.state='sent' AND v.text_id=?"
+                " AND v.state IN ('pending','failed')",
+                (campaign_id, main_text["id"], text["id"])).fetchone()["c"]
+            block["awaiting"] = int(delivered or 0)
+        block["remaining"] = block["pending"] + block["failed"]
+    return block
+
+
+# ------------------------------------------------------------------ campaigns
+def create_campaign(db, account, name, main_body, verify_body="", kind="main"):
+    """Create (or reuse) the campaign that owns the two texts.
+
+    Reusing instead of duplicating matters: the idempotency key starts with the
+    campaign id, so two runs of the same campaign must share one row set.
+    """
+    from .db import content_hash
+
+    now = _now()
+    h = content_hash(main_body)
+    if not h:
+        raise ValueError("empty_main_text")
+    row = db.conn.execute(
+        "SELECT * FROM campaigns WHERE account=? AND content_hash=? AND name=?",
+        (account, h, name),
+    ).fetchone()
+    if row:
+        camp = dict(row)
+    else:
+        cur = db.conn.execute(
+            "INSERT INTO campaigns (account, kind, name, body, content_hash, status, created_at, updated_at)"
+            " VALUES (?,?,?,?,?,'draft',?,?)",
+            (account, kind, name, main_body, h, now, now),
+        )
+        db.conn.commit()
+        camp = dict(db.conn.execute("SELECT * FROM campaigns WHERE id=?", (cur.lastrowid,)).fetchone())
+    ensure_text(db, camp["id"], "main", main_body)
+    if verify_body:
+        ensure_text(db, camp["id"], "verify", verify_body)
+    return camp

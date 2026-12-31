@@ -409,7 +409,38 @@ class CampaignAgent:
         self.store = store
 
     def dashboard(self, account):
-        return self.db.get_dashboard_counts(account)
+        """Account dashboard. When the account has campaigns, the per-contact
+        delivery engine is the source of truth: its numbers are the ones that can
+        be proven row by row, so they win over any aggregate counter."""
+        base = self.db.get_dashboard_counts(account)
+        try:
+            from . import delivery
+            rows = self.db.conn.execute(
+                "SELECT id FROM campaigns WHERE account=? ORDER BY id DESC LIMIT 5", (account,)).fetchall()
+            if rows:
+                camps = []
+                for r in rows:
+                    st = delivery.stats(self.db, r["id"])
+                    camps.append({"id": r["id"],
+                                  "main": delivery._kind_block(self.db, r["id"], "main"),
+                                  "verify": delivery._kind_block(self.db, r["id"], "verify"),
+                                  "reach": st["by_reach"], "duplicates": st["duplicates"],
+                                  "last_refresh": st["last_refresh"]})
+                base["campaigns"] = camps
+                base["source"] = "delivery_engine"
+                main_block = camps[0]["main"]
+                base["delivery"] = {
+                    "main_sent": main_block["sent"],
+                    "main_confirmed": main_block["confirmed"],
+                    "main_remaining": main_block["remaining"],
+                    "main_unknown": main_block["unknown"],
+                    "main_failed": main_block["failed"],
+                    "verify_sent": camps[0]["verify"]["sent"],
+                    "verify_awaiting": camps[0]["verify"]["awaiting"],
+                }
+        except Exception:
+            pass
+        return base
 
     def message_stats(self, account, kind, body):
         guids = self._guids(account)

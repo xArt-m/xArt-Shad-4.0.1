@@ -921,6 +921,25 @@ async def _run_send(job, client, plan, s):
                 guid, text = q.get_nowait()
             except asyncio.QueueEmpty:
                 return
+            # Per-contact delivery engine: the claim decides who may be sent to.
+            # Without it a restart could send twice; with it the database says no.
+            dl = plan.get("delivery")
+            if dl:
+                try:
+                    from . import delivery as _dl
+                    dl_op = (getattr(job, "op_ids", None) or {}).get(plan["acc"], "")
+                    ok, row, why = _dl.claim(db, dl["campaign_id"], dl["kind"], str(guid), dl_op)
+                    if not ok:
+                        job.skip += 1
+                        job.processed += 1
+                        job.add_log("موتور ارسال نپذیرفت: %s" % why)
+                        continue
+                except Exception as e:
+                    job.fail += 1
+                    job.processed += 1
+                    job.last_error = "engine: %s" % friendly_error(e)
+                    job.add_log(job.last_error)
+                    continue
             # Cross-account Smart Duplicate Intelligence gate before EVERY send
             try:
                 chk = db.batch_classify_cross_account(plan["acc"], db_kind, text, [str(guid)])
@@ -965,6 +984,7 @@ async def _run_send(job, client, plan, s):
                                      server_message_id=msg_id)
                 except Exception:
                     pass
+                _dl_finish(db, plan, guid, "sent", msg_id, "")
             except asyncio.TimeoutError as e:
                 job.fail += 1
                 st["streak"] += 1
@@ -980,6 +1000,7 @@ async def _run_send(job, client, plan, s):
                                      error=job.last_error)
                 except Exception:
                     pass
+                _dl_finish(db, plan, guid, "unknown", "", job.last_error)
                 job.add_log("نامشخص (Timeout): " + job.last_error)
             except Exception as e:
                 job.fail += 1
@@ -992,6 +1013,10 @@ async def _run_send(job, client, plan, s):
                                      error=job.last_error)
                 except Exception:
                     pass
+                low = (job.last_error or "").lower()
+                _dl_finish(db, plan, guid,
+                           "restricted" if any(t in low for t in ("flood", "limit", "restricted", "too many"))
+                           else "failed", "", job.last_error)
                 job.add_log("خطا: " + job.last_error)
                 info = None
                 try:
@@ -1939,6 +1964,296 @@ def m_shutdown(a):
             await _drop_client(acc)
     run_async(go(), 20)
     return {}
+
+
+# ------------------------------------------------- per-contact delivery engine
+def _dl_finish(db, plan, guid, result, msg_id, reason):
+    """Write the engine outcome next to the historical one. Never raises: a
+    bookkeeping error must not stop a send loop that already moved on."""
+    dl = plan.get("delivery")
+    if not dl:
+        return
+    try:
+        from . import delivery as _dl
+        _dl.finish(db, dl["campaign_id"], dl["kind"], str(guid), result,
+                   server_message_id=msg_id or "", reason=reason or "")
+    except Exception:
+        pass
+
+
+def _delivery():
+    from . import delivery
+    db = _get_db()
+    delivery.init(db)
+    return delivery, db
+
+
+def _camp(a):
+    cid = int(a.get("campaign_id") or 0)
+    if not cid:
+        raise ValueError("شناسه کمپین لازم است.")
+    _, db = _delivery()
+    row = db.conn.execute("SELECT * FROM campaigns WHERE id=?", (cid,)).fetchone()
+    if not row:
+        raise ValueError("کمپین پیدا نشد.")
+    return dict(row), db
+
+
+def m_delivery_create(a):
+    """Create the campaign that owns the main and the confirmation text."""
+    delivery, db = _delivery()
+    account = _check_acc(a["account"])
+    camp = delivery.create_campaign(db, account, str(a.get("name") or "کمپین"),
+                                    str(a.get("main") or ""), str(a.get("verify") or ""))
+    synced = delivery.sync(db, camp["id"])
+    return {"campaign_id": camp["id"], "synced": synced["rows"],
+            "stats": delivery.stats(db, camp["id"])}
+
+
+def m_delivery_list(a):
+    """Every campaign with its live numbers, straight from the delivery table."""
+    delivery, db = _delivery()
+    out = []
+    for row in db.conn.execute("SELECT * FROM campaigns ORDER BY id DESC LIMIT 50").fetchall():
+        c = dict(row)
+        st = delivery.stats(db, c["id"])
+        out.append({"id": c["id"], "account": c["account"], "name": c["name"],
+                    "kind": c["kind"], "created_at": c["created_at"],
+                    "main": st["by_kind"].get("main", {}).get("by_state", {}),
+                    "verify": st["by_kind"].get("verify", {}).get("by_state", {}),
+                    "reach": st["by_reach"], "duplicates": st["duplicates"],
+                    "last_refresh": st["last_refresh"]})
+    return {"campaigns": out}
+
+
+def m_delivery_stats(a):
+    delivery, db = _delivery()
+    c, db = _camp(a)
+    kind = a.get("kind") or None
+    st = delivery.stats(db, c["id"], kind)
+    st["main_block"] = delivery._kind_block(db, c["id"], "main")
+    st["verify_block"] = delivery._kind_block(db, c["id"], "verify")
+    st["review"] = len(delivery.review_list(db, c["id"]))
+    return st
+
+
+def m_delivery_refresh(a):
+    """The real work behind "به‌روزرسانی وضعیت و آمار با AI".
+
+    Re-reads contacts and history, re-derives every state, stores an audit row,
+    and returns the report. It is not a re-display of the previous numbers.
+    """
+    delivery, db = _delivery()
+    if a.get("campaign_id"):
+        c, db = _camp(a)
+        return delivery.refresh(db, c["id"], source=str(a.get("source") or "ai"))
+    reports = []
+    for row in db.conn.execute("SELECT id FROM campaigns ORDER BY id DESC LIMIT 20").fetchall():
+        reports.append(delivery.refresh(db, row["id"], source="ai"))
+    return {"campaigns": reports, "count": len(reports)}
+
+
+def m_delivery_contacts(a):
+    """One group of one campaign, with search and paging — feeds the stats page."""
+    delivery, db = _delivery()
+    c, db = _camp(a)
+    kind = str(a.get("kind") or "main")
+    state = a.get("state") or None
+    reach = a.get("reach") or None
+    q = str(a.get("query") or "").strip()
+    limit = min(int(a.get("limit") or 100), 500)
+    offset = max(int(a.get("offset") or 0), 0)
+    sql = ("SELECT d.*, c.display_name, c.phone FROM contact_deliveries d"
+           " LEFT JOIN contacts c ON c.account=d.account AND c.guid=d.guid"
+           " WHERE d.campaign_id=? AND d.kind=?")
+    args = [c["id"], kind]
+    if state:
+        sql += " AND d.state=?"
+        args.append(state)
+    if reach:
+        sql += " AND d.reach=?"
+        args.append(reach)
+    if q:
+        sql += " AND (c.display_name LIKE ? OR c.phone LIKE ? OR d.guid LIKE ?)"
+        args += ["%%%s%%" % q] * 3
+    total = db.conn.execute("SELECT COUNT(*) c FROM (%s)" % sql, args).fetchone()["c"]
+    rows = db.conn.execute(sql + " ORDER BY d.id LIMIT ? OFFSET ?", args + [limit, offset]).fetchall()
+    return {"total": total, "offset": offset, "limit": limit,
+            "items": [{"guid": r["guid"], "name": r["display_name"] or "",
+                       "phone": r["phone"] or "", "state": r["state"], "reach": r["reach"],
+                       "attempts": r["attempts"], "reason": r["reason"],
+                       "server_message_id": r["server_message_id"],
+                       "last_attempt_at": r["last_attempt_at"],
+                       "last_checked": r["last_checked"]} for r in rows]}
+
+
+def m_delivery_preview(a):
+    """What the next run would do — computed from the engine queue, not guessed."""
+    delivery, db = _delivery()
+    c, db = _camp(a)
+    kind = str(a.get("kind") or "main")
+    limit = int(a.get("limit") or 0)
+    # An interrupted attempt must be settled before it can be previewed, otherwise
+    # the preview would silently imply it was never attempted.
+    delivery.recover(db)
+    queue = delivery.queue(db, c["id"], kind, limit=limit)
+    block = delivery._kind_block(db, c["id"], kind)
+    text = delivery.text_for(db, c["id"], kind)
+    cap = {}
+    try:
+        cap = limits_engine.capacity(db, c["account"], requested=len(queue))
+    except Exception:
+        cap = {"blocked": False, "reason": "", "wait_remaining_s": 0, "capacity": len(queue)}
+    s = store.load_settings()
+    pname, conc, delay = PROFILES[s["profile"]]
+    est = int(len(queue) * ((delay[0] + delay[1]) / 2.0) / conc / 60) + 1 if queue else 0
+    names = {}
+    for r in db.conn.execute(
+            "SELECT guid, display_name FROM contacts WHERE account=?", (c["account"],)).fetchall():
+        names[r["guid"]] = r["display_name"] or ""
+    token = "d%d" % int(time.time() * 1000)
+    _prepared.clear()
+    _prepared[token] = [{
+        "acc": c["account"], "kind": "announce" if kind == "main" else "verify",
+        "items": [(r["guid"], _render_delivery_text(text["body"], r["guid"], names)) for r in queue],
+        "done_file": store.sent_name(c["account"], text["body"]),
+        "tag": "campaign=%s" % c["id"],
+        "names": [names.get(r["guid"], "") for r in queue],
+        "info": {"acc": c["account"], "this_run": len(queue), "campaign_id": c["id"]},
+        "delivery": {"campaign_id": c["id"], "kind": kind},
+    }]
+    return {"token": token, "campaign_id": c["id"], "kind": kind,
+            "queue": len(queue), "total_owed": block["remaining"],
+            "blocked": bool(cap.get("blocked")), "reason": cap.get("reason", ""),
+            "wait_s": cap.get("wait_remaining_s", 0), "capacity": cap.get("capacity", len(queue)),
+            "est_min": est, "profile": pname,
+            "sample": [{"name": names.get(r["guid"], ""), "guid": r["guid"]}
+                       for r in queue[:5]],
+            "text": (text or {}).get("body", ""),
+            "already": {"sent": block["sent"], "confirmed": block["confirmed"],
+                        "failed": block["failed"], "unknown": block["unknown"],
+                        "restricted": block["restricted"], "unreachable": block["unreachable"]}}
+
+
+def _render_delivery_text(body, guid, names):
+    """Fill the personal tokens from the stored contact row, never from guesses."""
+    u = {"phone": "", "first_name": names.get(guid, "")}
+    row = _get_db().conn.execute(
+        "SELECT phone, display_name FROM contacts WHERE guid=? LIMIT 1", (guid,)).fetchone()
+    if row:
+        u["phone"] = row["phone"] or ""
+        u["first_name"] = row["display_name"] or u["first_name"]
+    text, _ = _fill_slim(body, u, store.load_settings()["phone_fmt"])
+    return text
+
+
+def m_delivery_start(a):
+    """The send button. Consumes the engine queue; refuses a blocked account."""
+    token = str(a.get("token") or "")
+    plans = _prepared.pop(token, None)
+    if not plans:
+        raise RuntimeError("پیش‌نمایش منقضی شده؛ دوباره آماده‌سازی کنید.")
+    delivery, db = _delivery()
+    delivery.recover(db)          # a crashed attempt is unknown, never resent
+    return m_job_start({"token": _stash(plans)})
+
+
+def _stash(plans):
+    token = "s%d" % int(time.time() * 1000)
+    _prepared[token] = plans
+    return token
+
+
+def m_delivery_stop(a):
+    return m_job_cancel(a)
+
+
+def m_delivery_progress(a):
+    snap = m_job_status(a)
+    delivery, db = _delivery()
+    if a.get("campaign_id"):
+        c, db = _camp(a)
+        snap["engine"] = delivery.stats(db, c["id"], a.get("kind") or None)
+    return snap
+
+
+def m_delivery_report(a):
+    """The final report of one campaign, computed from rows (not counters)."""
+    delivery, db = _delivery()
+    c, db = _camp(a)
+    return {"campaign": {"id": c["id"], "name": c["name"], "account": c["account"]},
+            "main": delivery._kind_block(db, c["id"], "main"),
+            "verify": delivery._kind_block(db, c["id"], "verify"),
+            "reach": delivery.stats(db, c["id"])["by_reach"],
+            "duplicates": delivery.duplicate_count(db, c["id"]),
+            "needs_review": delivery.review_list(db, c["id"]),
+            "last_refresh": delivery.stats(db, c["id"], "main")["last_refresh"]}
+
+
+def m_delivery_review(a):
+    delivery, db = _delivery()
+    c, db = _camp(a)
+    rows = delivery.review_list(db, c["id"], a.get("kind") or None)
+    return {"count": len(rows), "items": rows}
+
+
+def m_delivery_resolve(a):
+    """A human decision on an unproven send: retry, assume_sent or skip."""
+    delivery, db = _delivery()
+    c, db = _camp(a)
+    ok = delivery.resolve_unknown(db, c["id"], str(a.get("kind") or "main"),
+                                  str(a["guid"]), str(a.get("decision") or ""))
+    db.add_audit("delivery_resolve", "campaign=%s guid=%s decision=%s ok=%s"
+                 % (c["id"], a.get("guid"), a.get("decision"), ok), account=c["account"])
+    return {"resolved": ok}
+
+
+def m_delivery_confirm(a):
+    """Record a real confirmation for someone who really received the main text."""
+    delivery, db = _delivery()
+    c, db = _camp(a)
+    ok, why = delivery.confirm(db, c["id"], str(a["guid"]))
+    return {"confirmed": ok, "reason": why}
+
+
+def m_delivery_confirmed_from_reply(a):
+    """A reply is evidence, not proof: the caller must pass what it observed."""
+    delivery, db = _delivery()
+    c, db = _camp(a)
+    text = str(a.get("reply") or "")
+    verdict = _classify_reply(text)
+    if verdict["confirmation"] and verdict["confidence"] >= 0.6:
+        ok, why = delivery.confirm(db, c["id"], str(a["guid"]))
+        return {"confirmed": ok, "reason": why, "verdict": verdict}
+    return {"confirmed": False, "reason": "not_evidence", "verdict": verdict}
+
+
+_STOP_WORDS = ("لغو", "توقف", "مزاحم", "اسپم", "stop", "unsubscribe", "إلغاء", "إيقاف")
+_CONFIRM_WORDS = ("تایید", "تأیید", "تاییدیه", "بله", "اوکی", "ok", "confirm", "تأكيد", "نعم")
+_QUESTION_WORDS = ("؟", "?", "چیه", "چرا", "چطور", "what", "why", "كيف", "لماذا")
+
+
+def _classify_reply(text):
+    """Reply understanding with explicit evidence.
+
+    Deliberately conservative: a stop request wins over everything, a
+    confirmation needs a confirmation cue, and anything else is 'unrelated' or
+    'ambiguous' so it lands in the review list instead of a guessed state.
+    """
+    t = (text or "").strip().lower()
+    if not t:
+        return {"kind": "empty", "confirmation": False, "stop": False, "confidence": 0.0}
+    if any(w in t for w in _STOP_WORDS):
+        return {"kind": "stop_request", "confirmation": False, "stop": True, "confidence": 0.9}
+    hits = [w for w in _CONFIRM_WORDS if w in t]
+    if hits:
+        return {"kind": "confirmation", "confirmation": True, "stop": False,
+                "confidence": min(0.9, 0.55 + 0.1 * len(hits)), "evidence": hits}
+    if any(w in t for w in _QUESTION_WORDS):
+        return {"kind": "question", "confirmation": False, "stop": False, "confidence": 0.6}
+    if len(t.split()) <= 2:
+        return {"kind": "ambiguous", "confirmation": False, "stop": False, "confidence": 0.3}
+    return {"kind": "unrelated", "confirmation": False, "stop": False, "confidence": 0.4}
 
 
 # ------------------------------------------------------------------ dispatcher
