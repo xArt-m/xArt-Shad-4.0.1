@@ -34,6 +34,10 @@ Head: the commit that carries this file.
 | §17 five specialist layers named as one assistant | **partial** | brains exist (sentinel/insight/guardian) + memory + delivery tools; the "Art Chat / Manager / Delivery / Memory / Diagnostics" naming is not surfaced in the UI |
 | §21 performance measurements on real hardware | **not done in this sandbox** | no device here; `m_llm_benchmark` is the real measurement path, run by the `llm-bench` CI job and on device |
 | §23 UI tests on small/large screens, keyboards | **not done** | no Flutter SDK and no device in this environment; only static analysis and the Python suites run locally |
+| Text mandate §1–§4: two independent campaign texts, versioned, read by the engines | **done** | `campaign_texts` / `campaign_text_edits` / `campaign_text_active` (per campaign **and** per kind); `delivery.text_for` returns the activated version and is the single source the send engine reads; `message_history.text_id/text_version` on every send; `tests/test_text_management.py` (29 cases) |
+| Text mandate §5: detection reads the configured version | **done** | `check.apply_history` matches each message against **every stored version** (`X.match_text` scoring) and records the winning `text_id`/`text_version`; proof found on an older version is mirrored onto the active version as `previously_sent` (never a false "new text sent" claim, never a resend) |
+| Text mandate §6: Art changes the texts for real, after a preview | **done** | tools `get_campaign_texts` + `set_campaign_text` (preview by default, `confirm` required to write), intents `show_texts`/`set_text`, token confirmation, `tests/test_text_management.py::TestArtCommand` |
+| Text mandate §7: management screen (two glass cards, RTL editor, preview, copy, versions, restore) | **built, analyzer-clean** | `lib/pages/text_manage.dart`; entry in the sending screen (`lib/pages/messaging.dart`) and in Art's command menu (`lib/ai/ai_chat_page.dart`); trilingual strings; `flutter analyze` + widget tests in CI run `52957483278` — **on-device look is not verified in this sandbox** |
 | §26 installable APK | **built from this head** | `android.yml` run `52949430477` on `65d14e4` → APK `bd7e8648…52adc0`, 99,917,559 B (see `docs/apk_sha256.txt`) |
 
 ---
@@ -42,7 +46,7 @@ Head: the commit that carries this file.
 
 ```
 python3 -m unittest discover -s tests -p "test_*.py"
-Ran 699 tests in 46.6s
+Ran 736 tests in 48.6s
 OK
 ```
 
@@ -55,10 +59,13 @@ New suites in this round:
 * `tests/test_check_bridge.py` — 7
 * `tests/test_gguf_local.py` — 17
 * `tests/test_backup_guard.py` — 13
+* `tests/test_text_management.py` — 29 (the seven mandatory text proofs + detection rules)
+* `tests/test_bridge_calls.py` — 2 (every Dart bridge call resolves to a Python handler)
 
 CI (GitHub Actions, `dart-check.yml` → jobs `analyze` + `python-tests`):
 
-* run `52944994976` on `3acf967` — **success** (both jobs)
+* run `52957483278` on `49c4e7d` — **success** (`analyze` + `python-tests`, includes `flutter analyze` and the widget tests)
+* earlier: `52944994976` on `3acf967` — success
 
 CI runs each `tests/test_*.py` as its own process, so cross-file state leakage is
 not masked; the single-process run above is stricter and also passes.
@@ -128,3 +135,39 @@ tests/test_check_bridge.py         new
 tests/test_gguf_local.py           new
 tests/test_backup_guard.py         new
 ```
+
+---
+
+## 6. Text management — the seven mandatory proofs
+
+Every line below is an assertion in `tests/test_text_management.py`, run against
+the real database and the real engines (not a UI mock):
+
+| Proof the order asked for | Test |
+|---|---|
+| (a) the saved main text is what the main engine reads | `TestEngineReadsSavedTexts::test_saved_main_text_is_what_the_main_engine_sends` (queue → claim → finish → `message_history.body`) |
+| (b) the saved verify text is what the verify engine reads | `TestEngineReadsSavedTexts::test_saved_verify_text_is_what_the_verify_engine_sends` |
+| (c) changing main leaves verify untouched | `TestIndependence::test_changing_the_main_text_leaves_the_verify_text_alone` (same text id, same body, version stays 1) |
+| (d) close/reopen keeps both texts | `TestPersistence::test_texts_survive_a_reopen` (new `ShadDB` on the same file) |
+| (e) old history and old versions survive | `TestHistoryAndNoResend::test_previous_sends_and_old_versions_are_never_deleted` + `test_receivers_of_the_old_version_are_not_queued_again` |
+| (f) a change made through Art is visible in the management data | `TestArtCommand::test_the_change_is_visible_in_the_text_management_data` (`last_source == 'art'`, version 2) |
+| (g) a controlled send proves the right text reached the engine | `TestControlledSend::test_a_controlled_send_uses_the_new_text_and_records_its_version` (body, `text_id`, `text_version=2`) |
+
+Contract of the pieces:
+
+* `delivery.set_text(db, campaign_id, kind, body, source=...)` →
+  `{text_id, version, previous_version, previous_text_id, changed, body, chars, carried, saved_at, source}`;
+  refuses `empty_text`; an identical body creates no new version (`changed=false`).
+* `delivery.versions(db, campaign_id, kind)` → newest first, with `active`;
+  `delivery.activate_text(...)` restores an older version without deleting anything.
+* `delivery.queue(...)` excludes anybody already reached under **any** version and
+  the verify gate accepts a contact proven on any main version.
+* Bridge: `texts_overview`, `texts_versions`, `text_save` (dry-run by default,
+  `confirm` to write), `text_activate`, `texts_edits`.
+* Art: `get_campaign_texts`, `set_campaign_text` (sensitive, preview → token → write).
+
+Honest gaps for this part: the screen has only been analyzer- and widget-test
+checked here — no Flutter SDK and no device exist in this sandbox, so the
+on-device look and keyboard behaviour of `lib/pages/text_manage.dart` are not
+claimed as verified. The APK pinned in `docs/apk_sha256.txt` is built from
+`65d14e4`; a build from the current head is dispatched after this document.
