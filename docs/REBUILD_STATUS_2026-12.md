@@ -34,7 +34,7 @@ Head: the commit that carries this file.
 | §17 five specialist layers named as one assistant | **partial** | brains exist (sentinel/insight/guardian) + memory + delivery tools; the "Art Chat / Manager / Delivery / Memory / Diagnostics" naming is not surfaced in the UI |
 | §21 performance measurements on real hardware | **not done in this sandbox** | no device here; `m_llm_benchmark` is the real measurement path, run by the `llm-bench` CI job and on device |
 | §23 UI tests on small/large screens, keyboards | **not done** | no Flutter SDK and no device in this environment; only static analysis and the Python suites run locally |
-| §26 installable APK | **built from this head** | workflow `android.yml` run on `3acf967`; the digest is recorded in `docs/apk_sha256.txt` |
+| §26 installable APK | **built from this head** | `android.yml` run `52949430477` on `65d14e4` → APK `bd7e8648…52adc0`, 99,917,559 B (see `docs/apk_sha256.txt`) |
 
 ---
 
