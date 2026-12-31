@@ -1,15 +1,11 @@
 exit=1
-commit=03b12c331874afbf9e2dcca2b95d54091905fd40
-date=2026-12-31T12:08:43Z
-shown=1798718923520483321
-  error • Undefined name '_openTexts'. Try correcting the name to one that is defined, or defining the name • lib/pages/messaging.dart:373:24 • undefined_identifier
+commit=feb22248f69c9f9d103cfd1a4d4dcca9366e7c79
+date=2026-12-31T12:22:58Z
+shown=1798719778018930207
+  error • Undefined name 'L10n'. Try correcting the name to one that is defined, or defining the name • lib/widgets/hyper_island.dart:45:60 • undefined_identifier
 --- raw (first 60 lines) ---
 Analyzing xArt-Shad-4.0.1...                                    
 
-   info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ai/ai_chat_page.dart:4:1 • deprecated_member_use
-warning • Unused import: '../core/theme.dart'. Try removing the import directive • lib/ai/ai_chat_page.dart:9:8 • unused_import
-   info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ai/art_actions.dart:1:1 • deprecated_member_use
-   info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ai/art_welcome.dart:1:1 • deprecated_member_use
    info • The import of 'dart:ui' is unnecessary because all of the used elements are also provided by the import of 'package:flutter/material.dart'. Try removing the import directive • lib/core/theme.dart:2:8 • unnecessary_import
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/core/theme.dart:3:1 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/design_system/ds.dart:2:1 • deprecated_member_use
@@ -41,7 +37,7 @@ warning • The value of the field '_ready' isn't used. Try removing the field, 
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/pages/home.dart:1:1 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/pages/license_gate.dart:1:1 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/pages/messaging.dart:3:1 • deprecated_member_use
-  error • Undefined name '_openTexts'. Try correcting the name to one that is defined, or defining the name • lib/pages/messaging.dart:373:24 • undefined_identifier
+warning • The declaration '_showReport' isn't referenced. Try removing the declaration of '_showReport' • lib/pages/messaging.dart:176:16 • unused_element
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/pages/onboarding.dart:1:1 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/pages/reports.dart:1:1 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/pages/settings.dart:1:1 • deprecated_member_use
@@ -53,14 +49,18 @@ warning • The value of the field '_ready' isn't used. Try removing the field, 
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/pages/terms_page.dart:1:1 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/pages/text_manage.dart:1:1 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/settings/art_settings_page.dart:2:1 • deprecated_member_use
+warning • Unused import: 'package:shared_preferences/shared_preferences.dart'. Try removing the import directive • lib/settings/art_settings_page.dart:4:8 • unused_import
+warning • Unused import: '../core/bridge.dart'. Try removing the import directive • lib/settings/art_settings_page.dart:8:8 • unused_import
 warning • Unused import: 'dart:math'. Try removing the import directive • lib/shells/obsidian_shell.dart:1:8 • unused_import
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/shells/obsidian_shell.dart:2:1 • deprecated_member_use
-warning • The name GlassCfg is shown, but isn't used. Try removing the name from the list of shown members • lib/shells/obsidian_shell.dart:7:45 • unused_shown_name
-warning • Dead code. Try removing the code, or fixing the code before it so that it can be reached • lib/shells/obsidian_shell.dart:173:31 • dead_code
-warning • Dead code. Try removing the code, or fixing the code before it so that it can be reached • lib/shells/obsidian_shell.dart:185:33 • dead_code
+warning • The name GlassCfg is shown, but isn't used. Try removing the name from the list of shown members • lib/shells/obsidian_shell.dart:6:45 • unused_shown_name
+warning • Unused import: '../design_system/motion.dart'. Try removing the import directive • lib/shells/obsidian_shell.dart:8:8 • unused_import
    info • The import of 'dart:ui' is unnecessary because all of the used elements are also provided by the import of 'package:flutter/material.dart'. Try removing the import directive • lib/widgets/common.dart:2:8 • unnecessary_import
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/widgets/common.dart:3:1 • deprecated_member_use
 warning • Unused import: '../design_system/motion.dart'. Try removing the import directive • lib/widgets/common.dart:8:8 • unused_import
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/widgets/hyper_island.dart:2:1 • deprecated_member_use
+  error • Undefined name 'L10n'. Try correcting the name to one that is defined, or defining the name • lib/widgets/hyper_island.dart:45:60 • undefined_identifier
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/widgets/insights.dart:1:1 • deprecated_member_use
 warning • Unused import: '../core/i18n.dart'. Try removing the import directive • lib/widgets/insights.dart:2:8 • unused_import
+   info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/widgets/island.dart:2:1 • deprecated_member_use
+   info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • test/popup_system_test.dart:9:1 • deprecated_member_use
