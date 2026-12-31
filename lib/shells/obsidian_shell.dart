@@ -6,6 +6,7 @@ import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart' show AppThemes, GlassCfg, buildTheme;
 import '../design_system/ds.dart';
+import '../design_system/motion.dart';
 import '../localization/art_strings.dart';
 import '../pages/accounts.dart';
 import '../pages/contacts.dart';
@@ -50,7 +51,8 @@ class _ObsidianShellState extends State<ObsidianShell> {
       backgroundColor: DS.bg,
       extendBody: true,
       body: Stack(children: [
-        Positioned.fill(child: light ? const ColoredBox(color: Color(0xFFF2F3F7)) : const _RainBackground()),
+        // Flat, static canvas: no rain, no particles, no decorative motion.
+        Positioned.fill(child: ColoredBox(color: light ? const Color(0xFFF2F3F7) : const Color(0xFF000000))),
         Positioned.fill(
           child: IndexedStack(index: _tab, children: [
             _ObsidianHome(onGo: _go, onSettings: _openSettings),
@@ -59,7 +61,6 @@ class _ObsidianShellState extends State<ObsidianShell> {
             _console(const AccountsPage()),
             _console(const ContactsPage()),
             _console(const MessagingPage()),
-            const ArtChatPage(),
           ]),
         ),
         // HyperIsland: real status center (connection, active job, limits, AI)
@@ -153,12 +154,17 @@ class _ObsidianShellState extends State<ObsidianShell> {
   }
 
   /// The AI tab is visually distinct: Art's own avatar, never a generic icon.
+  void _openAi() {
+    HapticFeedback.selectionClick();
+    Navigator.of(context).push(ArtMotion.pageRoute(const ArtChatPage(), name: 'art'));
+  }
+
   Widget _aiTab() {
-    final active = _tab == 4;
+    const active = false;
     return Expanded(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => _go(4),
+        onTap: _openAi,
         child: Center(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             AnimatedScale(
@@ -184,67 +190,6 @@ class _ObsidianShellState extends State<ObsidianShell> {
       ),
     );
   }
-}
-
-/// Pure black canvas with subtle animated rain streaks (dark theme only).
-class _RainBackground extends StatefulWidget {
-  const _RainBackground();
-  @override
-  State<_RainBackground> createState() => _RainBackgroundState();
-}
-
-class _RainBackgroundState extends State<_RainBackground> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 4))..repeat();
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder<bool>(
-      valueListenable: GlassCfg.liteMode,
-      builder: (context, lite, _) {
-        if (lite) return const ColoredBox(color: Colors.black);
-        return ColoredBox(
-          color: Colors.black,
-          child: RepaintBoundary(
-            child: AnimatedBuilder(
-              animation: _c,
-              builder: (context, _) => CustomPaint(painter: _RainPainter(_c.value)),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _RainPainter extends CustomPainter {
-  final double t;
-  const _RainPainter(this.t);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..strokeWidth = 1.0
-      ..strokeCap = StrokeCap.round;
-    final rng = math.Random(42);
-    for (var i = 0; i < 36; i++) {
-      final x = rng.nextDouble() * size.width;
-      final speed = 0.6 + rng.nextDouble() * 1.4;
-      final len = 18.0 + rng.nextDouble() * 34.0;
-      final phase = (rng.nextDouble() + t * speed) % 1.0;
-      final y = phase * (size.height + len) - len;
-      p.color = Colors.white.withValues(alpha: 0.04 + rng.nextDouble() * 0.07);
-      canvas.drawLine(Offset(x, y), Offset(x - 2, y + len), p);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _RainPainter old) => old.t != t;
 }
 
 class _ObsidianHome extends StatelessWidget {

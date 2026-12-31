@@ -54,7 +54,10 @@ def _start_loop():
 
 
 def sessions_dir():
-    return os.path.join(_state["home"], ".darkob", "sessions")
+    home = _state.get("home")
+    if not home:
+        return ""
+    return os.path.join(home, ".darkob", "sessions")
 
 
 def run_async(coro, timeout=180):
@@ -1450,6 +1453,112 @@ def m_ai_chat(a):
     except Exception:
         out["steps"] = []
     return out
+
+
+# ----------------------------------------------------------------- dashboard
+def m_profile_name(a):
+    """The name Art greets the user with. Stored locally, never sent anywhere."""
+    if "name" in a:
+        name = str(a.get("name") or "").strip()
+        for ch in name:
+            if ord(ch) < 32:
+                raise ValueError("نام شامل کاراکتر نامعتبر است.")
+        if len(name) > 40:
+            name = name[:40]
+        store.set_state("user_name", name)
+        return {"name": name, "saved": True}
+    return {"name": store.get_state("user_name", "") or "", "saved": False}
+
+
+def m_art_dashboard(a):
+    """Everything the AI dashboard shows, computed from real state.
+
+    Each number carries its own source: accounts come from the session files and
+    the registry, campaigns from the per-contact delivery table, the model from
+    the real GGUF manager. Anything not checked yet says so instead of guessing.
+    """
+    from . import delivery
+
+    db = _get_db()
+    delivery.init(db)
+    try:
+        accounts = m_list_accounts({}).get("accounts") or []
+    except Exception:
+        accounts = []
+    active = store.get_state("last_account", "") or ""
+    connected = [x for x in accounts if x.get("connected")]
+    sdir = sessions_dir()
+    with_session = [x for x in accounts
+                    if sdir and os.path.exists(os.path.join(sdir, "%s.max" % x["account"]))]
+
+    campaigns = []
+    totals = {"main_sent": 0, "main_remaining": 0, "main_confirmed": 0, "main_failed": 0,
+              "main_unknown": 0, "main_unreachable": 0, "main_restricted": 0,
+              "verify_sent": 0, "verify_awaiting": 0}
+    for row in db.conn.execute("SELECT id, account, name FROM campaigns ORDER BY id DESC LIMIT 20").fetchall():
+        main = delivery._kind_block(db, row["id"], "main")
+        ver = delivery._kind_block(db, row["id"], "verify")
+        campaigns.append({"id": row["id"], "account": row["account"], "name": row["name"],
+                          "main": main, "verify": ver})
+        totals["main_sent"] += main["sent"]
+        totals["main_remaining"] += main["remaining"]
+        totals["main_confirmed"] += main["confirmed"]
+        totals["main_failed"] += main["failed"]
+        totals["main_unknown"] += main["unknown"]
+        totals["main_unreachable"] += main["unreachable"]
+        totals["main_restricted"] += main["restricted"]
+        totals["verify_sent"] += ver["sent"]
+        totals["verify_awaiting"] += ver["awaiting"]
+
+    contacts_total = 0
+    scanned = 0
+    try:
+        contacts_total = int(db.conn.execute("SELECT COUNT(*) c FROM contacts").fetchone()["c"])
+        scanned = int(db.conn.execute(
+            "SELECT COUNT(DISTINCT account) c FROM contacts").fetchone()["c"])
+    except Exception:
+        pass
+
+    model = {}
+    try:
+        st = _get_art().model.status()
+        files = st.get("files") or []
+        model = {"present": bool(st.get("present")), "active": bool(st.get("active")),
+                 "name": (files[0].get("file") if files else ""),
+                 "bytes": (files[0].get("bytes") if files else 0),
+                 "reason": st.get("reason") or ""}
+    except Exception:
+        model = {"present": False, "active": False, "name": "", "bytes": 0, "reason": "unavailable"}
+
+    last = db.conn.execute(
+        "SELECT MAX(created_at) t FROM campaign_refreshes").fetchone()["t"] or 0
+    texts = {"main": (store.load_msg() or "").strip()[:80],
+             "verify": (store.load_tpl() or "").strip()[:80],
+             "source": "saved_texts"}
+    if campaigns:
+        # With a campaign, its own texts are what was actually sent, so they win.
+        cid = campaigns[0]["id"]
+        main_t = delivery.text_for(db, cid, "main") or {}
+        ver_t = delivery.text_for(db, cid, "verify") or {}
+        texts = {"main": (main_t.get("body") or "").strip()[:80],
+                 "verify": (ver_t.get("body") or "").strip()[:80],
+                 "campaign_id": cid, "source": "campaign"}
+
+    return {
+        "user": {"name": store.get_state("user_name", "") or ""},
+        "accounts": {"total": len(accounts), "connected": len(connected),
+                     "with_session": len(with_session), "active": active,
+                     "items": [{"account": x["account"], "connected": x.get("connected"),
+                                "contacts": x.get("contacts", 0), "name": x.get("name", "")}
+                               for x in accounts]},
+        "contacts": {"total": contacts_total, "accounts_scanned": scanned},
+        "campaigns": campaigns,
+        "totals": totals,
+        "texts": texts,
+        "model": model,
+        "last_refresh": int(last),
+        "data_source": "delivery_engine" if campaigns else "no_campaign",
+    }
 
 
 # --------------------------------------------------------------- file access

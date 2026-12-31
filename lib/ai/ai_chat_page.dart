@@ -9,8 +9,13 @@ import '../core/state.dart';
 import '../core/theme.dart';
 import '../design_system/ds.dart';
 import '../localization/art_strings.dart';
+import '../pages/accounts.dart';
+import '../pages/contacts.dart';
+import '../pages/settings.dart';
+import '../settings/art_settings_page.dart';
 import '../widgets/common.dart';
 import 'art_client.dart';
+import 'art_welcome.dart';
 
 /// The conversation.
 ///
@@ -327,6 +332,10 @@ class _ArtChatPageState extends State<ArtChatPage> {
           Navigator.of(ctx).pop();
           Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ArtMemoryPage()));
         },
+        onPage: (page) {
+          Navigator.of(ctx).pop();
+          Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+        },
         onFile: () {
           Navigator.of(ctx).pop();
           _pickFile();
@@ -377,7 +386,41 @@ class _ArtChatPageState extends State<ArtChatPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(A.t('chat_history'), style: DS.h2),
-              const SizedBox(height: 10),
+              const SizedBox(height: 6),
+              Row(children: [
+                Expanded(
+                  child: TextButton.icon(
+                    style: TextButton.styleFrom(
+                      foregroundColor: DS.fg2,
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                      alignment: Alignment.centerLeft,
+                    ),
+                    icon: const Icon(Icons.add_comment_outlined, size: 17),
+                    label: Text(A.t('chat_new'), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    onPressed: () async {
+                      Navigator.of(ctx).pop();
+                      await _newSession();
+                      if (mounted) setState(_msgs.clear);
+                    },
+                  ),
+                ),
+                Expanded(
+                  child: TextButton.icon(
+                    style: TextButton.styleFrom(
+                      foregroundColor: DS.fg2,
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                      alignment: Alignment.centerLeft,
+                    ),
+                    icon: const Icon(Icons.delete_sweep_outlined, size: 17),
+                    label: Text(A.t('chat_clear'), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      _clearChat();
+                    },
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 6),
               Flexible(
                 child: ListView(
                   shrinkWrap: true,
@@ -429,6 +472,7 @@ class _ArtChatPageState extends State<ArtChatPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: DS.bg,
+      resizeToAvoidBottomInset: true,
       body: SafeArea(
         bottom: false,
         child: Column(
@@ -438,7 +482,10 @@ class _ArtChatPageState extends State<ArtChatPage> {
               child: !_booted
                   ? const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)))
                   : _msgs.isEmpty
-                      ? _empty()
+                      ? ArtEntryView(
+                          onAsk: _send,
+                          onOpenChat: () => _focus.requestFocus(),
+                        )
                       : ListView.builder(
                           controller: _scroll,
                           padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
@@ -466,69 +513,44 @@ class _ArtChatPageState extends State<ArtChatPage> {
   }
 
   Widget _header() {
+    // The title is one line and ellipsised on purpose: on a narrow phone a
+    // wrapping title used to break into one letter per line.
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 10, 6),
+      padding: const EdgeInsets.fromLTRB(4, 6, 4, 4),
       child: Row(children: [
-        const ArtPortrait(mood: ArtMood.idle, size: 30),
-        const SizedBox(width: 10),
+        IconButton(
+          tooltip: A.t('back'),
+          icon: Icon(Icons.arrow_back_rounded, color: DS.fg, size: 20),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
         Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(A.t('chat_title'), style: DS.h2),
-            Text(app.active.isEmpty ? A.t('chat_no_account') : app.active, style: DS.caption),
-          ]),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                A.t('chat_title'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                softWrap: false,
+                style: DS.h2,
+              ),
+              Text(
+                app.active.isEmpty ? A.t('chat_no_account') : app.active,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                softWrap: false,
+                style: DS.caption,
+              ),
+            ],
+          ),
         ),
         IconButton(
           tooltip: A.t('chat_history'),
-          icon: Icon(Icons.history_rounded, color: DS.fg2, size: 21),
+          icon: Icon(Icons.history_rounded, color: DS.fg2, size: 20),
           onPressed: _openHistory,
         ),
-        IconButton(
-          tooltip: A.t('chat_new'),
-          icon: Icon(Icons.add_comment_outlined, color: DS.fg2, size: 20),
-          onPressed: () async {
-            await _newSession();
-            if (mounted) setState(_msgs.clear);
-          },
-        ),
-        IconButton(
-          tooltip: A.t('chat_clear'),
-          icon: Icon(Icons.delete_sweep_outlined, color: DS.fg2, size: 21),
-          onPressed: _clearChat,
-        ),
       ]),
-    );
-  }
-
-  Widget _empty() {
-    final starters = <String>[
-      'good_morning',
-      'what_can_you_do',
-      'check_main_text',
-      'check_verify_text',
-      'refresh_stats',
-      'list_accounts',
-    ];
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 30, 20, 20),
-      children: [
-        Center(child: Text(A.t('chat_empty_title'), style: DS.h1)),
-        const SizedBox(height: 6),
-        Center(child: Text(A.t('chat_empty_sub'), style: DS.caption, textAlign: TextAlign.center)),
-        const SizedBox(height: 22),
-        for (final key in starters)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: GlassCard(
-              radius: 16,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              onTap: () => _send(A.t('cmd_$key')),
-              child: Row(children: [
-                Expanded(child: Text(A.t('cmd_$key'), style: TextStyle(color: DS.fg, fontSize: 13.5))),
-                Icon(Icons.north_east_rounded, size: 15, color: DS.fg3),
-              ]),
-            ),
-          ),
-      ],
     );
   }
 
@@ -773,7 +795,9 @@ class _Cmd {
   final String ask; // micro-command sent to the real AI
   final String method; // or a direct bridge method
   final Map<String, dynamic> args;
-  const _Cmd(this.icon, this.label, {this.ask = '', this.method = '', this.args = const {}});
+  final Widget? page; // or a real screen
+  const _Cmd(this.icon, this.label,
+      {this.ask = '', this.method = '', this.args = const {}, this.page});
 }
 
 /// The `+` bubble: every entry performs a real call. Items marked `ask` run a
@@ -784,11 +808,13 @@ class _PlusMenu extends StatelessWidget {
   final void Function(String, String, Map<String, dynamic>) onDirect;
   final VoidCallback onMemory;
   final VoidCallback onFile;
+  final void Function(Widget) onPage;
   const _PlusMenu({
     required this.onAsk,
     required this.onDirect,
     required this.onMemory,
     required this.onFile,
+    required this.onPage,
   });
 
   @override
@@ -811,6 +837,12 @@ class _PlusMenu extends StatelessWidget {
     ];
     final ai = <_Cmd>[
       _Cmd(Icons.memory_rounded, A.t('cmd_engine'), method: 'engine_status'),
+      _Cmd(Icons.tune_rounded, A.t('cmd_model_page'), page: const AIModelPage()),
+    ];
+    final app = <_Cmd>[
+      _Cmd(Icons.people_alt_outlined, A.t('cmd_accounts_page'), page: const AccountsPage()),
+      _Cmd(Icons.contact_page_outlined, A.t('cmd_contacts_page'), page: const ContactsPage()),
+      _Cmd(Icons.settings_outlined, A.t('cmd_settings_page'), page: const SettingsPage()),
     ];
 
     Widget group(String title, List<_Cmd> items) {
@@ -824,7 +856,9 @@ class _PlusMenu extends StatelessWidget {
           for (final c in items)
             InkWell(
               onTap: () {
-                if (c.method.isNotEmpty) {
+                if (c.page != null) {
+                  onPage(c.page!);
+                } else if (c.method.isNotEmpty) {
                   onDirect(c.label, c.method, c.args);
                 } else {
                   onAsk(c.ask);
@@ -859,6 +893,7 @@ class _PlusMenu extends StatelessWidget {
               group(A.t('menu_accounts'), accounts),
               group(A.t('menu_delivery'), delivery),
               group(A.t('menu_ai'), ai),
+              group(A.t('menu_app'), app),
               const ArtDivider(),
               InkWell(
                 onTap: onFile,
