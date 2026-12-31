@@ -10,7 +10,7 @@ that ran against a real SQLite database.
 | F.62 | two independent readers agree | PASS | 18 vs 18 |
 | F.63 | external history is folded in | PASS | sent=19 |
 | F.64 | shared phone numbers are reported as duplicates | PASS | 1 |
-| F.65 | a 50-contact refresh is fast | PASS | 4.6 ms |
+| F.65 | a 50-contact refresh is fast | PASS | 5.1 ms |
 | F.66 | last refresh time comes from the audit table | PASS |  |
 | S1.01 | 100 contacts registered | PASS | total=100 |
 | S1.02 | first queue = all 100 | PASS | queue=100 |
