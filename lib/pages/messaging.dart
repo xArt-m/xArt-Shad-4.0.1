@@ -1,11 +1,22 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../core/bridge.dart';
-import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
+import '../design_system/ds.dart';
+import '../localization/art_strings.dart';
 import '../widgets/common.dart';
 import 'smart_history.dart';
 
+/// The sending console.
+///
+/// It shows exactly two states — **main** and **confirmation** — and every number
+/// on this screen comes from the per-contact delivery table in the database
+/// (`delivery_stats`), never from a counter kept for display. The AI button runs
+/// `delivery_refresh`, which re-reads contacts and history and stores the report
+/// it returns; the sheet then shows that same report.
 class MessagingPage extends StatefulWidget {
   const MessagingPage({super.key});
   @override
@@ -13,501 +24,738 @@ class MessagingPage extends StatefulWidget {
 }
 
 class _MessagingPageState extends State<MessagingPage> {
-  int tab = 0;
-  String targetMode = 'all';
-  String sendOrder = 'newest';
+  int _campaignId = 0;
+  List<Map<String, dynamic>> _campaigns = [];
+  Map<String, dynamic>? _stats;
+  String _kind = 'main';
+  bool _refreshing = false;
+  List<Map<String, dynamic>> _contacts = [];
+  bool _loading = true;
+  bool _loadingContacts = false;
+  String _query = '';
+  String _stateFilter = '';
+  String? _error;
 
-  /// The four official audience filters are DB-backed (see ShadDB.audience_filter).
-  static const _targetModes = [
-    ('all', 'All Contacts'),
-    ('main_not_sent', 'Main Not Sent'),
-    ('no_pv', 'No PV (no phone)'),
-    ('main_sent_no_verify', 'Main Sent • Verify Missing'),
-    ('verify_not_sent', 'Verify Not Sent'),
-  ];
+  Timer? _poll;
+  Map<String, dynamic>? _job;
 
-  static const _orders = [
-    ('newest', 'Newest Online'),
-    ('oldest', 'Oldest Online'),
-    ('no_chat', 'No Interaction First'),
-    ('random', 'Random'),
-  ];
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  Map<String, dynamic> _map(Object? v) => (v as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+
+  Future<void> _load() async {
+    try {
+      final d = await Bridge.map('delivery_list');
+      final list = ((d['campaigns'] as List?) ?? []).map(_map).toList();
+      if (!mounted) return;
+      setState(() {
+        _campaigns = list;
+        _loading = false;
+        _campaignId = list.isNotEmpty ? (list.first['id'] as num).toInt() : 0;
+      });
+      if (_campaignId != 0) await _loadStats();
+    } on BridgeError catch (e) {
+      if (mounted) setState(() => _loading = false);
+      if (mounted) setState(() => _error = e.message);
+    }
+  }
+
+  Future<void> _loadStats() async {
+    if (_campaignId == 0) return;
+    try {
+      final d = await Bridge.map('delivery_stats', {'campaign_id': _campaignId});
+      if (!mounted) return;
+      setState(() {
+        _stats = d;
+        _error = null;
+      });
+      await _loadContacts();
+    } on BridgeError catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
+  }
+
+  Future<void> _loadContacts() async {
+    if (_campaignId == 0) return;
+    setState(() => _loadingContacts = true);
+    try {
+      final args = <String, dynamic>{
+        'campaign_id': _campaignId,
+        'kind': _kind,
+        'limit': 200,
+      };
+      if (_stateFilter.isNotEmpty) args['state'] = _stateFilter;
+      if (_query.trim().isNotEmpty) args['query'] = _query.trim();
+      final d = await Bridge.map('delivery_contacts', args);
+      if (!mounted) return;
+      setState(() {
+        _contacts = ((d['items'] as List?) ?? []).map(_map).toList();
+        _loadingContacts = false;
+      });
+    } on BridgeError catch (e) {
+      if (!mounted) return;
+      setState(() => _loadingContacts = false);
+      showMsg(context, e.message, error: true);
+    }
+  }
+
+  /// The button the mandate asked for: it really re-reads the database.
+  Future<void> _refreshWithAi() async {
+    if (_campaignId == 0) return;
+    setState(() => _refreshing = true);
+    try {
+      final r = await Bridge.map('delivery_refresh', {'campaign_id': _campaignId, 'source': 'ai'});
+      if (!mounted) return;
+      setState(() => _refreshing = false);
+      await _loadStats();
+      if (!mounted) return;
+      await _showReport(r);
+    } on BridgeError catch (e) {
+      if (!mounted) return;
+      setState(() => _refreshing = false);
+      showMsg(context, e.message, error: true);
+    }
+  }
+
+  Future<void> _showReport(Map<String, dynamic> r) async {
+    final main = _map(r['main']);
+    final verify = _map(r['verify']);
+    final reach = _map(r['reach']);
+    await showArtBubble<void>(
+      context: context,
+      tag: 'delivery_report',
+      builder: (ctx) => GlassCard(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(A.t('del_report'), style: DS.h2),
+            const SizedBox(height: 4),
+            Text(
+              A.f('del_report_sub', [
+                '${r['synced_rows'] ?? 0}',
+                '${r['recovered_sending'] ?? 0}',
+                '${r['needs_review'] ?? 0}',
+              ]),
+              style: DS.caption,
+            ),
+            const SizedBox(height: 14),
+            _kv(A.t('del_state_main'), [
+              A.t('del_sent'),
+              '${main['sent'] ?? 0}',
+              A.t('del_remaining'),
+              '${main['remaining'] ?? 0}',
+              A.t('del_confirmed'),
+              '${main['confirmed'] ?? 0}',
+              A.t('del_unknown'),
+              '${main['unknown'] ?? 0}',
+            ]),
+            const SizedBox(height: 10),
+            _kv(A.t('del_state_verify'), [
+              A.t('del_sent'),
+              '${verify['sent'] ?? 0}',
+              A.t('del_awaiting'),
+              '${verify['awaiting'] ?? 0}',
+              A.t('del_remaining'),
+              '${verify['remaining'] ?? 0}',
+            ]),
+            const SizedBox(height: 10),
+            Text(
+              A.f('del_reach_line', [
+                '${reach['reachable'] ?? 0}',
+                '${reach['no_private_chat'] ?? 0}',
+                '${reach['privacy_blocked'] ?? 0}',
+                '${reach['invalid_id'] ?? 0}',
+                '${reach['official_restriction'] ?? 0}',
+              ]),
+              style: DS.caption,
+            ),
+            const SizedBox(height: 6),
+            Text(A.f('del_dups_line', ['${r['duplicates'] ?? 0}']), style: DS.caption),
+            const SizedBox(height: 16),
+            ArtButton(label: A.t('close'), onTap: () => Navigator.of(ctx).pop()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _kv(String title, List<String> pairs) {
+    final rows = <Widget>[Text(title.toUpperCase(), style: DS.micro)];
+    for (var i = 0; i + 1 < pairs.length; i += 2) {
+      rows.add(Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Row(children: [
+          Expanded(child: Text(pairs[i], style: DS.caption)),
+          Text(pairs[i + 1],
+              style: TextStyle(color: DS.fg, fontSize: 15, fontWeight: FontWeight.w800)),
+        ]),
+      ));
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
+  }
+
+  Future<void> _createCampaign() async {
+    final acc = app.active;
+    if (acc.isEmpty) {
+      showMsg(context, A.t('del_need_account'), error: true);
+      return;
+    }
+    try {
+      final texts = await Bridge.map('get_texts');
+      final main = (texts['message'] ?? '').toString();
+      final verify = (texts['template'] ?? '').toString();
+      if (main.trim().isEmpty) {
+        showMsg(context, A.t('del_need_text'), error: true);
+        return;
+      }
+      final d = await Bridge.map('delivery_create', {
+        'account': acc,
+        'name': '$acc · ${DateTime.now().toIso8601String().substring(0, 10)}',
+        'main': main,
+        'verify': verify,
+      });
+      if (!mounted) return;
+      showMsg(context, A.f('del_created', ['${d['synced'] ?? 0}']));
+      await _load();
+    } on BridgeError catch (e) {
+      if (mounted) showMsg(context, e.message, error: true);
+    }
+  }
+
+  Future<void> _prepare() async {
+    if (_campaignId == 0) return;
+    try {
+      final p = await Bridge.map('delivery_preview', {'campaign_id': _campaignId, 'kind': _kind});
+      if (!mounted) return;
+      if ((p['queue'] as num?)?.toInt() == 0) {
+        showMsg(context, A.t('del_nothing'), error: true);
+        return;
+      }
+      final start = await showArtBubble<bool>(
+        context: context,
+        tag: 'delivery_preview',
+        builder: (ctx) => _PreviewSheet(preview: p),
+      );
+      if (start != true || !mounted) return;
+      await Bridge.map('delivery_start', {'token': p['token']});
+      _startPolling();
+    } on BridgeError catch (e) {
+      if (mounted) showMsg(context, e.message, error: true);
+    }
+  }
+
+  void _startPolling() {
+    _poll?.cancel();
+    _poll = Timer.periodic(const Duration(milliseconds: 900), (t) async {
+      try {
+        final j = await Bridge.map('delivery_progress', {'campaign_id': _campaignId, 'kind': _kind});
+        if (!mounted) return;
+        setState(() => _job = j);
+        final status = (j['status'] ?? '').toString();
+        if (status != 'running' && status != 'stopping' && status != 'idle') {
+          t.cancel();
+          await _loadStats();
+        }
+      } catch (_) {
+        t.cancel();
+      }
+    });
+  }
+
+  Future<void> _stop() async {
+    try {
+      await Bridge.map('delivery_stop');
+    } catch (_) {}
+  }
+
+  Future<void> _resolve(String guid, String decision) async {
+    try {
+      final d = await Bridge.map('delivery_resolve', {
+        'campaign_id': _campaignId,
+        'guid': guid,
+        'kind': _kind,
+        'decision': decision,
+      });
+      if (!mounted) return;
+      showMsg(context, (d['resolved'] == true) ? A.t('del_resolved') : A.t('del_not_resolved'),
+          error: d['resolved'] != true);
+      await _loadStats();
+    } on BridgeError catch (e) {
+      if (mounted) showMsg(context, e.message, error: true);
+    }
+  }
+
+  int _num(Map<String, dynamic>? m, String k) => ((m?[k] as num?) ?? 0).toInt();
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: app,
-      builder: (context, _) => PageScaffold(
-        title: 'nav_msg'.tr,
-        children: [
-          _mode(0, Icons.campaign_rounded, 'tab_broadcast'.tr, 'send_warn'.tr, C.blue),
-          _mode(1, Icons.verified_user_rounded, 'tab_verify'.tr, 'verify_help'.tr, C.cyan),
-          _mode(2, Icons.edit_note_rounded, 'tab_texts'.tr, 'msg_title'.tr, C.purple),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Glass(
-              radius: 18,
-              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SmartHistoryPage())),
-              padding: const EdgeInsets.all(12),
-              child: const Row(children: [
-                Icon(Icons.manage_search_rounded, color: C.cyan, size: 22),
-                SizedBox(width: 10),
-                Expanded(child: Text('Smart History & Cross-Account Check', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5))),
-                Icon(Icons.chevron_right_rounded, color: C.text2),
+      builder: (context, _) {
+        if (_loading) {
+          return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+        }
+        final main = _map(_stats?['main_block']);
+        final verify = _map(_stats?['verify_block']);
+        final running = _job != null &&
+            ['running', 'stopping'].contains((_job!['status'] ?? '').toString());
+        return PageScaffold(
+          title: A.t('del_title'),
+          subtitle: A.t('del_subtitle'),
+          onRefresh: _loadStats,
+          children: [
+            if (_error != null)
+              GlassCard(
+                tint: DS.err,
+                child: Text(_error!, style: const TextStyle(color: Colors.white, fontSize: 13)),
+              ),
+            if (_campaigns.isEmpty) ...[
+              GlassCard(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(A.t('del_no_campaign'), style: DS.h2),
+                  const SizedBox(height: 6),
+                  Text(A.t('del_no_campaign_sub'), style: DS.caption),
+                  const SizedBox(height: 14),
+                  ArtButton(label: A.t('del_create'), icon: Icons.add_rounded, onTap: _createCampaign),
+                ]),
+              ),
+            ] else ...[
+              _campaignBar(),
+              const SizedBox(height: DS.gap),
+              Row(children: [
+                Expanded(
+                  child: _StateCard(
+                    title: A.t('del_state_main'),
+                    active: _kind == 'main',
+                    big: _num(main, 'remaining'),
+                    label: A.t('del_remaining'),
+                    lines: [
+                      '${A.t('del_sent')}: ${_num(main, 'sent')}',
+                      '${A.t('del_confirmed')}: ${_num(main, 'confirmed')}',
+                      '${A.t('del_unknown')}: ${_num(main, 'unknown')}',
+                    ],
+                    onTap: () {
+                      setState(() {
+                        _kind = 'main';
+                        _stateFilter = '';
+                      });
+                      _loadContacts();
+                    },
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _StateCard(
+                    title: A.t('del_state_verify'),
+                    active: _kind == 'verify',
+                    big: _num(verify, 'awaiting'),
+                    label: A.t('del_awaiting'),
+                    lines: [
+                      '${A.t('del_sent')}: ${_num(verify, 'sent')}',
+                      '${A.t('del_remaining')}: ${_num(verify, 'remaining')}',
+                      '${A.t('del_unknown')}: ${_num(verify, 'unknown')}',
+                    ],
+                    onTap: () {
+                      setState(() {
+                        _kind = 'verify';
+                        _stateFilter = '';
+                      });
+                      _loadContacts();
+                    },
+                  ),
+                ),
               ]),
+              const SizedBox(height: DS.gap),
+              ArtButton(
+                label: A.t('del_refresh_ai'),
+                icon: Icons.auto_awesome_rounded,
+                busy: _refreshing,
+                onTap: _campaignId == 0 ? null : _refreshWithAi,
+              ),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(
+                  child: ArtButton(
+                    label: A.t('del_prepare'),
+                    icon: Icons.play_arrow_rounded,
+                    ghost: true,
+                    onTap: running ? null : _prepare,
+                  ),
+                ),
+                if (running) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ArtButton(
+                      label: A.t('del_stop'),
+                      icon: Icons.stop_rounded,
+                      danger: true,
+                      onTap: _stop,
+                    ),
+                  ),
+                ],
+              ]),
+              if (_job != null) _progressCard(),
+              const SizedBox(height: 6),
+              _filters(),
+              if (_loadingContacts)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                )
+              else if (_contacts.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 22),
+                  child: Center(child: Text(A.t('del_empty'), style: DS.caption)),
+                )
+              else
+                ..._contacts.map(_contactRow),
+              const SizedBox(height: 14),
+              GlassCard(
+                radius: 18,
+                padding: const EdgeInsets.all(12),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const SmartHistoryPage()),
+                ),
+                child: Row(children: [
+                  const Icon(Icons.manage_search_rounded, color: C.cyan, size: 22),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(A.t('del_history'),
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                  ),
+                  const Icon(Icons.chevron_right_rounded, color: C.text2),
+                ]),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _campaignBar() {
+    return GlassCard(
+      radius: 18,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Row(children: [
+        const Icon(Icons.campaign_rounded, size: 18, color: DS.fg2),
+        const SizedBox(width: 10),
+        Expanded(
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<int>(
+              value: _campaignId == 0 ? null : _campaignId,
+              isExpanded: true,
+              dropdownColor: DS.bg2,
+              style: TextStyle(color: DS.fg, fontSize: 13.5, fontWeight: FontWeight.w700),
+              items: [
+                for (final c in _campaigns)
+                  DropdownMenuItem<int>(
+                    value: (c['id'] as num).toInt(),
+                    child: Text('#${c['id']} · ${c['name']} · ${c['account']}',
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: (v) {
+                if (v == null) return;
+                setState(() {
+                  _campaignId = v;
+                  _stateFilter = '';
+                  _query = '';
+                });
+                _loadStats();
+              },
             ),
           ),
-          const SizedBox(height: 6),
-          if (tab == 0 || tab == 1) ...[
-            Glass(
-              radius: 20,
-              padding: const EdgeInsets.all(14),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Target Audience Filter', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
-                const SizedBox(height: 8),
-                Wrap(spacing: 7, runSpacing: 7, children: [
-                  for (final m in _targetModes)
-                    ChipX(label: m.$2, selected: targetMode == m.$1, onTap: () => setState(() => targetMode = m.$1)),
-                ]),
-                const SizedBox(height: 12),
-                const Text('Send Order', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
-                const SizedBox(height: 8),
-                Wrap(spacing: 7, runSpacing: 7, children: [
-                  for (final o in _orders)
-                    ChipX(label: o.$2, selected: sendOrder == o.$1, onTap: () => setState(() => sendOrder = o.$1)),
-                ]),
-              ]),
-            ),
-            const SizedBox(height: 10),
-          ],
-          if (app.job != null && app.job?['status'] != 'idle') ...[const JobCard(), const SizedBox(height: 14)],
-          if (tab == 0) SendPanel(kind: 'announce', filter: targetMode, order: sendOrder, key: ValueKey('announce-$targetMode-$sendOrder')),
-          if (tab == 1) SendPanel(kind: 'verify', filter: targetMode, order: sendOrder, key: ValueKey('verify-$targetMode-$sendOrder')),
-          if (tab == 2) const TextsPanel(),
-        ],
+        ),
+        IconButton(
+          tooltip: A.t('del_create'),
+          icon: const Icon(Icons.add_rounded, size: 20, color: DS.fg2),
+          onPressed: _createCampaign,
+        ),
+      ]),
+    );
+  }
+
+  Widget _progressCard() {
+    final j = _job!;
+    final done = _num(j, 'processed');
+    final total = _num(j, 'total');
+    final pct = total == 0 ? 0.0 : (done / total).clamp(0.0, 1.0).toDouble();
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: GlassCard(
+        radius: 18,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            ArtPill((j['status'] ?? '').toString(), icon: Icons.sync_rounded),
+            const Spacer(),
+            Text('$done / $total', style: DS.caption),
+          ]),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: LinearProgressIndicator(value: pct, minHeight: 6, backgroundColor: DS.charcoal),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            A.f('del_progress', [
+              '${_num(j, 'ok')}',
+              '${_num(j, 'fail')}',
+              '${_num(j, 'skipped')}',
+              '${_num(j, 'left')}',
+            ]),
+            style: DS.caption,
+          ),
+        ]),
       ),
     );
   }
-}
 
-extension _ModeCards on _MessagingPageState {
-  Widget _mode(int i, IconData ic, String title, String sub, Color c) => Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Glass(
-          tint: tab == i ? c : null,
-          onTap: () => setState(() => tab = i),
-          padding: const EdgeInsets.all(12),
-          child: Row(children: [
-            Container(
-              width: 50,
-              height: 50,
-              decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), gradient: LinearGradient(colors: [c, c.o(0.5)])),
-              child: Icon(ic, color: Colors.white, size: 26),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
-                const SizedBox(height: 2),
-                Text(sub, style: const TextStyle(color: C.text2, fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis),
-              ]),
-            ),
-            Icon(tab == i ? Icons.keyboard_arrow_down_rounded : (L10n.rtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded), color: C.text2),
-          ]),
-        ),
-      );
-}
-
-Widget chatBubble(String text) => Align(
-      alignment: AlignmentDirectional.centerEnd,
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 300),
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          gradient: const LinearGradient(colors: [Color(0xFF0E2A5C), Color(0xFF123D86)]),
-          border: Border.all(color: C.blue.o(0.35)),
-        ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
-          Text(text, style: const TextStyle(height: 1.55)),
-          const SizedBox(height: 4),
-          const Icon(Icons.done_all_rounded, size: 15, color: C.cyan),
-        ]),
-      ),
-    );
-
-class JobCard extends StatelessWidget {
-  const JobCard({super.key});
-  @override
-  Widget build(BuildContext context) {
-    final j = app.job!;
-    final st = (j['status'] ?? '').toString();
-    final total = (j['total'] ?? 0) as int;
-    final done = (j['processed'] ?? 0) as int;
-    final running = st == 'running' || st == 'stopping';
-    final color = running ? C.cyan : (st == 'finished' ? C.ok : C.warn);
-    final label = st == 'running' ? 'sending'.tr : st == 'stopping' ? 'stopping'.tr : st == 'finished' ? 'finished'.tr : 'stopped'.tr;
-    final log = ((j['log'] ?? []) as List).map((e) => e.toString()).toList();
-    return Glass(
-      tint: color,
+  Widget _filters() {
+    final chips = <(String, String)>[
+      ('', A.t('del_all')),
+      ('sent', A.t('del_sent')),
+      ('pending', A.t('del_remaining')),
+      ('failed', A.t('del_failed')),
+      ('unknown', A.t('del_unknown')),
+      ('unreachable', A.t('del_unreachable')),
+      ('restricted', A.t('del_restricted')),
+      ('confirmed', A.t('del_confirmed')),
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(top: 14, bottom: 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Pill(label, color: color, icon: running ? Icons.sync_rounded : Icons.flag_rounded),
-          const Spacer(),
-          Text('${j['acc'] ?? ''} (${j['acc_index']}/${j['acc_count']})', style: const TextStyle(color: C.text2, fontSize: 12)),
-        ]),
-        const SizedBox(height: 12),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: LinearProgressIndicator(value: total == 0 ? 0 : done / total, minHeight: 9, color: color, backgroundColor: Colors.white12),
+        TextField(
+          style: TextStyle(color: DS.fg, fontSize: 13.5),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: A.t('del_search'),
+            hintStyle: DS.caption,
+            prefixIcon: const Icon(Icons.search_rounded, size: 18, color: DS.fg3),
+            filled: true,
+            fillColor: DS.charcoal.withValues(alpha: 0.4),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+          ),
+          onSubmitted: (v) {
+            _query = v;
+            _loadContacts();
+          },
         ),
         const SizedBox(height: 10),
-        Text('$done / $total   •   ${'sent_ok'.tr}: ${j['ok']}   •   ${'sent_fail'.tr}: ${j['fail']}   •   ${'left'.tr}: ${j['left']}', style: const TextStyle(fontSize: 12.5)),
-        if (running && (j['eta_min'] ?? 0) > 0) Text('eta'.trf([j['eta_min']]), style: const TextStyle(color: C.text2, fontSize: 12)),
-        if ((j['reason'] ?? '').toString().isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Text('${'reason'.tr}: ${j['reason']}', style: const TextStyle(color: C.warn, fontSize: 12.5)),
-        ],
-        if (!running && st != 'finished') ...[
-          Padding(padding: const EdgeInsets.only(top: 6), child: Text('resume_hint'.tr, style: const TextStyle(color: C.text2, fontSize: 12))),
-          const SizedBox(height: 8),
-          const SupportButton(),
-        ],
-        if (log.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          Directionality(textDirection: TextDirection.ltr, child: Text(log.reversed.take(4).join('\n'), style: const TextStyle(fontSize: 11, color: C.text2, height: 1.4))),
-        ],
-        const SizedBox(height: 12),
-        if (running)
-          GlassButton(label: 'cancel_send'.tr, icon: Icons.stop_circle_outlined, color: C.err, onPressed: st == 'stopping' ? null : () => Bridge.call('job_cancel')),
-        if (!running) GlassButton(label: 'close'.tr, icon: Icons.close_rounded, onPressed: app.clearJob),
+        Wrap(spacing: 7, runSpacing: 7, children: [
+          for (final c in chips)
+            GestureDetector(
+              onTap: () {
+                setState(() => _stateFilter = c.$1);
+                _loadContacts();
+              },
+              child: ArtPill(
+                c.$2,
+                color: _stateFilter == c.$1 ? DS.accent : DS.fg3,
+                icon: _stateFilter == c.$1 ? Icons.check_rounded : null,
+              ),
+            ),
+        ]),
       ]),
     );
   }
-}
 
-class SendPanel extends StatefulWidget {
-  final String kind;
-  /// One of the four DB-backed audience filters (see ShadDB.audience_filter).
-  final String filter;
-  /// Send order override applied by the core (newest / oldest / no_chat / random).
-  final String order;
-  const SendPanel({super.key, required this.kind, this.filter = 'all', this.order = 'newest'});
-  @override
-  State<SendPanel> createState() => _SendPanelState();
-}
-
-class _SendPanelState extends State<SendPanel> {
-  final _limit = TextEditingController();
-  final Set<String> _accs = {};
-  String audience = 'all';
-  Map<String, dynamic>? texts;
-  Map<String, dynamic>? settings;
-  List<Map<String, dynamic>> camps = [];
-  final Set<String> _campSel = {};
-  bool busy = false;
-
-  bool get verify => widget.kind == 'verify';
-
-  @override
-  void initState() {
-    super.initState();
-    if (app.active.isNotEmpty) _accs.add(app.active);
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _limit.dispose();
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    try {
-      texts = await Bridge.map('get_texts');
-      settings = await Bridge.map('get_settings');
-      if (verify && app.active.isNotEmpty) {
-        final c = await Bridge.map('campaigns', {'account': app.active});
-        camps = (c['campaigns'] as List).map((e) => (e as Map).cast<String, dynamic>()).toList();
-      }
-    } catch (_) {}
-    if (mounted) setState(() {});
-  }
-
-  String get _text => verify ? (texts?['template'] ?? '') : (texts?['message'] ?? '');
-
-  Future<Map<String, dynamic>?> _prepare() async {
-    if (app.jobRunning) {
-      showMsg(context, 'busy_job'.tr, error: true);
-      return null;
-    }
-    if (_accs.isEmpty) {
-      showMsg(context, 'need_account'.tr, error: true);
-      return null;
-    }
-    setState(() => busy = true);
-    try {
-      for (final a in _accs) {
-        await Bridge.call('get_contacts', {'account': a, 'refresh': false});
-      }
-      final lim = int.tryParse(_limit.text.trim()) ?? 0;
-      final aud = verify ? (audience == 'all' ? <String>[] : _campSel.toList()) : <String>[];
-      if (verify && audience == 'prev' && aud.isEmpty) aud.add('all');
-      return await Bridge.map('job_prepare', {
-        'kind': widget.kind,
-        'accounts': _accs.toList(),
-        'limit': lim,
-        'audience': aud,
-        'filter': widget.filter,
-        'order': widget.order,
-      });
-    } on BridgeError catch (e) {
-      if (mounted) showMsg(context, e.message, error: true);
-      return null;
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  Widget _summary(Map<String, dynamic> p) {
-    final infos = (p['infos'] as List).map((e) => (e as Map).cast<String, dynamic>()).toList();
-    final sample = (p['sample'] as List).map((e) => (e as Map).cast<String, dynamic>()).toList();
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      for (final i in infos)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: GlassLite(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${i['acc']}', style: const TextStyle(fontWeight: FontWeight.w800)),
-              const SizedBox(height: 4),
-              Text('${'contacts'.tr}: ${i['contacts']}  •  ${'excluded'.tr}: ${i['excluded']}  •  ${'already'.tr}: ${i['already']}\n'
-                  '${'remaining'.tr}: ${i['remaining']}  •  ${'this_run'.tr}: ${i['this_run']}${i['nophone'] != null ? '  •  ${'nophone'.tr}: ${i['nophone']}' : ''}',
-                  style: const TextStyle(color: C.text2, fontSize: 12.5, height: 1.5)),
-            ]),
-          ),
-        ),
-      SectionTitle('sample'.tr),
-      for (final s in sample)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: GlassLite(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${s['name']}', style: const TextStyle(color: C.cyan, fontSize: 12, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 4),
-            Text('${s['text']}', style: const TextStyle(height: 1.5)),
-          ])),
-        ),
-    ]);
-  }
-
-  Future<void> _dry() async {
-    final p = await _prepare();
-    if (p == null || !mounted) return;
-    await showGlassSheet(context, title: 'dry'.tr, child: _summary(p));
-  }
-
-  Future<void> _start() async {
-    final p = await _prepare();
-    if (p == null || !mounted) return;
-    final total = p['total'] as int;
-    if (total == 0) {
-      showMsg(context, 'remaining'.tr + ': 0', error: true);
-      return;
-    }
-    final fast = p['profile_id'] == '3';
-    final ok = await confirmDialog(
-      context,
-      'confirm_send'.tr,
-      '${'will_send'.trf([total])}\n${'speed'.tr}: ${p['profile']}  •  ${'est_time'.tr}: ~${p['est_min']} ${'min'.tr}\n\n${'send_warn'.tr}${fast ? '\n${'fast_warn'.tr}' : ''}',
-      yes: 'start_send'.tr,
-      color: fast ? C.err : C.cyan,
-      extra: GlassLite(child: Text(p['message'].toString(), style: const TextStyle(fontSize: 13, height: 1.5))),
-    );
-    if (!ok || !mounted) return;
-    try {
-      await Bridge.call('job_start', {'token': p['token']});
-      app.startedJob();
-    } on BridgeError catch (e) {
-      if (mounted) showMsg(context, e.message, error: true);
-    }
-  }
-
-  Future<void> _selfTest() async {
-    if (app.active.isEmpty) {
-      showMsg(context, 'need_account'.tr, error: true);
-      return;
-    }
-    setState(() => busy = true);
-    try {
-      await Bridge.call(verify ? 'send_verify_test' : 'send_test', {'account': app.active});
-      if (mounted) showMsg(context, 'test_sent'.tr);
-    } on BridgeError catch (e) {
-      if (mounted) showMsg(context, e.message, error: true);
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (app.accounts.isEmpty) return Glass(child: Text('need_account'.tr, style: const TextStyle(color: C.text2)));
-    final prof = settings == null ? '' : (settings!['profiles'][settings!['profile']]['name'] ?? '').toString();
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Glass(
+  Widget _contactRow(Map<String, dynamic> c) {
+    final state = (c['state'] ?? '').toString();
+    final reason = (c['reason'] ?? '').toString();
+    final attempts = _num(c, 'attempts');
+    final name = (c['name'] ?? '').toString();
+    final phone = (c['phone'] ?? '').toString();
+    final title = name.isNotEmpty ? name : ((c['guid'] ?? '').toString());
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: GlassCard(
+        radius: 16,
+        padding: const EdgeInsets.all(12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('choose_accounts'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),
-          const SizedBox(height: 10),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final a in app.accounts)
-              ChipX(
-                label: a['account'].toString(),
-                selected: _accs.contains(a['account']),
-                onTap: () => setState(() => _accs.contains(a['account']) ? _accs.remove(a['account']) : _accs.add(a['account'] as String)),
-              ),
+          Row(children: [
+            Expanded(
+              child: Text(title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: DS.fg, fontSize: 13.5, fontWeight: FontWeight.w700)),
+            ),
+            ArtPill(state, color: _stateColor(state)),
           ]),
-          const SizedBox(height: 14),
-          TextField(controller: _limit, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'limit'.tr, prefixIcon: const Icon(Icons.filter_list_rounded))),
-          if (verify) ...[
-            const SizedBox(height: 14),
-            Text('audience'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, children: [
-              ChipX(label: 'aud_all'.tr, selected: audience == 'all', onTap: () => setState(() => audience = 'all')),
-              ChipX(label: 'aud_prev'.tr, selected: audience == 'prev', onTap: () => setState(() => audience = 'prev')),
-            ]),
-            if (audience == 'prev')
-              for (final c in camps)
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  value: _campSel.contains(c['hash']),
-                  onChanged: (v) => setState(() => v == true ? _campSel.add(c['hash'] as String) : _campSel.remove(c['hash'])),
-                  title: Text('${c['preview']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
-                  subtitle: Text('sent_to'.trf([c['count']]), style: const TextStyle(fontSize: 11.5, color: C.text2)),
-                ),
+          if (phone.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(phone, style: DS.caption),
+          ],
+          if (reason.isNotEmpty || attempts > 0) ...[
             const SizedBox(height: 6),
-            Text('verify_help'.tr, style: const TextStyle(color: C.text2, fontSize: 12)),
+            Text(
+              A.f('del_row_meta', ['$attempts', reason.isEmpty ? '—' : reason]),
+              style: DS.caption,
+            ),
+          ],
+          if (state == 'unknown') ...[
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              _mini(A.t('del_retry'), () => _resolve((c['guid'] ?? '').toString(), 'retry')),
+              _mini(A.t('del_assume_sent'),
+                  () => _resolve((c['guid'] ?? '').toString(), 'assume_sent')),
+              _mini(A.t('del_skip'), () => _resolve((c['guid'] ?? '').toString(), 'skip')),
+            ]),
           ],
         ]),
       ),
-      const SizedBox(height: 12),
-      Glass(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Text(verify ? 'tpl_title'.tr : 'current_message'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),
-            const Spacer(),
-            if (prof.isNotEmpty) Pill('${'speed'.tr}: $prof', color: settings!['profile'] == '3' ? C.err : C.purple),
-          ]),
-          const SizedBox(height: 10),
-          Text(_text, style: const TextStyle(height: 1.6, color: C.text2)),
-        ]),
+    );
+  }
+
+  Widget _mini(String label, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: DS.charcoal,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: DS.line),
+        ),
+        child: Text(label, style: TextStyle(color: DS.fg, fontSize: 11.5, fontWeight: FontWeight.w700)),
       ),
-      const SizedBox(height: 14),
-      GradientButton(label: 'start_send'.tr, icon: Icons.send_rounded, busy: busy, onPressed: _start),
-      const SizedBox(height: 10),
-      Row(children: [
-        Expanded(child: GlassButton(label: 'dry'.tr, icon: Icons.visibility_outlined, onPressed: busy ? null : _dry)),
-        const SizedBox(width: 10),
-        Expanded(child: GlassButton(label: verify ? 'verify_test'.tr : 'send_test'.tr, icon: Icons.bookmark_outline_rounded, color: C.ok, onPressed: busy ? null : _selfTest)),
-      ]),
-    ]);
-  }
-}
-
-class TextsPanel extends StatefulWidget {
-  const TextsPanel({super.key});
-  @override
-  State<TextsPanel> createState() => _TextsPanelState();
-}
-
-class _TextsPanelState extends State<TextsPanel> {
-  final _msg = TextEditingController();
-  final _tpl = TextEditingController();
-  Map<String, dynamic>? t;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
+    );
   }
 
-  @override
-  void dispose() {
-    _msg.dispose();
-    _tpl.dispose();
-    super.dispose();
-  }
-
-  void _apply(Map<String, dynamic> d) {
-    t = d;
-    _msg.text = d['message'].toString();
-    _tpl.text = d['template'].toString();
-  }
-
-  Future<void> _load() async {
-    try {
-      _apply(await Bridge.map('get_texts'));
-    } catch (_) {}
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _do(String m, Map<String, dynamic> a) async {
-    try {
-      final d = await Bridge.map(m, a);
-      if (!mounted) return;
-      setState(() => _apply(d));
-      showMsg(context, 'saved_ok'.tr);
-    } on BridgeError catch (e) {
-      if (mounted) showMsg(context, e.message, error: true);
+  Color _stateColor(String s) {
+    switch (s) {
+      case 'sent':
+      case 'confirmed':
+        return DS.ok;
+      case 'failed':
+        return DS.err;
+      case 'unknown':
+        return DS.warn;
+      case 'unreachable':
+      case 'restricted':
+        return DS.err;
+      case 'sending':
+        return DS.warn;
+      default:
+        return DS.fg3;
     }
   }
+}
+
+class _StateCard extends StatelessWidget {
+  final String title;
+  final String label;
+  final int big;
+  final List<String> lines;
+  final bool active;
+  final VoidCallback onTap;
+  const _StateCard({
+    required this.title,
+    required this.label,
+    required this.big,
+    required this.lines,
+    required this.active,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    if (t == null) return const Center(child: CircularProgressIndicator(color: C.cyan));
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Glass(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            Text('msg_title'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),
-            const Spacer(),
-            Pill('${'hash'.tr}: ${t!['message_hash']}', color: C.purple),
-          ]),
-          const SizedBox(height: 10),
-          TextField(controller: _msg, minLines: 4, maxLines: 10, keyboardType: TextInputType.multiline, onChanged: (_) => setState(() {})),
-          const SizedBox(height: 10),
-          Text('preview'.tr, style: const TextStyle(color: C.cyan, fontSize: 12, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 6),
-          chatBubble(_msg.text),
-          const SizedBox(height: 12),
-          Row(children: [
-            Expanded(child: GradientButton(label: 'save'.tr, icon: Icons.save_rounded, onPressed: () => _do('save_message', {'text': _msg.text}))),
-            const SizedBox(width: 10),
-            Expanded(child: GlassButton(label: 'restore_prev'.tr, icon: Icons.history_rounded, onPressed: t!['has_previous'] == true ? () => _do('restore_message', {}) : null)),
-          ]),
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: active ? DS.charcoal : DS.charcoal.withValues(alpha: 0.35),
+          borderRadius: BorderRadius.circular(DS.rMd),
+          border: Border.all(color: active ? DS.fg.withValues(alpha: 0.28) : DS.line),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: DS.micro),
+          const SizedBox(height: 8),
+          Text('$big',
+              style: TextStyle(color: DS.fg, fontSize: 30, fontWeight: FontWeight.w800, height: 1)),
+          Text(label, style: DS.caption),
+          const SizedBox(height: 8),
+          for (final l in lines) Text(l, style: DS.caption),
         ]),
       ),
-      const SizedBox(height: 14),
-      Glass(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            Text('tpl_title'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),
-            const Spacer(),
-            Pill('${'hash'.tr}: ${t!['template_hash']}', color: C.purple),
-          ]),
-          const SizedBox(height: 6),
-          Text('tpl_help'.tr, style: const TextStyle(color: C.text2, fontSize: 12)),
+    );
+  }
+}
+
+class _PreviewSheet extends StatelessWidget {
+  final Map<String, dynamic> preview;
+  const _PreviewSheet({required this.preview});
+
+  @override
+  Widget build(BuildContext context) {
+    final blocked = preview['blocked'] == true;
+    final sample = ((preview['sample'] as List?) ?? []).map((e) => (e as Map)).toList();
+    return GlassCard(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(A.t('del_preview'), style: DS.h2),
           const SizedBox(height: 10),
-          TextField(controller: _tpl, minLines: 3, maxLines: 8, keyboardType: TextInputType.multiline, onChanged: (_) => setState(() {})),
+          Text(
+            A.f('del_preview_line', [
+              '${preview['queue'] ?? 0}',
+              '${preview['total_owed'] ?? 0}',
+              '${preview['est_min'] ?? 0}',
+            ]),
+            style: DS.body,
+          ),
+          if (blocked) ...[
+            const SizedBox(height: 8),
+            ArtPill(A.t('del_blocked'), color: DS.err, icon: Icons.block_rounded),
+            if ((preview['reason'] ?? '').toString().isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text((preview['reason'] ?? '').toString(), style: DS.caption),
+              ),
+          ],
           const SizedBox(height: 10),
-          chatBubble(_tpl.text.replaceAll('{phone}', '09123456789')),
-          const SizedBox(height: 12),
+          for (final s in sample.take(5))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text('• ${s['name'] ?? s['guid'] ?? ''}', style: DS.caption),
+            ),
+          const SizedBox(height: 14),
           Row(children: [
-            Expanded(child: GradientButton(label: 'save'.tr, icon: Icons.save_rounded, onPressed: () => _do('save_template', {'text': _tpl.text}))),
+            Expanded(
+              child: ArtButton(
+                label: A.t('cancel'),
+                ghost: true,
+                onTap: () => Navigator.of(context).pop(false),
+              ),
+            ),
             const SizedBox(width: 10),
-            Expanded(child: GlassButton(label: 'reset_default'.tr, icon: Icons.restart_alt_rounded, onPressed: () => _do('reset_template', {}))),
+            Expanded(
+              child: ArtButton(
+                label: A.t('del_start'),
+                icon: Icons.send_rounded,
+                onTap: blocked ? null : () => Navigator.of(context).pop(true),
+              ),
+            ),
           ]),
-        ]),
+        ],
       ),
-    ]);
+    );
   }
 }
