@@ -39,7 +39,7 @@ Head: the commit that carries this file.
 | Text mandate §5: detection reads the configured version | **done** | `check.apply_history` matches each message against **every stored version** (`X.match_text` scoring) and records the winning `text_id`/`text_version`; proof found on an older version is mirrored onto the active version as `previously_sent` (never a false "new text sent" claim, never a resend) |
 | Text mandate §6: Art changes the texts for real, after a preview | **done** | tools `get_campaign_texts` + `set_campaign_text` (preview by default, `confirm` required to write), intents `show_texts`/`set_text`, token confirmation, `tests/test_text_management.py::TestArtCommand` |
 | Text mandate §7: management screen (two glass cards, RTL editor, preview, copy, versions, restore) | **built, analyzer-clean** | `lib/pages/text_manage.dart`; entry in the sending screen (`lib/pages/messaging.dart`) and in Art's command menu (`lib/ai/ai_chat_page.dart`); trilingual strings; `flutter analyze` + widget tests in CI run `52957483278` — **on-device look is not verified in this sandbox** |
-| §26 installable APK | **built from this head** | `android.yml` run `52964750445` on `b88a041` → APK `14ee643f…aade34`, 99,621,743 B (see `docs/apk_sha256.txt`) |
+| §26 installable APK | **built from this head** | `android.yml` run `52967058979` on `8b71f06` → APK `d9ea6cdb…651602`, 99,621,115 B (see `docs/apk_sha256.txt`) |
 
 ---
 
@@ -257,8 +257,16 @@ whole suite: `Ran 337 tests … OK`.
 
 ### 8.5 Final APK of this order
 
-`android.yml` run `52964750445` on `b88a041` — `build` and `llm-bench` both
-**success**: `app-release.apk`, 99,621,743 bytes,
-sha256 `14ee643fd0b8214283a81f59fa99fc78d36d5882a724b9d36df5451dcdaade34`
+`android.yml` run `52967058979` on `8b71f06` — `build` and `llm-bench` both
+**success**: `app-release.apk`, 99,621,115 bytes,
+sha256 `d9ea6cdbcd070899574895c10c3c90131da27a55e746b5a08055f392cb651602`
 (pinned in `docs/apk_sha256.txt`). The AI screens are gone from the APK; the
 native runtime is still verified in `docs/apk_contents.txt`.
+
+### 8.6 Concurrency fix found by CI
+
+The double-tap proof failed on CI (`0 != 1`) because two threads shared one SQLite
+connection: the conditional `UPDATE` already made a second send impossible, but
+the losing caller could raise instead of returning a refusal. `delivery.claim` now
+takes a process lock (`threading.RLock`) and the connection sets
+`PRAGMA busy_timeout=5000`; the suite passes three runs in a row, locally and in CI.
