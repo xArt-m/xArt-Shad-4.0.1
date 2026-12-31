@@ -14,6 +14,7 @@ import '../pages/accounts.dart';
 import '../pages/contacts.dart';
 import '../pages/settings.dart';
 import '../pages/shad_profile.dart';
+import '../pages/text_manage.dart';
 import '../settings/art_settings_page.dart';
 import '../widgets/common.dart';
 import 'art_client.dart';
@@ -963,6 +964,7 @@ class _PlusMenu extends StatelessWidget {
       _Cmd(Icons.contact_page_outlined, A.t('cmd_contacts_page'), page: const ContactsPage()),
       _Cmd(Icons.badge_outlined, A.t('cmd_profile_page'), page: const ShadProfilePage()),
       _Cmd(Icons.fact_check_outlined, A.t('cmd_check_page'), page: const AccountCheckPage()),
+      _Cmd(Icons.text_fields_rounded, A.t('cmd_texts_page'), page: const TextManagePage()),
       _Cmd(Icons.settings_outlined, A.t('cmd_settings_page'), page: const SettingsPage()),
     ];
 

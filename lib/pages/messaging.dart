@@ -8,6 +8,7 @@ import '../core/theme.dart';
 import '../design_system/ds.dart';
 import '../localization/art_strings.dart';
 import '../widgets/common.dart';
+import 'text_manage.dart';
 import 'smart_history.dart';
 
 /// The sending console.
@@ -234,6 +235,19 @@ class _MessagingPageState extends State<MessagingPage> {
     }
   }
 
+  /// The mandatory entry point: the two campaign texts, edited in their own screen.
+  Future<void> _openTexts() async {
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => TextManagePage(
+        campaignId: _campaignId,
+        kind: _kind,
+        account: app.active,
+      ),
+    ));
+    if (!mounted) return;
+    await _loadStats();
+  }
+
   Future<void> _prepare() async {
     if (_campaignId == 0) return;
     try {
@@ -377,6 +391,32 @@ class _MessagingPageState extends State<MessagingPage> {
                   ),
                 ),
               ]),
+              const SizedBox(height: DS.gap),
+              GlassCard(
+                radius: 18,
+                padding: const EdgeInsets.all(12),
+                onTap: _campaignId == 0 ? null : _openTexts,
+                child: Row(children: [
+                  Icon(Icons.text_fields_rounded, color: DS.fg, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(A.t('tm_title'),
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 13.5, color: DS.fg)),
+                        Text(A.t('tm_subtitle'),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: DS.caption),
+                      ],
+                    ),
+                  ),
+                  Icon(Icons.chevron_right_rounded, color: DS.fg2),
+                ]),
+              ),
               const SizedBox(height: DS.gap),
               ArtButton(
                 label: A.t('del_refresh_ai'),
