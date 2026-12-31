@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../core/bridge.dart';
+import '../core/i18n.dart';
 import '../core/state.dart';
 import '../design_system/ds.dart';
 import '../localization/art_strings.dart';
