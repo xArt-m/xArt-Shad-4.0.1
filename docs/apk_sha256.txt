@@ -1,12 +1,12 @@
 file: app-release.apk
-sha256: daf6d7e09787b7c7024eab388fc3e9096a38db1145e6d2acb25092cf0d7e030e
-bytes: 99999471
+sha256: 14ee643fd0b8214283a81f59fa99fc78d36d5882a724b9d36df5451dcdaade34
+bytes: 99621743
 version: 5.0.2+502
-run_id: 52957686737
-commit: 189c57d
-built_from: campaign-scoped main/verify texts (versions, engine wiring, detection reference) + text management screen + Art text tools
+run_id: 52964750445
+commit: b88a041
+built_from: no AI surfaces; campaign text management (main/verify, versions); real sending-status engine; duplicate-send guards
 source: GitHub asset digest (api /releases/tags/v5.0.2)
 model: qwen2.5-0.5b-instruct-q4_k_m.gguf
 model_sha256: 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db
 model_bytes: 491400032
-note: the APK contains no GGUF; the model is a separate, hash-verified asset
+note: the APK contains no GGUF and no AI screen; the model is a separate, hash-verified asset that the app no longer uses
