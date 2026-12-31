@@ -1,0 +1,154 @@
+date=2026-12-31T09:55:42Z
+commit=0c55be0fc06c748b4effadcdcf290c8de11fe45b
+shown=1798710942498707321
+=== tests/test_account_check.py
+Ran 18 tests in 2.407s
+OK
+=== tests/test_account_health.py
+Ran 27 tests in 0.518s
+OK
+=== tests/test_account_matrix.py
+Ran 50 tests in 0.840s
+OK
+=== tests/test_account_ops.py
+Ran 24 tests in 0.441s
+OK
+=== tests/test_actions.py
+Ran 7 tests in 0.170s
+OK
+=== tests/test_ai.py
+Ran 8 tests in 0.199s
+OK
+=== tests/test_brains.py
+Ran 26 tests in 4.919s
+OK
+=== tests/test_bridge.py
+=== tests/test_bulk_send.py
+Ran 31 tests in 0.589s
+OK
+=== tests/test_chat_history.py
+Ran 11 tests in 0.149s
+OK
+=== tests/test_check_bridge.py
+Ran 7 tests in 0.326s
+OK
+=== tests/test_confirm_reject.py
+Ran 14 tests in 0.233s
+OK
+=== tests/test_conversation_fa.py
+ERROR: test_colloquial_no_vowels (__main__.TestColloquialAndMixed.test_colloquial_no_vowels)
+ERROR: test_incomplete_request_asks_instead_of_acting (__main__.TestColloquialAndMixed.test_incomplete_request_asks_instead_of_acting)
+ERROR: test_memory_survives_multiple_turns (__main__.TestColloquialAndMixed.test_memory_survives_multiple_turns)
+ERROR: test_mixed_language_request (__main__.TestColloquialAndMixed.test_mixed_language_request)
+ERROR: test_model_must_not_address_a_ghost_account (__main__.TestColloquialAndMixed.test_model_must_not_address_a_ghost_account)
+ERROR: test_10_recheck_this_account_from_scratch (__main__.TestPersianCorpus.test_10_recheck_this_account_from_scratch)
+ERROR: test_1_which_accounts_have_a_problem (__main__.TestPersianCorpus.test_1_which_accounts_have_a_problem)
+ERROR: test_2_open_the_second_one_uses_list_order (__main__.TestPersianCorpus.test_2_open_the_second_one_uses_list_order)
+ERROR: test_3_the_previous_one_is_the_last_used_account (__main__.TestPersianCorpus.test_3_the_previous_one_is_the_last_used_account)
+ERROR: test_4_statistics_for_everything (__main__.TestPersianCorpus.test_4_statistics_for_everything)
+ERROR: test_5_exclude_previous_main_senders (__main__.TestPersianCorpus.test_5_exclude_previous_main_senders)
+ERROR: test_6_set_default_name_is_sensitive_and_never_auto_applied (__main__.TestPersianCorpus.test_6_set_default_name_is_sensitive_and_never_auto_applied)
+ERROR: test_7_bio_like_the_others (__main__.TestPersianCorpus.test_7_bio_like_the_others)
+ERROR: test_8_why_is_this_account_restricted (__main__.TestPersianCorpus.test_8_why_is_this_account_restricted)
+ERROR: test_9_stop_everything (__main__.TestPersianCorpus.test_9_stop_everything)
+Ran 15 tests in 0.248s
+FAILED (errors=15)
+=== tests/test_dashboard.py
+Ran 14 tests in 0.329s
+OK
+=== tests/test_db.py
+Ran 8 tests in 0.010s
+OK
+=== tests/test_delivery_bridge.py
+Ran 25 tests in 0.905s
+OK
+=== tests/test_delivery_commands.py
+Ran 11 tests in 0.467s
+OK
+=== tests/test_delivery_engine.py
+Ran 53 tests in 4.194s
+OK
+=== tests/test_delivery_tools.py
+Ran 14 tests in 0.537s
+OK
+=== tests/test_detect.py
+Ran 28 tests in 0.007s
+OK
+=== tests/test_file_access.py
+Ran 9 tests in 0.229s
+OK
+=== tests/test_filters.py
+Ran 10 tests in 0.159s
+OK
+=== tests/test_gguf_local.py
+Ran 17 tests in 0.008s
+OK
+=== tests/test_idempotency.py
+Ran 16 tests in 6.352s
+OK
+=== tests/test_intelligence_integration.py
+Ran 3 tests in 10.520s
+OK
+=== tests/test_invalid_tool.py
+Ran 31 tests in 1.063s
+OK
+=== tests/test_limits.py
+Ran 10 tests in 0.580s
+OK
+=== tests/test_llm.py
+ERROR: test_generation_failure_falls_back_without_crash (__main__.TestArtIntegration.test_generation_failure_falls_back_without_crash)
+ERROR: test_llm_payload_is_shaped_for_flutter (__main__.TestArtIntegration.test_llm_payload_is_shaped_for_flutter)
+ERROR: test_llm_takes_over_only_when_nlu_is_unsure (__main__.TestArtIntegration.test_llm_takes_over_only_when_nlu_is_unsure)
+ERROR: test_install_records_and_persists (__main__.TestModelManager.test_install_records_and_persists)
+ERROR: test_load_requires_runtime (__main__.TestModelManager.test_load_requires_runtime)
+ERROR: test_load_then_generate_measures (__main__.TestModelManager.test_load_then_generate_measures)
+ERROR: test_remove_clears_files_and_registry (__main__.TestModelManager.test_remove_clears_files_and_registry)
+ERROR: test_status_does_not_claim_active_until_loaded (__main__.TestModelManager.test_status_does_not_claim_active_until_loaded)
+ERROR: test_hallucinated_tool_is_rejected_not_executed (__main__.TestMotherBrainPlanning.test_hallucinated_tool_is_rejected_not_executed)
+ERROR: test_invalid_json_returns_no_plan (__main__.TestMotherBrainPlanning.test_invalid_json_returns_no_plan)
+ERROR: test_phrase_uses_real_numbers_only (__main__.TestMotherBrainPlanning.test_phrase_uses_real_numbers_only)
+ERROR: test_real_tool_call_is_executed_and_grounded (__main__.TestMotherBrainPlanning.test_real_tool_call_is_executed_and_grounded)
+ERROR: test_sensitive_tool_requires_confirmation (__main__.TestMotherBrainPlanning.test_sensitive_tool_requires_confirmation)
+Ran 25 tests in 0.675s
+FAILED (errors=13)
+=== tests/test_local_engine.py
+Ran 19 tests in 0.864s
+OK
+=== tests/test_localization.py
+Ran 7 tests in 0.018s
+OK
+=== tests/test_memory_bridge.py
+Ran 7 tests in 0.007s
+OK
+=== tests/test_memory_layers.py
+Ran 51 tests in 0.438s
+OK
+=== tests/test_missing_account.py
+Ran 10 tests in 0.406s
+OK
+=== tests/test_model_download.py
+Ran 12 tests in 5.034s
+OK
+=== tests/test_multistep.py
+Ran 31 tests in 1.030s
+OK
+=== tests/test_planner_safety.py
+ERROR: test_chain_of_four_is_capped (__main__.TestMultiStep.test_chain_of_four_is_capped)
+ERROR: test_chain_runs_in_order_and_uses_the_first_account (__main__.TestMultiStep.test_chain_runs_in_order_and_uses_the_first_account)
+ERROR: test_chain_stops_at_the_failing_step (__main__.TestMultiStep.test_chain_stops_at_the_failing_step)
+ERROR: test_ghost_account_in_a_chain_never_executes (__main__.TestMultiStep.test_ghost_account_in_a_chain_never_executes)
+ERROR: test_sensitive_step_requires_confirmation_and_stops_the_chain (__main__.TestMultiStep.test_sensitive_step_requires_confirmation_and_stops_the_chain)
+ERROR: test_single_tool_plan_still_works (__main__.TestMultiStep.test_single_tool_plan_still_works)
+ERROR: test_audit_row_is_written_for_a_real_tool_call (__main__.TestToolSafety.test_audit_row_is_written_for_a_real_tool_call)
+ERROR: test_bad_arguments_are_refused_by_the_tool (__main__.TestToolSafety.test_bad_arguments_are_refused_by_the_tool)
+ERROR: test_missing_account_parameter_is_a_tool_error (__main__.TestToolSafety.test_missing_account_parameter_is_a_tool_error)
+ERROR: test_permission_of_every_registered_tool_is_known (__main__.TestToolSafety.test_permission_of_every_registered_tool_is_known)
+ERROR: test_sensitive_tool_returns_a_plan_not_an_effect (__main__.TestToolSafety.test_sensitive_tool_returns_a_plan_not_an_effect)
+ERROR: test_tool_error_is_never_reported_as_success (__main__.TestToolSafety.test_tool_error_is_never_reported_as_success)
+ERROR: test_unknown_tool_is_rejected (__main__.TestToolSafety.test_unknown_tool_is_rejected)
+ERROR: test_unknown_tool_never_reaches_the_registry (__main__.TestToolSafety.test_unknown_tool_never_reaches_the_registry)
+Ran 18 tests in 1.280s
+FAILED (errors=14)
+=== tests/test_shad_profile.py
+Ran 15 tests in 0.312s
+OK
