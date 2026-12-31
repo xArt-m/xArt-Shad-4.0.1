@@ -1,10 +1,11 @@
 file: app-release.apk
-sha256: 2fa25e702329647e04b6aa3f8ca637781294edc55b824bed7467fd2c58ed554b
-bytes: 99409223
+sha256: d0371154e56a5ef2e0f4bd04a9f7d31f69a47806e2e75e8d759e382322ebfc08
+bytes: 99622087
 version: 5.0.2+502
-run_id: 52925495137
-commit: 9d6d17f
-source: GitHub asset digest (api /releases/tags/v5.0.2), verified after upload
+run_id: 52935742773
+commit: 42c58c6
+built_from: delivery engine + two-state sending console + new chat + SAF file import
+source: GitHub asset digest (api /releases/tags/v5.0.2)
 model: qwen2.5-0.5b-instruct-q4_k_m.gguf
 model_sha256: 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db
 model_bytes: 491400032
