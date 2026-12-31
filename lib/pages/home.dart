@@ -42,7 +42,7 @@ class HomePage extends StatelessWidget {
             SizedBox(
               height: 92,
               child: ListView(scrollDirection: Axis.horizontal, children: [
-                _storyItem(label: 'add_account'.tr, onTap: () => onGo(1), child: const Icon(Icons.add_rounded, size: 28)),
+                _storyItem(label: 'add_account'.tr, onTap: () => onGo(2), child: const Icon(Icons.add_rounded, size: 28)),
                 for (final x in app.accounts)
                   _storyItem(
                     label: ((x['name'] ?? '').toString().isEmpty ? x['account'] : x['name']).toString(),
@@ -104,9 +104,10 @@ class HomePage extends StatelessWidget {
               crossAxisSpacing: 12,
               childAspectRatio: 2.0,
               children: [
-                _tile(Icons.manage_accounts_rounded, 'nav_accounts'.tr, C.blue, () => onGo(1)),
-                _tile(Icons.people_alt_rounded, 'contacts'.tr, C.cyan, () => onGo(2)),
-                _tile(Icons.forum_rounded, 'nav_msg'.tr, C.purple, () => onGo(3)),
+                _tile(Icons.manage_accounts_rounded, 'nav_accounts'.tr, C.blue, () => onGo(2)),
+                _tile(Icons.people_alt_rounded, 'contacts'.tr, C.cyan, () => onGo(3)),
+                _tile(Icons.forum_rounded, 'nav_msg'.tr, C.purple, () => onGo(4)),
+                _tile(Icons.auto_awesome_rounded, 'nav_ai'.tr, C.cyan, () => onGo(1)),
                 _tile(Icons.insights_rounded, 'reports'.tr, C.ok, () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ReportsPage()))),
               ],
             ),

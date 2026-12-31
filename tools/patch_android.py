@@ -102,6 +102,7 @@ def cfg = {
         install "aiohttp"
         install "requests"
         install "pycryptodome"
+        install "pypdf"
     }
 }
 dependencies {

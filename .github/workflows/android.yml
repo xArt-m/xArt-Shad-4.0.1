@@ -28,8 +28,10 @@ jobs:
           flutter-version: '3.35.x'
           cache: true
 
-      - name: Python layer self-test (fake darkob)
-        run: python tests/test_bridge.py
+      - name: Python layer self-tests (fake darkob, no network)
+        run: |
+          python tests/test_bridge.py
+          python tests/test_send_ledger.py
 
       - name: Inspect darkob requirements (info only)
         continue-on-error: true

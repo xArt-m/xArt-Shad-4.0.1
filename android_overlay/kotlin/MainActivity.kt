@@ -11,6 +11,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.chaquo.python.PyObject
@@ -30,7 +31,9 @@ class MainActivity : FlutterActivity() {
     @Volatile private var bridge: PyObject? = null
     private lateinit var vault: SessionVault
     private var pendingPick: MethodChannel.Result? = null
+    private var pendingFilePick: MethodChannel.Result? = null
     private val pickCode = 4101
+    private val pickFileCode = 4103
 
     private fun homeDir(): File = File(noBackupFilesDir, "xart_home").apply { mkdirs() }
     private fun dataDir(): File = File(filesDir, "xart_data").apply { mkdirs() }
@@ -107,6 +110,14 @@ class MainActivity : FlutterActivity() {
                     }
                     startActivityForResult(i, pickCode)
                 }
+                "pickFile" -> {
+                    // SAF grants access only to the file the user explicitly picks.
+                    pendingFilePick = result
+                    val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"
+                    }
+                    startActivityForResult(i, pickFileCode)
+                }
                 "cacheDir" -> result.success(cacheDir.absolutePath)
                 "openUrl" -> {
                     try {
@@ -149,15 +160,26 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != pickCode) return
-        val res = pendingPick ?: return
-        pendingPick = null
+        val isBackup = requestCode == pickCode
+        val isFile = requestCode == pickFileCode
+        if (!isBackup && !isFile) return
+        val res = if (isBackup) pendingPick else pendingFilePick
+        if (isBackup) pendingPick = null else pendingFilePick = null
         val uri = data?.data
+        if (res == null) return
         if (resultCode != Activity.RESULT_OK || uri == null) { res.success(null); return }
         pool.execute {
             try {
-                val dst = File(cacheDir, "restore.zip")
-                contentResolver.openInputStream(uri)!!.use { i -> dst.outputStream().use { i.copyTo(it) } }
+                val dst = if (isBackup) {
+                    File(cacheDir, "restore.zip")
+                } else {
+                    val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    } ?: "selected-${System.currentTimeMillis()}"
+                    val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    File(cacheDir, safeName)
+                }
+                contentResolver.openInputStream(uri)!!.use { input -> dst.outputStream().use { output -> input.copyTo(output) } }
                 main.post { res.success(dst.absolutePath) }
             } catch (t: Throwable) {
                 main.post { res.error("PICK", t.message, null) }

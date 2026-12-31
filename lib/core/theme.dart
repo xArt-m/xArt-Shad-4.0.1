@@ -2,17 +2,49 @@ import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
 
+/// Shared design tokens for the new Art Mother / campaign surfaces.
+/// Keeping these separate from execution code makes the visual system reusable
+/// without coupling it to darkob, Python, or the sending ledger.
+class DesignTokens {
+  static const bg = Color(0xFF08090B);
+  static const surface = Color(0xFF121518);
+  static const surfaceHigh = Color(0xFF1A1E22);
+  static const primary = Color(0xFF9B8CFF);
+  static const accent = Color(0xFF69E6C2);
+  static const secondary = Color(0xFFC0A7FF);
+  static const text = Color(0xFFF7F8FA);
+  static const muted = Color(0xFFA4ABB5);
+  static const spacing1 = 4.0;
+  static const spacing2 = 8.0;
+  static const spacing3 = 12.0;
+  static const spacing4 = 16.0;
+  static const spacing5 = 24.0;
+  static const radiusSmall = 12.0;
+  static const radiusMedium = 20.0;
+  static const radiusLarge = 28.0;
+  static const motionFast = Duration(milliseconds: 160);
+  static const motionNormal = Duration(milliseconds: 280);
+  static const motionSlow = Duration(milliseconds: 420);
+}
+
+class Motion {
+  static const standard = Curves.easeOutCubic;
+  static const emphasized = Curves.easeOutQuint;
+  static const Duration fast = DesignTokens.motionFast;
+  static const Duration normal = DesignTokens.motionNormal;
+}
+
 class C {
-  static const bg = Color(0xFF04060C);
-  static const bg2 = Color(0xFF0B1220);
-  static const blue = Color(0xFF168CFF);
-  static const cyan = Color(0xFF55DFFF);
-  static const purple = Color(0xFF866BFF);
-  static const text = Color(0xFFFFFFFF);
-  static const text2 = Color(0xFFA7B2C5);
-  static const ok = Color(0xFF35D49A);
-  static const err = Color(0xFFFF647C);
-  static const warn = Color(0xFFFFB84D);
+  static const bg = DesignTokens.bg;
+  static const bg2 = DesignTokens.surface;
+  static const blue = DesignTokens.primary;
+  static const cyan = DesignTokens.accent;
+  static const purple = DesignTokens.secondary;
+  static const text = DesignTokens.text;
+  static const text2 = DesignTokens.muted;
+  static const ok = Color(0xFF57D9A3);
+  static const err = Color(0xFFFF7A90);
+  static const warn = Color(0xFFF2C14E);
 }
 
 extension Alpha on Color {

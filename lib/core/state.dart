@@ -81,6 +81,7 @@ class AppState extends ChangeNotifier {
     unawaited(checkConnection());
     unawaited(_restoreActive());
     unawaited(loadRecent());
+    unawaited(restoreJob());
   }
 
   Future<void> setLang(String v) async {
@@ -220,6 +221,11 @@ class AppState extends ChangeNotifier {
   }
 
   // ---------------- job polling
+  Future<void> restoreJob() async {
+    await _tick();
+    if (jobRunning) watchJob();
+  }
+
   void watchJob() {
     _poll?.cancel();
     _poll = Timer.periodic(const Duration(milliseconds: 1200), (_) => _tick());

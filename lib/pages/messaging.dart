@@ -4,6 +4,7 @@ import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
 import '../widgets/common.dart';
+import 'campaign_stats.dart';
 
 class MessagingPage extends StatefulWidget {
   const MessagingPage({super.key});
@@ -13,6 +14,26 @@ class MessagingPage extends StatefulWidget {
 
 class _MessagingPageState extends State<MessagingPage> {
   int tab = 0;
+  bool statsBusy = false;
+
+  Future<void> _openStats() async {
+    if (app.active.isEmpty) {
+      showMsg(context, 'need_account'.tr, error: true);
+      return;
+    }
+    setState(() => statsBusy = true);
+    try {
+      // This is deliberately a real refresh + reconciliation, not a cached
+      // number dressed up as an AI update.
+      final data = await Bridge.map('ai_refresh', {'account': app.active, 'refresh': true});
+      if (!mounted) return;
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => CampaignStatsPage(initial: data)));
+    } on BridgeError catch (e) {
+      if (mounted) showMsg(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => statsBusy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -21,6 +42,13 @@ class _MessagingPageState extends State<MessagingPage> {
       builder: (context, _) => PageScaffold(
         title: 'nav_msg'.tr,
         children: [
+          GlassButton(
+            label: statsBusy ? 'در حال به‌روزرسانی…' : 'به‌روزرسانی وضعیت و آمار با AI',
+            icon: Icons.auto_awesome_rounded,
+            color: C.cyan,
+            onPressed: statsBusy ? null : _openStats,
+          ),
+          const SizedBox(height: 12),
           _mode(0, Icons.campaign_rounded, 'tab_broadcast'.tr, 'send_warn'.tr, C.blue),
           _mode(1, Icons.verified_user_rounded, 'tab_verify'.tr, 'verify_help'.tr, C.cyan),
           _mode(2, Icons.edit_note_rounded, 'tab_texts'.tr, 'msg_title'.tr, C.purple),
@@ -91,8 +119,25 @@ class JobCard extends StatelessWidget {
     final done = (j['processed'] ?? 0) as int;
     final running = st == 'running' || st == 'stopping';
     final color = running ? C.cyan : (st == 'finished' ? C.ok : C.warn);
-    final label = st == 'running' ? 'sending'.tr : st == 'stopping' ? 'stopping'.tr : st == 'finished' ? 'finished'.tr : 'stopped'.tr;
+    final label = st == 'running' ? 'sending'.tr : st == 'stopping' ? 'stopping'.tr : st == 'finished' ? 'finished'.tr : st == 'interrupted' ? 'بازیابی پس از راه‌اندازی مجدد' : 'stopped'.tr;
     final log = ((j['log'] ?? []) as List).map((e) => e.toString()).toList();
+
+    Future<void> _resume() async {
+      final ok = await confirmDialog(
+        context,
+        'ادامهٔ عملیات متوقف‌شده',
+        'فقط مخاطبان Pending/Failed واجد شرایط بازگردانده می‌شوند؛ وضعیت‌های Unknown و Sending ارسال نخواهند شد.',
+        yes: 'بازبینی و ادامه',
+      );
+      if (!ok || !context.mounted) return;
+      try {
+        await Bridge.map('job_resume', {'job_id': j['job_id'], 'confirm': true});
+        app.startedJob();
+      } on BridgeError catch (e) {
+        if (context.mounted) showMsg(context, e.message, error: true);
+      }
+    }
+
     return Glass(
       tint: color,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -107,7 +152,7 @@ class JobCard extends StatelessWidget {
           child: LinearProgressIndicator(value: total == 0 ? 0 : done / total, minHeight: 9, color: color, backgroundColor: Colors.white12),
         ),
         const SizedBox(height: 10),
-        Text('$done / $total   •   ${'sent_ok'.tr}: ${j['ok']}   •   ${'sent_fail'.tr}: ${j['fail']}   •   ${'left'.tr}: ${j['left']}', style: const TextStyle(fontSize: 12.5)),
+        Text('$done / $total   •   ${'sent_ok'.tr}: ${j['ok']}   •   ${'sent_fail'.tr}: ${j['fail']}   •   ${'left'.tr}: ${j['left']}   •   نامشخص: ${j['unknown'] ?? 0}', style: const TextStyle(fontSize: 12.5)),
         if (running && (j['eta_min'] ?? 0) > 0) Text('eta'.trf([j['eta_min']]), style: const TextStyle(color: C.text2, fontSize: 12)),
         if ((j['reason'] ?? '').toString().isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -125,6 +170,10 @@ class JobCard extends StatelessWidget {
         const SizedBox(height: 12),
         if (running)
           GlassButton(label: 'cancel_send'.tr, icon: Icons.stop_circle_outlined, color: C.err, onPressed: st == 'stopping' ? null : () => Bridge.call('job_cancel')),
+        if (j['can_resume'] == true) ...[
+          const SizedBox(height: 8),
+          GlassButton(label: 'ادامه از وضعیت قبلی', icon: Icons.play_circle_outline_rounded, color: C.ok, onPressed: _resume),
+        ],
         if (!running) GlassButton(label: 'close'.tr, icon: Icons.close_rounded, onPressed: app.clearJob),
       ]),
     );
@@ -193,8 +242,17 @@ class _SendPanelState extends State<SendPanel> {
       }
       final lim = int.tryParse(_limit.text.trim()) ?? 0;
       final aud = verify ? (audience == 'all' ? <String>[] : _campSel.toList()) : <String>[];
-      if (verify && audience == 'prev' && aud.isEmpty) aud.add('all');
-      return await Bridge.map('job_prepare', {'kind': widget.kind, 'accounts': _accs.toList(), 'limit': lim, 'audience': aud});
+      if (verify && audience == 'prev' && aud.isEmpty) {
+        showMsg(context, 'ابتدا یک کمپین دریافت‌کنندهٔ متن اصلی انتخاب کنید.', error: true);
+        return null;
+      }
+      return await Bridge.map('job_prepare', {
+        'kind': widget.kind,
+        'accounts': _accs.toList(),
+        'limit': lim,
+        'audience': aud,
+        'audience_mode': verify && audience == 'prev' ? 'prev' : 'all',
+      });
     } on BridgeError catch (e) {
       if (mounted) showMsg(context, e.message, error: true);
       return null;
@@ -313,8 +371,11 @@ class _SendPanelState extends State<SendPanel> {
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  value: _campSel.contains(c['hash']),
-                  onChanged: (v) => setState(() => v == true ? _campSel.add(c['hash'] as String) : _campSel.remove(c['hash'])),
+                  value: _campSel.contains(c['campaign_id'] ?? c['hash']),
+                  onChanged: (v) => setState(() {
+                    final id = (c['campaign_id'] ?? c['hash']).toString();
+                    if (v == true) _campSel.add(id); else _campSel.remove(id);
+                  }),
                   title: Text('${c['preview']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
                   subtitle: Text('sent_to'.trf([c['count']]), style: const TextStyle(fontSize: 11.5, color: C.text2)),
                 ),

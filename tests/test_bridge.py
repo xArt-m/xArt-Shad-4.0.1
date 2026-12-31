@@ -23,7 +23,7 @@ class Shad:
     async def get_contacts(self):
         return {"users": [{"user_guid": "u0%d" % i, "first_name": "C%d" % i, "phone": "98912000%04d" % i,
                            "last_online": 1700000000 + i} for i in range(10)], "total": 10}
-    async def send_message(self, guid, text): pass
+    async def send_message(self, guid, text): return {"ok": True, "message_id": "fake-message"}
     def disconnect(self): return None
 mod.Shad = Shad; sys.modules["darkob"] = pkg; sys.modules["darkob.TheShad"] = mod
 

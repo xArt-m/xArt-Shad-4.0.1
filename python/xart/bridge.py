@@ -7,6 +7,9 @@ No secret (code / password / auth / private key) is stored in logs or returned.
 import asyncio, builtins, json, os, queue, random, sys, threading, time, traceback, zipfile, glob
 
 from . import store, VERSION
+from .ai import ArtMother
+from .ledger import Ledger
+from .sending import SendingService, JobState, SendResultError
 from .util import *
 
 PLATFORM = "shad_android"
@@ -18,7 +21,10 @@ LOOP = None
 _clients = {}          # acc -> client
 _locks = {}            # acc -> asyncio.Lock (created in LOOP)
 _logins = {}           # acc -> LoginSession
-_job = None            # current JobState
+_job = None            # kept for compatibility; SendingService owns durable jobs
+_ledger = None
+_sender = None
+_ai = None
 _init_lock = threading.Lock()
 
 
@@ -32,8 +38,20 @@ def init(home_dir, data_dir):
         os.environ["USERPROFILE"] = home_dir
         _state.update(home=home_dir, data=data_dir)
         store.init(data_dir)
+        global _ledger, _sender, _ai
+        _ledger = Ledger(data_dir)
         _install_io_hooks()
         _start_loop()
+        _sender = SendingService(
+            _ledger,
+            client_factory=_get_client,
+            lock_factory=_lock,
+            schedule=lambda coro: asyncio.run_coroutine_threadsafe(coro, LOOP),
+            record=_record,
+            history=store.history_add,
+        )
+        _sender.initialise()
+        _ai = ArtMother(sys.modules[__name__], _ledger)
         _state["ready"] = True
 
 
@@ -432,6 +450,19 @@ def m_set_active(a):
     return {}
 
 
+def m_rename_account(a):
+    """Rename only the local alias; never claim a remote Shad profile change."""
+    acc = _check_acc(a["account"])
+    name = str(a.get("name", "")).strip()
+    if not name or len(name) > 80:
+        raise ValueError("نام محلی باید بین ۱ تا ۸۰ نویسه باشد.")
+    if acc not in store.acc_registry():
+        raise ValueError("حساب پیدا نشد.")
+    store.acc_set(acc, name=name)
+    store.history_add("rename_local acc=%s" % acc)
+    return {"account": acc, "name": name, "remote_profile_changed": False}
+
+
 def m_get_profile(a):
     return m_restore_session(a)
 
@@ -543,6 +574,43 @@ def m_get_contacts(a):
     return {"users": slim, "synced_at": now_s(), "stats": _stats(slim), "cached": False}
 
 
+def m_contact_capability(a):
+    """Read-only capability probe with conservative Unknown semantics.
+
+    darkob's get_user_info is not documented as a send-permission check.  A
+    successful profile lookup therefore never becomes a guaranteed Send state.
+    """
+    acc = _check_acc(a["account"])
+    guid = str(a.get("guid", "")).strip()
+    if not guid:
+        return {"status": "Unreachable", "reason": "شناسهٔ مخاطب معتبر نیست", "api_verified": False}
+
+    async def go():
+        async with _lock(acc):
+            client = await _get_client(acc)
+            method = getattr(client, "get_user_info", None)
+            if not callable(method):
+                return {"status": "Unknown", "api_verified": False,
+                        "reason": "متد read-only دسترسی در darkob موجود/تأیید نشده است."}
+            try:
+                raw = await method(guid)
+            except Exception as exc:
+                low = (type(exc).__name__ + " " + str(exc)).lower()
+                missing = any(x in low for x in ("not found", "not_registered", "invalid guid", "peer not found", "user not found"))
+                return {"status": "Unreachable" if missing else "Unknown", "api_verified": True,
+                        "error": friendly_error(exc)}
+            plain = to_plain(raw)
+            return {"status": "Unknown", "api_verified": True, "profile_found": bool(plain),
+                    "reason": "پروفایل خوانده شد، اما این متد مجوز ارسال یا دسترسی گفت‌وگو را اثبات نمی‌کند."}
+
+    result = run_async(go(), 60)
+    result["checked_at"] = now_s()
+    result["account"] = acc
+    result["guid"] = guid
+    store.history_add("capability acc=%s guid=%s status=%s" % (acc, guid, result["status"]))
+    return result
+
+
 # ------------------------------------------------------------------ messaging
 def _own_guid(acc):
     r = store.acc_registry().get(acc, {})
@@ -564,7 +632,8 @@ def m_send_test(a):
         async with _lock(acc):
             c = await _get_client(acc)
             guid = (await _me(c))["guid"]
-            await c.send_message(guid, text)
+            result = await c.send_message(guid, text)
+            SendingService.checked_send_result(result)
 
     try:
         run_async(go(), 60)
@@ -588,10 +657,9 @@ def m_send_verify_test(a):
             u = g(me, "user", {})
             text, ph = fill(tpl, u, s["phone_fmt"])
             if not ph:
-                text = tpl
-                for tok in PHONE_TOKENS:
-                    text = text.replace(tok, fmt_phone("09123456789", s["phone_fmt"]))
-            await c.send_message(g(u, "user_guid"), text)
+                raise ValueError("شمارهٔ حساب برای ساختن متن تأیید در دسترس نیست؛ متن ارسال نشد.")
+            result = await c.send_message(g(u, "user_guid"), text)
+            SendingService.checked_send_result(result)
             return text
 
     text = run_async(go(), 60)
@@ -600,269 +668,93 @@ def m_send_verify_test(a):
 
 
 # ------------------------------------------------------------------ broadcast jobs
-class JobState:
-    def __init__(self, plan):
-        self.plan = plan                      # list of {acc, kind, items:[(guid,text)], done_file, tag}
-        self.status = "running"               # running|stopping|finished|stopped|error
-        self.acc_index = 0
-        self.cur_acc = ""
-        self.cur_tag = ""
-        self.total = sum(len(p["items"]) for p in plan)
-        self.ok = self.fail = self.processed = 0
-        self.reason = ""
-        self.t0 = time.time()
-        self.stop = False
-        self.log = []
-        self.profile = ""
-        self.last_error = ""
-
-    def add_log(self, s):
-        self.log.append("%s %s" % (time.strftime("%H:%M:%S"), redact(s, 200)))
-        self.log = self.log[-80:]
-
-    def snapshot(self):
-        el = max(time.time() - self.t0, 0.1)
-        rate = self.processed / el
-        left = self.total - self.processed
-        eta = int(left / rate / 60) + 1 if rate > 0 and left > 0 and self.status == "running" else 0
-        return {"status": self.status, "total": self.total, "ok": self.ok, "fail": self.fail,
-                "processed": self.processed, "left": max(left, 0), "rate": round(rate, 2), "eta_min": eta,
-                "acc": self.cur_acc, "acc_index": self.acc_index, "acc_count": len(self.plan),
-                "tag": self.cur_tag, "reason": self.reason, "profile": self.profile,
-                "log": self.log[-25:], "last_error": self.last_error}
-
-
-def _select_targets(users, s, use_filter=True):
-    out = list(users)
-    days = int(s.get("only_days", 0) or 0)
-    if use_filter and days > 0:
-        lim = int(time.time()) - days * 86400
-        out = [u for u in out if u["last_online"] >= lim]
-    if s["order"] == "new":
-        out.sort(key=lambda u: u["last_online"], reverse=True)
-    else:
-        out.sort(key=lambda u: (u["last_online"] == 0, u["last_online"]))
-    return out
-
-
-def _fill_slim(text, u, style):
-    ph = fmt_phone(u.get("phone"), style)
-    out = text
-    for tok in PHONE_TOKENS:
-        out = out.replace(tok, ph)
-    out = out.replace("{name}", (u.get("first_name") or "").strip())
-    return out, ph
-
-
-def _build_plan_for(acc, kind, limit, audience_hashes, users):
-    s = store.load_settings()
-    ex = store.load_exclude()
-    style = s["phone_fmt"]
-    active = [u for u in users if not u["deleted"]]
-    targets = _select_targets(active, s, use_filter=(kind == "announce"))
-    kept = [u for u in targets if not store.is_excluded(u, ex)]
-    n_ex = len(targets) - len(kept)
-    cap = int(s.get("max_per_run", 0) or 0)
-    info = {"acc": acc, "contacts": len(active), "excluded": n_ex}
-
-    if kind == "announce":
-        msg = store.load_msg()
-        h = store.campaign_register(msg)
-        done_file = store.sent_name(acc, msg)
-        done = store.read_set(done_file)
-        todo = [u for u in kept if u["guid"] not in done]
-        info.update(already=len(kept) - len(todo), remaining=len(todo), tag="matn=%s" % h, hash=h)
-        text_for = lambda u: _fill_slim(msg, u, style)[0]
-    else:
-        tpl = store.load_tpl()
-        done_file = store.ver_name(acc, tpl)
-        done = store.read_set(done_file)
-        got = None
-        if audience_hashes:
-            got = set()
-            for h, f in store.sent_files(acc):
-                if h in audience_hashes or "all" in audience_hashes:
-                    got |= store.read_set(f)
-        targets_v = [u for u in kept if (got is None or u["guid"] in got)]
-        todo, nophone, asked = [], 0, 0
-        for u in targets_v:
-            if u["guid"] in done:
-                asked += 1; continue
-            if not fmt_phone(u.get("phone")):
-                nophone += 1; continue
-            todo.append(u)
-        info.update(already=asked, remaining=len(todo), nophone=nophone, tag="tayid=%s" % md5_8(tpl))
-        text_for = lambda u: _fill_slim(tpl, u, style)[0]
-
-    k = len(todo)
-    if limit and int(limit) > 0:
-        k = min(k, int(limit))
-    if cap > 0:
-        k = min(k, cap)
-    todo = todo[:k]
-    items = [(u["guid"], text_for(u)) for u in todo]
-    info["this_run"] = len(items)
-    return {"acc": acc, "kind": kind, "items": items, "done_file": done_file,
-            "tag": info.get("tag", ""), "names": [uname_slim(u) for u in todo], "info": info,
-            "hash": info.get("hash")}
-
-
-def uname_slim(u):
-    n = ("%s %s" % (u.get("first_name", ""), u.get("last_name", ""))).strip()
-    return n or "(بدون نام)"
-
-
-_prepared = {}
+# ------------------------------------------------------------------ durable sending jobs
+def _sending() -> SendingService:
+    if _sender is None:
+        raise RuntimeError("موتور ارسال هنوز آماده نشده است.")
+    return _sender
 
 
 def m_job_prepare(a):
-    """Builds the plan from the CACHED contacts of each account (refresh them first in the UI)."""
-    kind = a.get("kind", "announce")
-    if kind not in ("announce", "verify"):
-        raise ValueError("نوع عملیات نامعتبر")
-    accounts = [_check_acc(x) for x in a["accounts"]]
-    if not accounts:
-        raise ValueError("حداقل یک حساب انتخاب کنید.")
-    plans, infos = [], []
-    for acc in accounts:
-        c = store.jload("contacts_%s.json" % acc, None)
-        if not c:
-            raise RuntimeError("مخاطبین حساب %s هنوز همگام‌سازی نشده‌اند؛ ابتدا از صفحه مخاطبین بروزرسانی کنید." % acc)
-        plan = _build_plan_for(acc, kind, a.get("limit", 0), set(a.get("audience", [])), c["users"])
-        plans.append(plan); infos.append(plan["info"])
-    token = "p%d" % int(time.time() * 1000)
-    _prepared.clear()
-    _prepared[token] = plans
-    s = store.load_settings()
-    first = plans[0]
-    sample = [{"name": nm, "text": t} for nm, (gd, t) in list(zip(first["names"], first["items"]))[:5]]
-    _, conc, dl = PROFILES[s["profile"]]
-    est = int(sum(len(p["items"]) for p in plans) * ((dl[0] + dl[1]) / 2.0) / conc / 60) + 1
-    return {"token": token, "infos": infos, "total": sum(len(p["items"]) for p in plans), "est_min": est,
-            "profile": PROFILES[s["profile"]][0], "profile_id": s["profile"],
-            "sample": sample, "message": store.load_msg() if kind == "announce" else store.load_tpl()}
+    """Return a real dry-run plan; no network send happens in this method."""
+    return _sending().prepare(
+        [str(x) for x in a.get("accounts", [])],
+        a.get("kind", "announce"),
+        int(a.get("limit", 0) or 0),
+        [str(x) for x in (a.get("audience") or [])],
+        a.get("audience_mode", "all" if not a.get("audience") else "prev"),
+    )
 
 
 def m_job_start(a):
-    global _job
-    if _job is not None and _job.status in ("running", "stopping"):
-        raise RuntimeError("یک عملیات ارسال در حال اجراست.")
-    plans = _prepared.pop(a["token"], None)
-    if plans is None:
-        raise RuntimeError("پیش‌نمایش منقضی شده؛ دوباره آماده‌سازی کنید.")
-    plans = [p for p in plans if p["items"]]
-    if not plans:
-        raise RuntimeError("چیزی برای ارسال نیست.")
-    _job = JobState(plans)
-    job = _job
-    job.profile = PROFILES[store.load_settings()["profile"]][0]
-    asyncio.run_coroutine_threadsafe(_run_job(job), LOOP)
-    return {"started": True}
+    return _sending().start(str(a["token"]))
 
 
 def m_job_status(a):
-    if _job is None:
-        return {"status": "idle"}
-    return _job.snapshot()
+    return _sending().status()
 
 
 def m_job_cancel(a):
-    if _job is not None and _job.status == "running":
-        _job.stop = True
-        _job.status = "stopping"
-        _job.reason = "لغو توسط شما"
-        _job.add_log("لغو شد؛ پیام‌های در حال ارسال کامل می‌شوند…")
-    return {}
+    return _sending().cancel()
 
 
-async def _run_job(job):
-    s = store.load_settings()
-    try:
-        for i, plan in enumerate(job.plan):
-            if job.stop:
-                break
-            job.acc_index = i + 1
-            job.cur_acc, job.cur_tag = plan["acc"], plan["tag"]
-            job.add_log("حساب %s: %d پیام" % (plan["acc"], len(plan["items"])))
-            async with _lock(plan["acc"]):
-                try:
-                    client = await _get_client(plan["acc"])
-                except Exception as e:
-                    job.last_error = friendly_error(e)
-                    job.reason = job.last_error
-                    job.add_log("خطا در اتصال: " + job.last_error)
-                    job.stop = True
-                    break
-                await _run_send(job, client, plan, s)
-            if i < len(job.plan) - 1 and not job.stop:
-                job.add_log("۱۵ ثانیه تا حساب بعدی…")
-                for _ in range(15):
-                    if job.stop: break
-                    await asyncio.sleep(1)
-        job.status = "stopped" if job.stop else "finished"
-    except Exception as e:
-        job.status = "error"
-        job.reason = friendly_error(e)
-        job.add_log("خطای غیرمنتظره: " + job.reason)
-    finally:
-        left = job.total - job.processed
-        store.history_add("send ver=%s %s ok=%d fail=%d baghi=%d %s" %
-                          (VERSION, ",".join(p["acc"] for p in job.plan), job.ok, job.fail, left, job.reason))
-        for p in job.plan:
-            if p.get("hash"):
-                store.set_last_run(p["acc"], p["hash"], int(job.t0))
+def m_job_resume(a):
+    """Prepare a resume preview, or start it only after explicit confirmation."""
+    return _sending().resume(a.get("job_id") or a.get("token"), bool(a.get("confirm", False)))
 
 
-async def _run_send(job, client, plan, s):
-    pname, conc, delay = PROFILES[s["profile"]]
-    streak_max = max(1, int(s["fail_streak"]))
-    auto_slow = bool(s["auto_slow"])
-    q = asyncio.Queue()
-    for it in plan["items"]:
-        q.put_nowait(it)
-    st = {"streak": 0, "slow": 1.0}
-    sf = open(store.p(plan["done_file"]), "a", encoding="utf-8")
+def m_recovery_status(a):
+    unknown = 0
+    for acc in store.acc_registry():
+        unknown += len(_ledger.list_deliveries(acc, status="Unknown", limit=50000))
+    return {
+        "recovery": _sending().recovery,
+        "unknown": unknown,
+        "interrupted": [j["id"] for j in _ledger.jobs_by_status(("interrupted",))],
+        "note": "Unknown و Sending پس از راه‌اندازی مجدد به‌صورت خودکار ارسال نمی‌شوند.",
+    }
 
-    async def worker():
-        while not job.stop:
-            try:
-                guid, text = q.get_nowait()
-            except asyncio.QueueEmpty:
-                return
-            try:
-                await client.send_message(guid, text)
-                job.ok += 1
-                st["streak"] = 0
-                st["slow"] = max(1.0, st["slow"] * 0.97)
-                sf.write(guid + "\n"); sf.flush()
-                _record(plan["acc"], plan["kind"], True)
-            except Exception as e:
-                job.fail += 1
-                st["streak"] += 1
-                job.last_error = friendly_error(e)
-                _record(plan["acc"], plan["kind"], False, err=job.last_error)
-                job.add_log("خطا: " + job.last_error)
-                if is_restriction(e):
-                    job.stop = True
-                    job.reason = "محدودیت یا مشکل احراز هویت: " + job.last_error
-                    job.processed += 1
-                    return
-                if auto_slow:
-                    st["slow"] = min(4.0, st["slow"] * 1.5)
-                if st["streak"] >= streak_max:
-                    job.stop = True
-                    job.reason = "خطاهای پشت‌سرهم"
-                    job.processed += 1
-                    return
-                await asyncio.sleep(10)
-            job.processed += 1
-            await asyncio.sleep(random.uniform(*delay) * st["slow"])
 
-    try:
-        await asyncio.gather(*[worker() for _ in range(conc)])
-    finally:
-        sf.close()
-        job.add_log("حساب %s تمام شد" % plan["acc"])
+def _status_campaign(account, a):
+    if a.get("campaign_id"):
+        return str(a["campaign_id"])
+    text = a.get("text") or store.load_msg()
+    requested_hash = a.get("legacy_hash") or a.get("hash")
+    if requested_hash:
+        for campaign in _ledger.list_campaigns(account, "announce"):
+            if requested_hash in (campaign["id"], campaign["text_id"], campaign.get("legacy_hash")):
+                return campaign["id"]
+        if md5_8(text) != requested_hash:
+            raise ValueError("متن این کمپین در دسترس نیست؛ برای آمار دقیق متن اصلی را انتخاب کنید.")
+    return _ledger.ensure_campaign(account, "announce", text, md5_8(text))["id"]
+
+
+def m_campaign_status(a):
+    acc = _check_acc(a["account"])
+    if a.get("refresh"):
+        # This is a real darkob refresh, not a recalculation of cached numbers.
+        m_get_contacts({"account": acc, "refresh": True})
+    cached = store.jload("contacts_%s.json" % acc, None)
+    cid = _status_campaign(acc, a)
+    result = _sending().campaign_status(acc, campaign_id=cid, users=(cached or {}).get("users", []))
+    result["legacy_campaigns"] = store.account_campaigns(acc)
+    return result
+
+
+def m_ai_refresh(a):
+    """AI statistics action: refresh real contacts, then reconcile durable rows."""
+    acc = _check_acc(a["account"])
+    refresh = bool(a.get("refresh", True))
+    if refresh:
+        m_get_contacts({"account": acc, "refresh": True})
+    cached = store.jload("contacts_%s.json" % acc, None)
+    cid = _status_campaign(acc, a)
+    result = _sending().campaign_status(acc, campaign_id=cid, users=(cached or {}).get("users", []))
+    result["refreshed_from_network"] = refresh
+    result["reconciled_at"] = now_s()
+    store.history_add("ai_stats acc=%s campaign=%s sent=%d remaining=%d" %
+                      (acc, cid, result["announce_sent"], result["announce_remaining"]))
+    return result
 
 
 # ------------------------------------------------------------------ texts / settings / reports / tools
@@ -908,10 +800,24 @@ def m_get_settings(a):
 
 def m_set_settings(a):
     s = store.load_settings()
+    values = dict(s)
     for k, v in a["values"].items():
-        if k in DEFAULTS:
-            s[k] = v
-    store.save_settings(s)
+        if k not in DEFAULTS:
+            continue
+        if k == "profile" and str(v) not in PROFILES:
+            raise ValueError("نمایهٔ سرعت نامعتبر است.")
+        if k == "order" and v not in ("new", "old"):
+            raise ValueError("ترتیب مخاطبان نامعتبر است.")
+        if k == "phone_fmt" and v not in ("09", "+98"):
+            raise ValueError("قالب شماره نامعتبر است.")
+        if k in ("report_every", "only_days", "max_per_run", "fail_streak"):
+            v = int(v)
+            if v < 0 or (k == "fail_streak" and v == 0):
+                raise ValueError("مقدار عددی تنظیمات نامعتبر است.")
+        if k == "auto_slow":
+            v = bool(v)
+        values[k] = v
+    store.save_settings(values)
     return m_get_settings({})
 
 
@@ -932,13 +838,36 @@ def m_campaigns(a):
     acc = _check_acc(a["account"])
     op = a.get("op", "list")
     if op == "delete_sent":
+        # Legacy files can be removed for compatibility, but the durable ledger
+        # is never silently erased; this prevents an accidental resend.
         for h, f in store.sent_files(acc):
             if h == a["hash"]:
-                os.remove(store.p(f))
+                try: os.remove(store.p(f))
+                except OSError: pass
     elif op == "delete_ver":
         for h, f in store.ver_files(acc):
-            os.remove(store.p(f))
-    return {"campaigns": store.account_campaigns(acc),
+            try: os.remove(store.p(f))
+            except OSError: pass
+    legacy = store.account_campaigns(acc)
+    known = {str(x.get("hash", "")) for x in legacy}
+    campaigns = []
+    for item in legacy:
+        item = dict(item)
+        match = next((c for c in _ledger.list_campaigns(acc, "announce") if c.get("legacy_hash") == item.get("hash")), None)
+        item["campaign_id"] = match["id"] if match else item.get("hash")
+        campaigns.append(item)
+    for campaign in _ledger.list_campaigns(acc, "announce"):
+        alias = campaign.get("legacy_hash") or campaign["id"]
+        if alias in known or campaign["id"] in known:
+            continue
+        rows = _ledger.list_deliveries(acc, campaign_id=campaign["id"], operation="announce", limit=50000)
+        campaigns.append({
+            "hash": alias, "campaign_id": campaign["id"], "text_id": campaign["text_id"],
+            "preview": campaign.get("text", "").replace("\n", " ")[:50],
+            "count": sum(1 for r in rows if r["status"] in ("Sent", "Confirmed")),
+            "file": "",
+        })
+    return {"campaigns": campaigns,
             "verify": [{"hash": h, "count": store.count_lines(f)} for h, f in store.ver_files(acc)]}
 
 
@@ -956,14 +885,18 @@ def m_report(a):
     msg = store.load_msg()
     per = []
     for acc in sorted(set(list(accs) + [x["account"] for x in m_list_accounts({})["accounts"]])):
+        current_id = _status_campaign(acc, {})
+        current_rows = _ledger.list_deliveries(acc, campaign_id=current_id, operation="announce", limit=50000)
         per.append({"account": acc, "sent_current": store.count_lines(store.sent_name(acc, msg)),
+                    "ledger_sent_current": sum(1 for r in current_rows if r["status"] in ("Sent", "Confirmed")),
+                    "ledger_unknown_current": sum(1 for r in current_rows if r["status"] == "Unknown"),
                     "campaigns": len(store.sent_files(acc)), **accs.get(acc, {"ok": 0, "fail": 0})})
-    pending = 0
-    if _job is not None and _job.status in ("running", "stopping"):
-        pending = max(_job.total - _job.processed, 0)
+    job = _sending().status()
+    pending = int(job.get("left", 0)) if job.get("status") in ("running", "stopping") else 0
+    unknown = int(job.get("unknown", 0)) if job else 0
     errors = [r for r in ops if not r["ok"]][-20:]
     return {"ok": sum(1 for r in ops if r["ok"]), "fail": sum(1 for r in ops if not r["ok"]),
-            "pending": pending, "per_account": per, "errors": errors[::-1],
+            "unknown": unknown, "pending": pending, "per_account": per, "errors": errors[::-1],
             "history": store.history_tail(60)[::-1], "recent": ops[-30:][::-1],
             "message_hash": md5_8(msg), "version": VERSION}
 
@@ -976,31 +909,93 @@ def m_clear_history(a):
 
 
 _BACKUP = ("message.txt", "verify_template.txt", "settings.json", "history.txt", "campaigns.json",
-           "state.json", "exclude.txt", "ops.jsonl", "message_versions.json", "accounts.json")
+           "state.json", "exclude.txt", "ops.jsonl", "message_versions.json", "accounts.json",
+           "ai_conversations.json", "ai_files.json")
+
+
+def _backup_name(name):
+    import re
+    return (name in _BACKUP or name == "xart_ledger.sqlite3" or
+            re.match(r"^(sent|ver)_.+\.txt$", name) or
+            re.match(r"^contacts_.+\.json$", name))
 
 
 def m_backup_create(a):
+    import tempfile
     dest = a["dest"]
-    n = 0
-    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in sorted(os.listdir(store.ROOT)):
-            import re
-            if f in _BACKUP or re.match(r"^(sent|ver)_.+\.txt$", f):
-                z.write(store.p(f), f); n += 1
-    return {"files": n, "path": dest, "note": "نشست‌های ورود در بکاپ نیستند."}
+    fd, database_tmp = tempfile.mkstemp(prefix="xart-backup-", suffix=".sqlite3")
+    os.close(fd)
+    count = 0
+    try:
+        # SQLite online backup includes committed WAL pages and is consistent
+        # even while the UI is open.
+        _ledger.backup_to(database_tmp)
+        with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in sorted(os.listdir(store.ROOT)):
+                if _backup_name(f) and f != "xart_ledger.sqlite3":
+                    z.write(store.p(f), f)
+                    count += 1
+            z.write(database_tmp, "xart_ledger.sqlite3")
+            count += 1
+    finally:
+        try: os.remove(database_tmp)
+        except OSError: pass
+    return {"files": count, "path": dest, "database": True,
+            "note": "نشست‌های ورود و کلیدهای احراز هویت در بکاپ نیستند."}
 
 
 def m_backup_restore(a):
-    import re
-    n = 0
+    import tempfile
+    if _sender is not None and _sender.status().get("status") in ("running", "stopping"):
+        raise RuntimeError("قبل از بازیابی پشتیبان، عملیات ارسال را متوقف کنید.")
+    count = 0
+    database_restored = False
     with zipfile.ZipFile(a["src"]) as z:
+        names = []
         for name in z.namelist():
-            if "/" in name or "\\" in name or ".." in name:
+            if "/" in name or "\\" in name or ".." in name or not _backup_name(name):
                 continue
-            if name in _BACKUP or re.match(r"^(sent|ver)_.+\.txt$", name):
-                with z.open(name) as src, open(store.p(name), "wb") as out:
-                    out.write(src.read()); n += 1
-    return {"files": n}
+            names.append(name)
+        if "xart_ledger.sqlite3" in names:
+            fd, tmp = tempfile.mkstemp(prefix="xart-restore-", suffix=".sqlite3")
+            os.close(fd)
+            try:
+                with z.open("xart_ledger.sqlite3") as src, open(tmp, "wb") as out:
+                    out.write(src.read())
+                conn = __import__("sqlite3").connect(tmp)
+                try:
+                    integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+                finally:
+                    conn.close()
+                if integrity != "ok":
+                    raise ValueError("دیتابیس درون بکاپ سالم نیست.")
+                _ledger.restore_from(tmp)
+                database_restored = True
+                count += 1
+            finally:
+                try: os.remove(tmp)
+                except OSError: pass
+        for name in names:
+            if name == "xart_ledger.sqlite3":
+                continue
+            raw = z.read(name)
+            if name.endswith(".json"):
+                try: json.loads(raw.decode("utf-8"))
+                except Exception as exc: raise ValueError("فایل JSON در بکاپ معتبر نیست: %s" % name) from exc
+            # Write beside the destination and atomically replace it.
+            fd, tmp = tempfile.mkstemp(prefix=".restore-", dir=store.ROOT)
+            try:
+                with os.fdopen(fd, "wb") as out:
+                    out.write(raw)
+                os.replace(tmp, store.p(name))
+            finally:
+                try: os.remove(tmp)
+                except OSError: pass
+            count += 1
+    if database_restored and _sender is not None:
+        _sender._prepared.clear()
+        _sender._job = None
+    return {"files": count, "database_restored": database_restored}
 
 
 async def _dcs_probe():
@@ -1050,11 +1045,96 @@ def m_methods(a):
 
 
 def m_shutdown(a):
+    if _sender is not None:
+        _sender.interrupt()
     async def go():
         for acc in list(_clients):
             await _drop_client(acc)
     run_async(go(), 20)
     return {}
+
+
+# ------------------------------------------------------------------ Art Mother / selected files
+def _art() -> ArtMother:
+    if _ai is None:
+        raise RuntimeError("Art Mother هنوز آماده نشده است.")
+    return _ai
+
+
+def m_ai_chat(a):
+    return _art().chat(
+        a.get("message", ""), a.get("conversation_id"), a.get("account", ""), a.get("command", "")
+    )
+
+
+def m_ai_command(a):
+    return _art().chat(
+        a.get("message", ""), a.get("conversation_id"), a.get("account", ""),
+        a.get("command") or a.get("command_id") or "",
+    )
+
+
+def m_ai_conversations(a):
+    return {"conversations": _art().list_conversations()}
+
+
+def m_ai_conversation(a):
+    return _art().conversation(a.get("conversation_id"), a.get("account", ""))
+
+
+def m_ai_new_conversation(a):
+    return _art().new_conversation(a.get("account", ""))
+
+
+def m_ai_clear_conversation(a):
+    return _art().clear_conversation(str(a["conversation_id"]))
+
+
+def m_ai_confirm(a):
+    return _art().confirm(str(a["conversation_id"]), str(a["action_id"]), bool(a.get("confirmed", True)))
+
+
+def m_ai_status(a):
+    return _art().status()
+
+
+def m_ai_quick_commands(a):
+    return {"commands": _art().quick_commands()}
+
+
+def m_ai_memory(a):
+    return _art().memory(a.get("conversation_id"), a.get("account", ""))
+
+
+def m_ai_analyze_reply(a):
+    return _art().analyze_reply(a.get("text", ""), a.get("recipient", ""), a.get("campaign_id", ""))
+
+
+def m_ai_apply_reply(a):
+    if not a.get("account"):
+        raise ValueError("حساب کمپین لازم است.")
+    return _art().apply_reply(
+        a.get("text", ""), a.get("recipient", ""), a.get("campaign_id", ""),
+        bool(a.get("confirmed", False)), account=a.get("account", ""),
+        operation=a.get("operation", "announce"),
+        verify_campaign_id=a.get("verify_campaign_id", ""), text_id=a.get("text_id", ""),
+    )
+
+
+def m_file_register(a):
+    # The native SAF picker is the only intended entry point.  Requiring this
+    # flag prevents a chat command from scanning arbitrary phone paths.
+    if not a.get("user_selected"):
+        raise ValueError("انتخاب فایل باید از file picker تأیید شود.")
+    return _art().register_file(str(a["path"]), a.get("kind", ""))
+
+
+def m_file_read(a):
+    return _art().read_selected_file(str(a["file_id"]), a.get("query", ""))
+
+
+def m_model_status(a):
+    return _art().status()
 
 
 # ------------------------------------------------------------------ dispatcher

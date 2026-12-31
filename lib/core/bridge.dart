@@ -48,6 +48,7 @@ class Bridge {
 
   static Future<String?> saveBackup(String path) async => _ch.invokeMethod<String>('saveBackup', {'path': path});
   static Future<String?> pickBackup() async => _ch.invokeMethod<String>('pickBackup');
+  static Future<String?> pickFile() async => _ch.invokeMethod<String>('pickFile');
   static Future<String> cacheDir() async => (await _ch.invokeMethod<String>('cacheDir')) ?? '/data/local/tmp';
   static Future<void> openUrl(String url) async {
     try {

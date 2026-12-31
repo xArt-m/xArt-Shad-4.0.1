@@ -6,6 +6,7 @@ import 'core/i18n.dart';
 import 'core/state.dart';
 import 'core/theme.dart';
 import 'pages/accounts.dart';
+import 'pages/ai_chat.dart';
 import 'pages/contacts.dart';
 import 'pages/home.dart';
 import 'pages/messaging.dart';
@@ -91,6 +92,7 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
             position: _slide,
             child: IndexedStack(index: tab, children: [
               HomePage(onGo: go),
+              const AiChatPage(bottomInset: 92),
               const AccountsPage(),
               const ContactsPage(),
               const MessagingPage(),
@@ -102,7 +104,7 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
           top: top > 14 ? top - 12 : 2,
           left: 0,
           right: 0,
-          child: Center(child: IslandBar(onAddAccount: () => go(1))),
+          child: Center(child: IslandBar(onAddAccount: () => go(2))),
         ),
       ]),
       bottomNavigationBar: GlassNavBar(index: tab, onTap: go),
@@ -110,7 +112,7 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
   }
 }
 
-/// Floating liquid-glass dock: 4 main destinations in a pill + Settings as its own round glass button.
+/// Floating liquid-glass dock: 5 main destinations in a pill + Settings as its own round glass button.
 class GlassNavBar extends StatelessWidget {
   final int index;
   final ValueChanged<int> onTap;
@@ -118,11 +120,12 @@ class GlassNavBar extends StatelessWidget {
 
   static const _icons = [
     [Icons.space_dashboard_outlined, Icons.space_dashboard_rounded],
+    [Icons.auto_awesome_outlined, Icons.auto_awesome_rounded],
     [Icons.manage_accounts_outlined, Icons.manage_accounts_rounded],
     [Icons.people_alt_outlined, Icons.people_alt_rounded],
     [Icons.forum_outlined, Icons.forum_rounded],
   ];
-  static const _keys = ['nav_home', 'nav_accounts', 'nav_contacts', 'nav_msg'];
+  static const _keys = ['nav_home', 'nav_ai', 'nav_accounts', 'nav_contacts', 'nav_msg'];
 
   BoxDecoration _glass(double radius, {bool active = false}) => BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
@@ -130,7 +133,7 @@ class GlassNavBar extends StatelessWidget {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: active
-              ? [C.blue.o(0.85), const Color(0xFF3A5BFF).o(0.75)]
+              ? [C.blue.o(0.85), C.purple.o(0.75)]
               : [Colors.white.o(0.14 + GlassCfg.fill * 0.3), Colors.white.o(0.02 + GlassCfg.fill * 0.15)],
         ),
         boxShadow: active ? [BoxShadow(color: C.blue.o(0.55), blurRadius: 26, offset: const Offset(0, 6))] : null,
@@ -153,7 +156,7 @@ class GlassNavBar extends StatelessWidget {
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final bottom = MediaQuery.of(context).padding.bottom;
     const h = 72.0;
-    final settingsOn = index == 4;
+    final settingsOn = index == 5;
     return Padding(
       padding: EdgeInsets.fromLTRB(14, 0, 14, 10 + bottom),
       child: ValueListenableBuilder<double>(
@@ -170,14 +173,14 @@ class GlassNavBar extends StatelessWidget {
                   height: h,
                   decoration: _glass(36),
                   child: LayoutBuilder(builder: (context, c) {
-                    final w = c.maxWidth / 4;
-                    final slot = index > 3 ? -1 : (rtl ? (3 - index) : index);
+                    final w = c.maxWidth / 5;
+                    final slot = index > 4 ? -1 : (rtl ? (4 - index) : index);
                     return Stack(children: [
                       _shine(36),
                       AnimatedPositioned(
                         duration: const Duration(milliseconds: 520),
                         curve: Curves.easeOutBack,
-                        left: (slot < 0 ? (rtl ? 3 : 0) : slot) * w + 6,
+                        left: (slot < 0 ? (rtl ? 4 : 0) : slot) * w + 6,
                         top: 7,
                         width: w - 12,
                         height: h - 14,
@@ -187,7 +190,7 @@ class GlassNavBar extends StatelessWidget {
                           child: Container(
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(28),
-                              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [C.blue.o(0.95), const Color(0xFF0A58D6).o(0.95)]),
+                              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [C.blue.o(0.95), C.purple.o(0.90)]),
                               border: Border.all(color: Colors.white.o(0.38)),
                               boxShadow: [BoxShadow(color: C.blue.o(0.55), blurRadius: 22, spreadRadius: -2)],
                             ),
@@ -195,7 +198,7 @@ class GlassNavBar extends StatelessWidget {
                         ),
                       ),
                       Row(children: [
-                        for (var i = 0; i < 4; i++)
+                        for (var i = 0; i < 5; i++)
                           Expanded(
                             child: Pressable(
                               onTap: () => onTap(i),
@@ -234,7 +237,7 @@ class GlassNavBar extends StatelessWidget {
           const SizedBox(width: 12),
           // Settings: its own round glass button, separated from the other destinations
           Pressable(
-            onTap: () => onTap(4),
+            onTap: () => onTap(5),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(36),
               child: BackdropFilter(
