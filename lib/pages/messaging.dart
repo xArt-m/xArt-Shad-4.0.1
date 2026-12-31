@@ -59,10 +59,11 @@ class _MessagingPageState extends State<MessagingPage> {
       final d = await Bridge.map('delivery_list');
       final list = ((d['campaigns'] as List?) ?? []).map(_map).toList();
       if (!mounted) return;
+      final keep = list.any((c) => (c['id'] as num?)?.toInt() == _campaignId) ? _campaignId : 0;
       setState(() {
         _campaigns = list;
         _loading = false;
-        _campaignId = list.isNotEmpty ? (list.first['id'] as num).toInt() : 0;
+        _campaignId = keep != 0 ? keep : (list.isNotEmpty ? (list.first['id'] as num).toInt() : 0);
       });
       if (_campaignId != 0) await _loadStats();
     } on BridgeError catch (e) {
@@ -213,39 +214,13 @@ class _MessagingPageState extends State<MessagingPage> {
       showMsg(context, A.t('del_need_account'), error: true);
       return;
     }
-    try {
-      final texts = await Bridge.map('get_texts');
-      final main = (texts['message'] ?? '').toString();
-      final verify = (texts['template'] ?? '').toString();
-      if (main.trim().isEmpty) {
-        showMsg(context, A.t('del_need_text'), error: true);
-        return;
-      }
-      final d = await Bridge.map('delivery_create', {
-        'account': acc,
-        'name': '$acc · ${DateTime.now().toIso8601String().substring(0, 10)}',
-        'main': main,
-        'verify': verify,
-      });
-      if (!mounted) return;
-      showMsg(context, A.f('del_created', ['${d['synced'] ?? 0}']));
-      await _load();
-    } on BridgeError catch (e) {
-      if (mounted) showMsg(context, e.message, error: true);
-    }
-  }
-
-  /// The mandatory entry point: the two campaign texts, edited in their own screen.
-  Future<void> _openTexts() async {
+    // A campaign exists to own the texts; without one the first main text
+    // creates it. Nothing is sent from a sample text the user never wrote.
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => TextManagePage(
-        campaignId: _campaignId,
-        kind: _kind,
-        account: app.active,
-      ),
+      builder: (_) => TextManagePage(account: acc),
     ));
     if (!mounted) return;
-    await _loadStats();
+    await _load();
   }
 
   Future<void> _prepare() async {
@@ -395,7 +370,7 @@ class _MessagingPageState extends State<MessagingPage> {
               GlassCard(
                 radius: 18,
                 padding: const EdgeInsets.all(12),
-                onTap: _campaignId == 0 ? null : _openTexts,
+                onTap: _openTexts,
                 child: Row(children: [
                   Icon(Icons.text_fields_rounded, color: DS.fg, size: 20),
                   const SizedBox(width: 10),
@@ -447,6 +422,7 @@ class _MessagingPageState extends State<MessagingPage> {
                 ],
               ]),
               if (_job != null) _progressCard(),
+              _whyZeroCard(),
               const SizedBox(height: 6),
               _filters(),
               if (_loadingContacts)
@@ -483,6 +459,72 @@ class _MessagingPageState extends State<MessagingPage> {
         );
       },
     );
+  }
+
+  /// A zero is explained from the real rows, never left as a bare number.
+  Widget _whyZeroCard() {
+    final block = _map(_stats?[_kind == 'main' ? 'main_block' : 'verify_block']);
+    if (_num(block, 'remaining') != 0) return const SizedBox.shrink();
+    final diag = _map(_map(_stats?['diagnose'])[_kind]);
+    final codes = ((diag['reasons'] as List?) ?? const []).map((e) => e.toString()).toList();
+    if (codes.isEmpty) return const SizedBox.shrink();
+    const map = {
+      'no_text': 'why_no_text',
+      'no_contacts': 'why_no_contacts',
+      'not_synced': 'why_not_synced',
+      'already_reached': 'why_already_reached',
+      'carried_previous_version': 'why_carried',
+      'unreachable_only': 'why_unreachable_only',
+      'verify_needs_main': 'why_verify_needs_main',
+      'queue_ready': 'why_ready',
+      'nothing_queued': 'why_unknown',
+      'unknown_campaign': 'why_unknown',
+    };
+    final showSync = codes.contains('not_synced');
+    return Padding(
+      padding: const EdgeInsets.only(top: DS.gap),
+      child: GlassCard(
+        radius: 18,
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(Icons.info_outline_rounded, size: 16, color: DS.warn),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(A.t('why_zero_title'),
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: DS.fg)),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          for (final code in codes)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 5),
+              child: Text('• ${A.t(map[code] ?? 'why_unknown')}', style: DS.caption),
+            ),
+          if (showSync) ...[
+            const SizedBox(height: 8),
+            ArtButton(
+              label: A.t('why_sync'),
+              icon: Icons.sync_rounded,
+              ghost: true,
+              onTap: _syncContacts,
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _syncContacts() async {
+    if (_campaignId == 0) return;
+    try {
+      final d = await Bridge.map('delivery_sync', {'campaign_id': _campaignId});
+      if (!mounted) return;
+      showMsg(context, A.f('del_synced', ['${(d['created_contacts'] as num?)?.toInt() ?? 0}']));
+      await _loadStats();
+    } on BridgeError catch (e) {
+      if (mounted) showMsg(context, e.message, error: true);
+    }
   }
 
   Widget _campaignBar() {

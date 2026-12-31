@@ -2748,8 +2748,30 @@ def m_text_save(a):
     dry_run=True returns exactly what would change; saving needs confirm=True.
     Saving never deletes an earlier version and never re-opens the queue for
     people who already received the older one.
+
+    When the account has no campaign yet, saving the *main* text creates it —
+    otherwise a new user has no possible way to enter the first text, because a
+    campaign cannot exist without a main body.
     """
     delivery, db = _delivery()
+    kind_req = str(a.get("kind") or "main")
+    if not a.get("campaign_id"):
+        if kind_req != "main":
+            raise ValueError("اول متن اصلی را ذخیره کنید؛ کمپین با متن اصلی ساخته می‌شود.")
+        account = _check_acc(a.get("account") or "")
+        body0 = str(a.get("body") or "").strip()
+        if not body0:
+            raise ValueError("متن خالی است.")
+        if a.get("dry_run", True) or not a.get("confirm"):
+            return {"saved": False, "needs_campaign": True,
+                    "preview": {"body": body0, "chars": len(body0), "kind": "main",
+                                "current_version": 0, "next_version": 1,
+                                "same_as_current": False, "would_change": True},
+                    "account": account}
+        name = "کمپین %s" % time.strftime("%Y-%m-%d", time.localtime())
+        camp = delivery.create_campaign(db, account, name, body0, "")
+        c = dict(camp)
+        a = dict(a, campaign_id=c["id"])
     c, db = _camp(a)
     kind = str(a.get("kind") or "main")
     if kind not in TEXT_KINDS:
@@ -2817,6 +2839,7 @@ def m_delivery_stats(a):
     st = delivery.stats(db, c["id"], kind)
     st["main_block"] = delivery._kind_block(db, c["id"], "main")
     st["verify_block"] = delivery._kind_block(db, c["id"], "verify")
+    st["diagnose"] = {k: delivery.diagnose(db, c["id"], k) for k in ("main", "verify")}
     st["review"] = len(delivery.review_list(db, c["id"]))
     return st
 
@@ -2869,6 +2892,32 @@ def m_delivery_contacts(a):
                        "server_message_id": r["server_message_id"],
                        "last_attempt_at": r["last_attempt_at"],
                        "last_checked": r["last_checked"]} for r in rows]}
+
+
+def m_delivery_sync(a):
+    """Import the account's current contacts into the campaign's rows.
+
+    Contacts added after the campaign was created have no row, so they would
+    never be queued. This re-materialises them (and re-derives reachability)
+    instead of asking the user to rebuild the campaign.
+    """
+    delivery, db = _delivery()
+    c, db = _camp(a)
+    delivery.recover(db)
+    def _people(kind):
+        text = delivery.text_for(db, c["id"], kind)
+        if not text:
+            return 0
+        return db.conn.execute(
+            "SELECT COUNT(DISTINCT guid) c FROM contact_deliveries"
+            " WHERE campaign_id=? AND kind=? AND text_id=?", (c["id"], kind, text["id"])).fetchone()["c"]
+    before = _people("main")
+    res = delivery.sync(db, c["id"])
+    after = _people("main")
+    return {"campaign_id": c["id"], "created": res.get("rows", 0),
+            "created_contacts": max(0, after - before),
+            "stats": delivery.stats(db, c["id"]),
+            "diagnose": {k: delivery.diagnose(db, c["id"], k) for k in ("main", "verify")}}
 
 
 def m_delivery_preview(a):

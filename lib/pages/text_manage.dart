@@ -127,6 +127,10 @@ class _TextManagePageState extends State<TextManagePage> {
   }
 
   void _startEdit(String kind) {
+    if (_num(_campaign['id']) == 0 && kind != 'main') {
+      setState(() => _err[kind] = A.t('tm_verify_needs_main'));
+      return;
+    }
     final block = kind == 'main' ? _main : _verify;
     setState(() {
       _editing[kind] = true;
@@ -150,17 +154,25 @@ class _TextManagePageState extends State<TextManagePage> {
       setState(() => _err[kind] = A.t('tm_empty'));
       return;
     }
+    final cid = _num(_campaign['id']);
+    if (cid == 0 && kind != 'main') {
+      setState(() => _err[kind] = A.t('tm_verify_needs_main'));
+      return;
+    }
+    final acc = widget.account.trim().isNotEmpty ? widget.account.trim() : app.active;
     setState(() {
       _busy[kind] = true;
       _err[kind] = '';
       _ok[kind] = '';
     });
     try {
-      final p = await Bridge.map('text_save', {
-        'campaign_id': _num(_campaign['id']),
+      final base = <String, dynamic>{
         'kind': kind,
         'body': body,
-      });
+        'account': acc,
+      };
+      if (cid != 0) base['campaign_id'] = cid;
+      final p = await Bridge.map('text_save', base);
       if (!mounted) return;
       final preview = _map(p['preview']);
       final same = preview['same_as_current'] == true;
@@ -186,18 +198,16 @@ class _TextManagePageState extends State<TextManagePage> {
         if (mounted) setState(() => _busy[kind] = false);
         return;
       }
-      final r = await Bridge.map('text_save', {
-        'campaign_id': _num(_campaign['id']),
-        'kind': kind,
-        'body': body,
-        'dry_run': false,
-        'confirm': true,
-        'source': 'app',
-      });
+      final saveArgs = Map<String, dynamic>.from(base)
+        ..['dry_run'] = false
+        ..['confirm'] = true
+        ..['source'] = 'app';
+      final r = await Bridge.map('text_save', saveArgs);
       if (!mounted) return;
       final res = _map(r['result']);
       final v = _num(res['version'], _num(preview['next_version'], 1));
       final saved = r['saved'] == true;
+      final newCid = _num(res['campaign_id'], cid);
       setState(() {
         _busy[kind] = false;
         _editing[kind] = false;
@@ -205,7 +215,7 @@ class _TextManagePageState extends State<TextManagePage> {
         _err[kind] = saved ? '' : A.t('tm_load_fail');
       });
       if (saved) {
-        await _load(_num(_campaign['id']));
+        await _load(newCid != 0 ? newCid : cid);
       }
     } on BridgeError catch (e) {
       if (!mounted) return;
@@ -323,20 +333,21 @@ class _TextManagePageState extends State<TextManagePage> {
                             ),
                           ),
                         if (_campaigns.isEmpty)
-                          GlassCard(
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text(A.t('tm_no_campaign'), style: DS.h2),
-                              const SizedBox(height: 6),
-                              Text(A.t('tm_empty'), style: DS.caption),
-                            ]),
-                          )
-                        else ...[
-                          if (_campaigns.length > 1) _campaignPicker(),
-                          if (_campaigns.length > 1) const SizedBox(height: DS.gap),
-                          for (final kind in const ['main', 'verify']) ...[
-                            _card(kind),
-                            const SizedBox(height: DS.gap),
-                          ],
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: DS.gap),
+                            child: GlassCard(
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text(A.t('tm_first_campaign'), style: DS.h2),
+                                const SizedBox(height: 6),
+                                Text(A.t('tm_first_campaign_sub'), style: DS.caption),
+                              ]),
+                            ),
+                          ),
+                        if (_campaigns.length > 1) _campaignPicker(),
+                        if (_campaigns.length > 1) const SizedBox(height: DS.gap),
+                        for (final kind in const ['main', 'verify']) ...[
+                          _card(kind),
+                          const SizedBox(height: DS.gap),
                         ],
                       ],
                     ),

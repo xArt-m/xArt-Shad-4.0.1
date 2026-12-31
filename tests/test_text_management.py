@@ -381,3 +381,133 @@ class TestUiBridge(Base):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestNoCampaignYet(Base):
+    """A new user must be able to enter the first text — and get a real reason for 0."""
+
+    def test_without_a_campaign_the_first_main_text_creates_it(self):
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        store.init(other.name)
+        br._state["data"] = other.name
+        br._state["db"] = None
+        db = br._get_db()
+        D.init(db)
+        db.upsert_contact("acc9", guid(1), "p", "+989100000001")
+        self.assertEqual(br.m_texts_overview({"account": "acc9"})["campaigns"], [])
+        prev = br.m_text_save({"account": "acc9", "kind": "main", "body": MAIN_V1})
+        self.assertTrue(prev["needs_campaign"])
+        self.assertFalse(prev["saved"])
+        out = br.m_text_save({"account": "acc9", "kind": "main", "body": MAIN_V1,
+                              "dry_run": False, "confirm": True})
+        self.assertTrue(out["saved"])
+        cid = out["result"]["campaign_id"]
+        self.assertGreater(cid, 0)
+        self.assertEqual(D.text_for(db, cid, "main")["body"], MAIN_V1)
+        # the campaign was created with the text, so the recipient row exists
+        self.assertEqual(br.m_delivery_stats({"campaign_id": cid})["main_block"]["remaining"], 1)
+        br._get_db().close()
+        br._state["db"] = None
+
+    def test_a_verify_text_cannot_create_a_campaign(self):
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        store.init(other.name)
+        br._state["data"] = other.name
+        br._state["db"] = None
+        db = br._get_db()
+        D.init(db)
+        with self.assertRaises(ValueError):
+            br.m_text_save({"account": "acc9", "kind": "verify", "body": "x"})
+        br._get_db().close()
+        br._state["db"] = None
+
+
+class TestWhyZero(Base):
+    """`diagnose` names the real reason for an empty queue."""
+
+    def cube(self, kind="main"):
+        st = br.m_delivery_stats({"campaign_id": self.cid, "kind": kind})
+        return st["main_block" if kind == "main" else "verify_block"], st["diagnose"][kind]
+
+    def test_ready_queue_names_itself(self):
+        block, diag = self.cube()
+        self.assertEqual(block["remaining"], 10)
+        self.assertEqual(diag["reasons"], ["queue_ready"])
+        self.assertEqual(diag["contacts_total"], 10)
+
+    def test_no_contacts_is_named(self):
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        store.init(other.name)
+        br._state["data"] = other.name
+        br._state["db"] = None
+        db = br._get_db()
+        D.init(db)
+        camp = D.create_campaign(db, "acc0", "empty", MAIN_V1, VERIFY_V1)
+        block = br.m_delivery_stats({"campaign_id": camp["id"]})["main_block"]
+        self.assertEqual(block["remaining"], 0)
+        diag = br.m_delivery_stats({"campaign_id": camp["id"]})["diagnose"]["main"]
+        self.assertIn("no_contacts", diag["reasons"])
+        br._get_db().close()
+        br._state["db"] = None
+
+    def test_contacts_added_later_are_named_and_sync_fixes_them(self):
+        for i in range(11, 14):
+            self.db.upsert_contact("acc1", guid(i), "late %d" % i, "+9891%08d" % i)
+        block, diag = self.cube()
+        self.assertIn("not_synced", diag["reasons"])
+        self.assertEqual(diag["contacts_total"], 13)
+        self.assertEqual(diag["synced_contacts"], 10)
+        out = br.m_delivery_sync({"campaign_id": self.cid})
+        self.assertEqual(out["created_contacts"], 3)
+        block, diag = self.cube()
+        self.assertEqual(block["remaining"], 13)
+        self.assertNotIn("not_synced", diag["reasons"])
+
+    def test_after_everyone_received_it_says_so_instead_of_a_bare_zero(self):
+        for i in range(1, 11):
+            self.assertTrue(self.send_main(guid(i))[0])
+        block, diag = self.cube()
+        self.assertEqual(block["remaining"], 0)
+        self.assertIn("already_reached", diag["reasons"])
+
+    def test_after_an_edit_it_says_the_old_version_was_already_received(self):
+        for i in range(1, 11):
+            self.send_main(guid(i))
+        self.save("main", MAIN_V2)
+        block, diag = self.cube()
+        self.assertEqual(block["remaining"], 0)
+        self.assertIn("carried_previous_version", diag["reasons"])
+        self.assertEqual(diag["previously_sent"], 10)
+
+    def test_verify_before_any_main_send_is_named(self):
+        block, diag = self.cube("verify")
+        self.assertEqual(block["remaining"], 0)
+        self.assertIn("verify_needs_main", diag["reasons"])
+
+    def test_unreachable_contacts_are_named(self):
+        self.db.conn.execute("UPDATE contact_deliveries SET reach='privacy_blocked' WHERE campaign_id=?", (self.cid,))
+        self.db.conn.commit()
+        block, diag = self.cube()
+        self.assertEqual(block["remaining"], 0)
+        self.assertIn("unreachable_only", diag["reasons"])
+
+    def test_missing_text_is_named(self):
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        store.init(other.name)
+        br._state["data"] = other.name
+        br._state["db"] = None
+        db = br._get_db()
+        D.init(db)
+        camp = D.create_campaign(db, "acc0", "notext", MAIN_V1, "")
+        # wipe the stored text of the verify kind to model a campaign created empty
+        db.conn.execute("DELETE FROM campaign_text_active WHERE campaign_id=? AND kind='verify'", (camp["id"],))
+        db.conn.execute("DELETE FROM campaign_texts WHERE campaign_id=? AND kind='verify'", (camp["id"],))
+        db.conn.commit()
+        diag = br.m_delivery_stats({"campaign_id": camp["id"]})["diagnose"]["verify"]
+        self.assertIn("no_text", diag["reasons"])
+        br._get_db().close()
+        br._state["db"] = None

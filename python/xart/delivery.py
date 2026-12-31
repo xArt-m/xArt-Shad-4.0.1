@@ -807,6 +807,88 @@ def refresh(db, campaign_id, source="ai", now=None):
     return report
 
 
+def diagnose(db, campaign_id, kind):
+    """Why is "remaining" zero? Answer from the rows, never from a guess.
+
+    The screen shows this when the queue is empty, so a zero can never look like
+    a successful run: it names the real reason (no text, no contacts, unsynced
+    contacts, everything already reached, carried over from an older version,
+    unreachable recipients, or verify before any main send).
+    """
+    camp = db.conn.execute("SELECT * FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
+    account = camp["account"] if camp else ""
+    out = {
+        "kind": kind,
+        "contacts_total": 0,
+        "synced_contacts": 0,
+        "text_present": False,
+        "text_version": 0,
+        "rows": 0,
+        "pending": 0, "failed": 0, "sending": 0, "sent": 0, "confirmed": 0,
+        "unknown": 0, "unreachable": 0, "restricted": 0, "invalid": 0,
+        "previously_sent": 0,
+        "main_sent": 0,
+        "remaining": 0,
+        "reasons": [],
+    }
+    if not camp:
+        out["reasons"] = ["unknown_campaign"]
+        return out
+    out["contacts_total"] = db.conn.execute(
+        "SELECT COUNT(*) c FROM contacts WHERE account=?", (account,)).fetchone()["c"]
+    text = text_for(db, campaign_id, kind)
+    out["text_present"] = bool(text)
+    if not text:
+        out["reasons"] = ["no_text"] if out["contacts_total"] else ["no_text", "no_contacts"]
+        return out
+    out["text_version"] = _version_number(db, campaign_id, kind, text["id"])
+    rows = db.conn.execute(
+        "SELECT state, reach, reason, COUNT(*) c FROM contact_deliveries"
+        " WHERE campaign_id=? AND kind=? AND text_id=? GROUP BY state, reach, reason",
+        (campaign_id, kind, text["id"])).fetchall()
+    reaches = {}
+    for r in rows:
+        out["rows"] += r["c"]
+        reaches[r["reach"]] = reaches.get(r["reach"], 0) + r["c"]
+        if r["state"] in out:
+            out[r["state"]] += r["c"]
+        if r["state"] in ("sent", "confirmed") and r["reason"] == "previous_version":
+            out["previously_sent"] += r["c"]
+    out["by_reach"] = reaches
+    out["not_reachable"] = sum(c for k, c in reaches.items() if k != "reachable")
+    if out["unreachable"] == 0:
+        out["unreachable"] = out["not_reachable"]
+    out["synced_contacts"] = db.conn.execute(
+        "SELECT COUNT(DISTINCT guid) c FROM contact_deliveries WHERE campaign_id=? AND kind=? AND text_id=?",
+        (campaign_id, kind, text["id"])).fetchone()["c"]
+    if kind == "verify":
+        main_text = text_for(db, campaign_id, "main")
+        if main_text:
+            out["main_sent"] = db.conn.execute(
+                "SELECT COUNT(*) c FROM contact_deliveries WHERE campaign_id=? AND kind='main'"
+                " AND text_id=? AND state IN ('sent','confirmed')",
+                (campaign_id, main_text["id"])).fetchone()["c"]
+    remaining = len(queue(db, campaign_id, kind))
+    out["remaining"] = remaining
+    reasons = out["reasons"]
+    if out["contacts_total"] == 0:
+        reasons.append("no_contacts")
+    elif out["synced_contacts"] < out["contacts_total"]:
+        reasons.append("not_synced")
+    if remaining == 0:
+        if out["rows"] and out["previously_sent"] >= out["sent"] + out["confirmed"] and out["previously_sent"]:
+            reasons.append("carried_previous_version")
+        if out["sent"] + out["confirmed"] and not out["previously_sent"]:
+            reasons.append("already_reached")
+        if out["not_reachable"]:
+            reasons.append("unreachable_only")
+        if kind == "verify" and out["main_sent"] == 0:
+            reasons.append("verify_needs_main")
+    if not reasons:
+        reasons.append("queue_ready" if remaining else "nothing_queued")
+    return out
+
+
 def _kind_block(db, campaign_id, kind):
     text = text_for(db, campaign_id, kind)
     block = {
@@ -836,8 +918,11 @@ def _kind_block(db, campaign_id, kind):
     for k in ("sent", "confirmed", "failed", "unknown", "unreachable", "restricted",
               "skipped", "sending", "pending"):
         block[k] = counts.get(k, 0)
+    # "Remaining" must equal what the engine would actually offer, otherwise the
+    # screen promises a number the preview then refuses to run.
+    queued = len(queue(db, campaign_id, kind))
     if kind == "main":
-        block["remaining"] = block["pending"] + block["failed"]
+        block["remaining"] = queued
         block["awaiting"] = block["sent"]
     else:
         main_text = text_for(db, campaign_id, "main")
@@ -850,7 +935,7 @@ def _kind_block(db, campaign_id, kind):
                 " AND v.state IN ('pending','failed')",
                 (campaign_id, main_text["id"], text["id"])).fetchone()["c"]
             block["awaiting"] = int(delivered or 0)
-        block["remaining"] = block["pending"] + block["failed"]
+        block["remaining"] = queued
     return block
 
 
