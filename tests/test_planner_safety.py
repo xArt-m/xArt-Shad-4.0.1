@@ -81,7 +81,8 @@ class Base(unittest.TestCase):
         self.db.record_send_result("acc2", "u2", "main", MAIN, "failed", "s2")
         self.model_path = os.path.join(self.tmp.name, "m.gguf")
         with open(self.model_path, "wb") as f:
-            f.write(b"GGUF" + b"\0" * 8192)
+            import struct as _s
+            f.write(b"GGUF" + _s.pack("<I", 3) + _s.pack("<QQ", 12, 24) + b"\0" * 8192)
 
     def tearDown(self):
         self.db.close()

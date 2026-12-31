@@ -24,9 +24,11 @@ MAIN = "متن اصلی کمپین"
 
 
 def write_fake_gguf(path, size_kb=8):
+    """A file whose header passes the real GGUF validator (magic, v3, counters)."""
     with open(path, "wb") as f:
         f.write(b"GGUF")
         f.write(struct.pack("<I", 3))
+        f.write(struct.pack("<QQ", 12, 24))
         f.write(b"\0" * (size_kb * 1024))
 
 

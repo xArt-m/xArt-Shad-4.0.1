@@ -49,8 +49,27 @@ def read_set(name):
         return set()
 
 def append_line(name, line):
-    with _lock, open(p(name), "a", encoding="utf-8") as f:
-        f.write(line + "\n")
+    """Append one non-empty line, always starting on a fresh line.
+
+    Older writers produced files without a trailing newline; appending to those
+    used to glue two values together ("u2" + "u3"), which could hide a contact id
+    from the duplicate check. The boundary is repaired here, once.
+    """
+    if not str(line).strip():
+        return
+    path = p(name)
+    needs_newline = False
+    try:
+        if os.path.getsize(path) > 0:
+            with open(path, "rb") as f:
+                f.seek(-1, os.SEEK_END)
+                needs_newline = f.read(1) not in (b"\n", b"\r")
+    except OSError:
+        needs_newline = False
+    with _lock, open(path, "a", encoding="utf-8") as f:
+        if needs_newline:
+            f.write("\n")
+        f.write(str(line).rstrip("\n") + "\n")
 
 def count_lines(name):
     return len(read_set(name))

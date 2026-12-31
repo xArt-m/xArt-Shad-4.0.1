@@ -1170,28 +1170,155 @@ _BACKUP = ("message.txt", "verify_template.txt", "settings.json", "history.txt",
            "state.json", "exclude.txt", "ops.jsonl", "message_versions.json", "accounts.json")
 
 
+_BACKUP_MANIFEST = "backup_manifest.json"
+
+
+def _sha256_path(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def m_backup_create(a):
+    """Create a backup that carries a manifest, so a restore can be checked.
+
+    The manifest records when it was made, the app version, and each file's
+    hash, size and line count. Without it a restore cannot tell a newer success
+    from an older state — so a legacy zip is refused instead of trusted.
+    """
+    import re, json as _json
     dest = a["dest"]
-    n = 0
+    files = {}
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(os.listdir(store.ROOT)):
-            import re
-            if f in _BACKUP or re.match(r"^(sent|ver)_.+\.txt$", f):
-                z.write(store.p(f), f); n += 1
-    return {"files": n, "path": dest, "note": "نشست‌های ورود در بکاپ نیستند."}
+            if not (f in _BACKUP or re.match(r"^(sent|ver)_.+\.txt$", f)):
+                continue
+            path = store.p(f)
+            if not os.path.isfile(path):
+                continue
+            with open(path, "rb") as fh:
+                data = fh.read()
+            z.writestr(f, data)
+            files[f] = {"sha256": _sha256_path(path), "bytes": len(data),
+                        "lines": len([ln for ln in data.decode("utf-8", "ignore").splitlines() if ln.strip()])}
+        z.writestr(_BACKUP_MANIFEST, _json.dumps({
+            "app": VERSION, "api": API_VERSION, "created_at": int(time.time()),
+            "files": files, "kind": "xart-backup",
+        }, ensure_ascii=False))
+    return {"files": len(files), "path": dest, "manifest": True,
+            "note": "نشست‌های ورود در بکاپ نیستند."}
+
+
+def m_backup_inspect(a):
+    """What a backup contains and whether it is safe to restore — before restoring."""
+    import json as _json
+    src = str(a.get("src") or "")
+    if not src or not os.path.isfile(src):
+        raise ValueError("فایل بکاپ پیدا نشد.")
+    with zipfile.ZipFile(src) as z:
+        names = [n for n in z.namelist() if "/" not in n and "\\" not in n and ".." not in n]
+        man = {}
+        if _BACKUP_MANIFEST in names:
+            try:
+                man = _json.loads(z.read(_BACKUP_MANIFEST).decode("utf-8"))
+            except Exception:
+                man = {}
+    age = int(time.time()) - int(man.get("created_at") or 0) if man.get("created_at") else None
+    return {"path": src, "has_manifest": bool(man), "app": man.get("app", ""),
+            "created_at": man.get("created_at", 0), "age_seconds": age,
+            "files": sorted(man.get("files", {}).keys()) if man else names,
+            "compatible": bool(man) and str(man.get("app", "")).split(".")[0] == VERSION.split(".")[0]}
 
 
 def m_backup_restore(a):
-    import re
-    n = 0
-    with zipfile.ZipFile(a["src"]) as z:
-        for name in z.namelist():
-            if "/" in name or "\\" in name or ".." in name:
+    """Restore without ever destroying a newer success.
+
+    Rules:
+      * a zip without a manifest is refused (legacy backups cannot be checked),
+        unless the caller explicitly passes force=True;
+      * an incompatible app version is refused unless force=True;
+      * sent/ver lists are merged by union — a line that is already present is
+        never lost, and a duplicate is never written twice;
+      * a plain file (settings, texts, history) is only replaced when the backup
+        is newer than the file on disk and the content really differs;
+      * every difference is reported back.
+    """
+    import re, json as _json
+    src = str(a.get("src") or "")
+    if not src or not os.path.isfile(src):
+        raise ValueError("فایل بکاپ پیدا نشد.")
+    force = bool(a.get("force"))
+    restored, merged, kept, differences = [], [], [], []
+    with zipfile.ZipFile(src) as z:
+        names = [n for n in z.namelist() if "/" not in n and "\\" not in n and ".." not in n]
+        man = {}
+        if _BACKUP_MANIFEST in names:
+            try:
+                man = _json.loads(z.read(_BACKUP_MANIFEST).decode("utf-8"))
+            except Exception:
+                man = {}
+        if not man and not force:
+            return {"restored": 0, "merged": 0, "kept": 0, "refused": "no_manifest",
+                    "differences": [],
+                    "message": "این بکاپ قدیمی است و فهرست ندارد؛ بازیابی انجام نشد. "
+                               "برای اجبار، گزینهٔ force را فعال کن."}
+        if man and str(man.get("app", "")).split(".")[0] != VERSION.split(".")[0] and not force:
+            return {"restored": 0, "merged": 0, "kept": 0, "refused": "version_mismatch",
+                    "backup_version": man.get("app", ""), "app_version": VERSION,
+                    "differences": [],
+                    "message": "نسخهٔ بکاپ با برنامه هم‌خوان نیست؛ بازیابی انجام نشد."}
+        made = int(man.get("created_at") or 0)
+        for name in names:
+            if not (name in _BACKUP or re.match(r"^(sent|ver)_.+\.txt$", name)):
                 continue
-            if name in _BACKUP or re.match(r"^(sent|ver)_.+\.txt$", name):
-                with z.open(name) as src, open(store.p(name), "wb") as out:
-                    out.write(src.read()); n += 1
-    return {"files": n}
+            incoming = z.read(name)
+            target = store.p(name)
+            is_list = bool(re.match(r"^(sent|ver)_.+\.txt$", name))
+            if is_list:
+                cur = []
+                if os.path.isfile(target):
+                    with open(target, "r", encoding="utf-8", errors="ignore") as fh:
+                        cur = [ln for ln in fh.read().splitlines() if ln.strip()]
+                inc = [ln for ln in incoming.decode("utf-8", "ignore").splitlines() if ln.strip()]
+                new_lines = [ln for ln in inc if ln not in set(cur)]
+                if not new_lines:
+                    kept.append(name)
+                    continue
+                for ln in new_lines:
+                    store.append_line(name, ln)
+                merged.append(name)
+                differences.append({"file": name, "added": len(new_lines),
+                                    "kept": len(cur), "kind": "union"})
+                continue
+            if os.path.isfile(target):
+                same = _sha256_path(target) == _sha256_path_bytes(incoming)
+                if same:
+                    kept.append(name)
+                    continue
+                mtime = int(os.path.getmtime(target))
+                if made and made < mtime:
+                    kept.append(name)
+                    differences.append({"file": name, "kind": "newer_on_disk",
+                                        "disk_time": mtime, "backup_time": made})
+                    continue
+                differences.append({"file": name, "kind": "replaced",
+                                    "disk_time": mtime, "backup_time": made})
+            with open(target, "wb") as out:
+                out.write(incoming)
+            restored.append(name)
+    _get_db().add_audit("backup_restored", "restored=%d merged=%d kept=%d" %
+                        (len(restored), len(merged), len(kept)))
+    return {"restored": len(restored), "merged": len(merged), "kept": len(kept),
+            "files": restored + merged, "differences": differences,
+            "refused": "", "engine_note": "جدول تحویل هر مخاطب در دیتابیس SQLite است و بازیابی بکاپ به آن دست نمی‌زند."}
+
+
+def _sha256_path_bytes(data):
+    import hashlib
+    return hashlib.sha256(data).hexdigest()
 
 
 async def _dcs_probe():
