@@ -30,7 +30,9 @@ class MainActivity : FlutterActivity() {
     @Volatile private var bridge: PyObject? = null
     private lateinit var vault: SessionVault
     private var pendingPick: MethodChannel.Result? = null
+    private var pendingFile: MethodChannel.Result? = null
     private val pickCode = 4101
+    private val filePickCode = 4103
 
     private fun homeDir(): File = File(noBackupFilesDir, "xart_home").apply { mkdirs() }
     private fun dataDir(): File = File(filesDir, "xart_data").apply { mkdirs() }
@@ -111,6 +113,16 @@ class MainActivity : FlutterActivity() {
                     }
                     startActivityForResult(i, pickCode)
                 }
+                "file_pick" -> {
+                    // Storage Access Framework: the user picks one file; nothing
+                    // else on the phone is ever reachable from the app.
+                    pendingFile = result
+                    val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    startActivityForResult(i, filePickCode)
+                }
                 "cacheDir" -> result.success(cacheDir.absolutePath)
                 "openUrl" -> {
                     try {
@@ -121,6 +133,15 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    private fun displayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(uri, null, null, null, null)?.use { c ->
+                val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+            }
+        } catch (_: Throwable) { null }
     }
 
     private fun requestNotifPermission() {
@@ -153,6 +174,29 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == filePickCode) {
+            val res = pendingFile ?: return
+            pendingFile = null
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) { res.success(null); return }
+            pool.execute {
+                try {
+                    val name = displayName(uri) ?: "picked-${System.currentTimeMillis()}"
+                    val dir = File(cacheDir, "picked").apply { mkdirs() }
+                    val dst = File(dir, name.replace('/', '_'))
+                    contentResolver.openInputStream(uri)!!.use { i -> dst.outputStream().use { i.copyTo(it) } }
+                    val info = HashMap<String, Any>()
+                    info["name"] = dst.name
+                    info["path"] = dst.absolutePath
+                    info["size"] = dst.length()
+                    info["uri"] = uri.toString()
+                    main.post { res.success(info) }
+                } catch (t: Throwable) {
+                    main.post { res.error("FILE_PICK", t.message, null) }
+                }
+            }
+            return
+        }
         if (requestCode != pickCode) return
         val res = pendingPick ?: return
         pendingPick = null

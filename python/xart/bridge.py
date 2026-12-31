@@ -1452,6 +1452,143 @@ def m_ai_chat(a):
     return out
 
 
+# --------------------------------------------------------------- file access
+# Only files the user explicitly picked through the system picker reach these
+# methods: the app never walks /sdcard on its own.
+TEXT_EXT = (".txt", ".json", ".csv", ".md", ".log", ".yaml", ".yml", ".ini")
+
+
+def m_file_import(a):
+    """Bring a picked file into Art's context — for real.
+
+    A GGUF is validated and handed to the model manager (install + load). A text
+    or data file is decoded, capped and stored as conversation context so the
+    next questions can use it. Anything else is refused with a reason instead of
+    pretending it was read.
+    """
+    path = str(a.get("path") or "")
+    if not path or not os.path.isfile(path):
+        raise ValueError("فایل انتخاب‌شده پیدا نشد.")
+    size = os.path.getsize(path)
+    name = os.path.basename(path).lower()
+    if size <= 0:
+        raise ValueError("فایل خالی است.")
+    if name.endswith(".gguf"):
+        if size < 1024 * 1024:
+            raise ValueError("فایل GGUF معتبر نیست (حجم بسیار کم).")
+        with open(path, "rb") as f:
+            magic = f.read(4)
+        if magic != b"GGUF":
+            raise ValueError("امضای GGUF در فایل نیست.")
+        art = _get_art()
+        info = art.model.install(path, copy=True)
+        load = art.model.load()
+        return {"kind": "gguf", "name": os.path.basename(path), "bytes": size,
+                "installed": info, "loaded": load,
+                "status": art.model.status(), "chars": 0, "preview": ""}
+    if name.endswith(".pdf"):
+        text = _pdf_text(path)
+        if not text:
+            raise ValueError("متن این PDF قابل استخراج نبود.")
+    elif name.endswith(TEXT_EXT):
+        text = _read_text(path)
+    else:
+        raise ValueError("این نوع فایل پشتیبانی نمی‌شود؛ TXT/JSON/CSV/PDF یا GGUF انتخاب کن.")
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("محتوای متنی فایل خالی است.")
+    capped = text[:200000]
+    art = _get_art()
+    files = store.jload("art_files.json", {}) or {}
+    files[os.path.basename(path)] = {"chars": len(capped), "at": int(time.time()),
+                                     "text": capped[:8000]}
+    # keep the three most recent files only
+    if len(files) > 3:
+        for old in sorted(files, key=lambda k: files[k].get("at", 0))[:-3]:
+            files.pop(old, None)
+    store.jsave("art_files.json", files)
+    try:
+        art.memory.add_turn("user", "محتوای فایل %s: %s" % (os.path.basename(path), capped[:4000]))
+    except Exception:
+        pass
+    return {"kind": "text", "name": os.path.basename(path), "bytes": size,
+            "chars": len(capped), "preview": capped[:400], "truncated": len(text) > len(capped)}
+
+
+def m_file_context(a):
+    """What Art currently has from picked files (for the chat and the UI)."""
+    files = store.jload("art_files.json", {}) or {}
+    name = str(a.get("name") or "")
+    if name:
+        return {"name": name, "file": files.get(name)}
+    return {"files": [{"name": k, "chars": v.get("chars", 0), "at": v.get("at", 0)}
+                      for k, v in files.items()]}
+
+
+def _read_text(path):
+    for enc in ("utf-8", "utf-8-sig", "cp1256", "latin-1"):
+        try:
+            with open(path, "r", encoding=enc) as f:
+                return f.read()
+        except UnicodeDecodeError:
+            continue
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8", errors="replace")
+
+
+def _pdf_text(path):
+    """Best-effort PDF text: real extraction when a library exists, else refuse."""
+    try:
+        from pypdf import PdfReader  # type: ignore
+
+        reader = PdfReader(path)
+        return "\n".join((p.extract_text() or "") for p in reader.pages[:50])
+    except Exception:
+        return ""
+
+
+# ------------------------------------------------------------------ chat store
+def m_chat_new(a):
+    from . import delivery
+    delivery.init(_get_db())
+    return delivery.chat_new_session(_get_db(), str(a.get("title") or ""), str(a.get("account") or ""))
+
+
+def m_chat_sessions(a):
+    from . import delivery
+    delivery.init(_get_db())
+    return {"sessions": delivery.chat_sessions(_get_db(), int(a.get("limit") or 30))}
+
+
+def m_chat_list(a):
+    from . import delivery
+    delivery.init(_get_db())
+    sid = str(a.get("session_id") or "")
+    if not sid:
+        raise ValueError("شناسه مکالمه لازم است.")
+    return {"session_id": sid, "messages": delivery.chat_messages(_get_db(), sid)}
+
+
+def m_chat_append(a):
+    from . import delivery
+    delivery.init(_get_db())
+    return delivery.chat_append(_get_db(), str(a.get("session_id") or ""),
+                               str(a.get("role") or "user"), str(a.get("body") or ""),
+                               a.get("meta") or {})
+
+
+def m_chat_clear(a):
+    from . import delivery
+    delivery.init(_get_db())
+    return delivery.chat_clear(_get_db(), str(a.get("session_id") or ""))
+
+
+def m_chat_delete(a):
+    from . import delivery
+    delivery.init(_get_db())
+    return delivery.chat_delete(_get_db(), str(a.get("session_id") or ""))
+
+
 def m_ai_memory_get(a):
     art = _get_art()
     return {"long": art.memory.get_long(), "short": art.memory.short}

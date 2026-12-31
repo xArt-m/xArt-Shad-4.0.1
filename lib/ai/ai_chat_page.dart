@@ -1,920 +1,892 @@
 import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../core/i18n.dart';
+
+import '../core/bridge.dart';
 import '../core/state.dart';
+import '../core/theme.dart';
 import '../design_system/ds.dart';
-import '../design_system/motion.dart';
 import '../localization/art_strings.dart';
-import '../settings/art_settings_page.dart';
-import 'art_actions.dart';
+import '../widgets/common.dart';
 import 'art_client.dart';
 
-/// The independent AI tab: a glass chat with Art (Mother AI).
-/// Art answers in the language the user writes in, shows the reports of both
-/// specialist agents, and asks for confirmation before any sensitive operation.
+/// The conversation.
+///
+/// Full-width, dark, one column of messages (user on one side, Art on the
+/// other), the reply revealed progressively as it is written, and a composer with
+/// only three things: the text field, `+`, and send. The history lives in SQLite,
+/// so leaving the app does not lose the conversation and the context comes back
+/// with it.
 class ArtChatPage extends StatefulWidget {
-  final String initialPrompt;
-  const ArtChatPage({super.key, this.initialPrompt = ''});
-
+  final String? initialPrompt;
+  const ArtChatPage({super.key, this.initialPrompt});
   @override
   State<ArtChatPage> createState() => _ArtChatPageState();
 }
 
+class _Msg {
+  final String role; // 'user' | 'art'
+  final String text;
+  final List<String> steps;
+  final String token;
+  final bool needsConfirm;
+  _Msg({
+    required this.role,
+    required this.text,
+    this.steps = const <String>[],
+    this.token = '',
+    this.needsConfirm = false,
+  });
+}
+
 class _ArtChatPageState extends State<ArtChatPage> {
-  final List<ArtMessage> _msgs = [];
-  final TextEditingController _in = TextEditingController();
-  final ScrollController _scroll = ScrollController();
-  final FocusNode _focus = FocusNode();
-  bool _busy = false;
-  String _selectedAccount = '';
-  bool _detailsOpen = false;
-  ArtMood _mood = ArtMood.idle;
-  Timer? _moodTimer;
-  int _answerSeq = 0;
+  final _input = TextEditingController();
+  final _scroll = ScrollController();
+  final _focus = FocusNode();
 
-  void _setMood(ArtMood m, {Duration hold = const Duration(seconds: 2)}) {
-    _moodTimer?.cancel();
-    if (!mounted) return;
-    setState(() => _mood = m);
-    if (m == ArtMood.thinking || m == ArtMood.working) return; // hold until resolved
-    _moodTimer = Timer(hold, () {
-      if (mounted) setState(() => _mood = ArtMood.idle);
-    });
-  }
+  String _sid = '';
+  final List<_Msg> _msgs = <_Msg>[];
+  bool _sending = false;
+  String _status = '';
+  bool _booted = false;
 
-  /// Real suggestions for this user right now (unverified accounts, blocked
-  /// accounts, failed or unknown sends, a running operation…). Empty until the
-  /// backend answers, so nothing fake is ever shown.
-  List<Map<String, dynamic>> _sugg = [];
-
-  Future<void> _loadSuggestions() async {
-    try {
-      final d = await ArtClient.suggestions();
-      final list = ((d['suggestions'] as List?) ?? [])
-          .map((e) => (e as Map).cast<String, dynamic>())
-          .toList();
-      if (!mounted) return;
-      setState(() => _sugg = list);
-    } catch (_) {}
-  }
+  // progressive reveal of the real reply
+  int _typingIndex = -1;
+  int _typingPos = 0;
+  Timer? _typer;
 
   @override
   void initState() {
     super.initState();
-    app.addListener(_onApp);
-    _hello();
-    _loadSuggestions();
-    if (widget.initialPrompt.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _send(widget.initialPrompt));
-    }
+    _boot();
   }
 
   @override
   void dispose() {
-    _moodTimer?.cancel();
-    app.removeListener(_onApp);
-    _in.dispose();
+    _typer?.cancel();
+    _input.dispose();
     _scroll.dispose();
     _focus.dispose();
     super.dispose();
   }
 
-  void _onApp() {
-    if (mounted) setState(() {});
+  Future<void> _boot() async {
+    try {
+      final d = await Bridge.map('chat_sessions');
+      final list = ((d['sessions'] as List?) ?? const []).map((e) => (e as Map).cast<String, dynamic>()).toList();
+      if (list.isNotEmpty) {
+        _sid = (list.first['id'] ?? '').toString();
+        await _loadMessages();
+      } else {
+        await _newSession();
+      }
+    } catch (_) {
+      await _newSession();
+    }
+    if (!mounted) return;
+    setState(() => _booted = true);
+    _scrollBottom();
+    final p = widget.initialPrompt;
+    if (p != null && p.trim().isNotEmpty) {
+      await _send(p);
+    }
   }
 
-  /// Local greeting — no backend call, no fake data, no raw placeholder.
-  void _hello() {
-    _msgs.add(ArtMessage(
-      text: A.f('greet_hi', [A.safeName(app.userName)]),
-      fromArt: true,
-      at: DateTime.now().millisecondsSinceEpoch,
-    ));
+  Future<void> _newSession() async {
+    try {
+      final d = await Bridge.map('chat_new', {'account': app.active});
+      _sid = (d['id'] ?? '').toString();
+      _msgs.clear();
+      if (mounted) setState(() {});
+    } catch (_) {}
   }
 
-  void _scrollDown() {
+  Future<void> _loadMessages() async {
+    if (_sid.isEmpty) return;
+    try {
+      final d = await Bridge.map('chat_list', {'session_id': _sid});
+      final list = ((d['messages'] as List?) ?? const []).map((e) => (e as Map).cast<String, dynamic>());
+      _msgs
+        ..clear()
+        ..addAll(list.map((m) => _Msg(
+              role: (m['role'] ?? 'art').toString(),
+              text: (m['body'] ?? '').toString(),
+              steps: (((m['meta'] as Map?)?['steps'] as List?) ?? const []).map((s) => s.toString()).toList(),
+            )));
+      if (mounted) setState(() {});
+      _scrollBottom();
+    } catch (_) {}
+  }
+
+  Future<void> _persist(String role, String body, [Map<String, dynamic> meta = const {}]) async {
+    if (_sid.isEmpty) return;
+    try {
+      await Bridge.call('chat_append', {'session_id': _sid, 'role': role, 'body': body, 'meta': meta});
+    } catch (_) {}
+  }
+
+  void _scrollBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scroll.hasClients) return;
-      _scroll.animateTo(
-        _scroll.position.maxScrollExtent + 120,
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOutCubic,
-      );
+      _scroll.animateTo(_scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic);
     });
   }
 
-  Future<void> _send([String? preset]) async {
-    // suggestions follow the state, so they are refreshed with every turn
-    Future<void>.microtask(_loadSuggestions);
-    final text = (preset ?? _in.text).trim();
-    if (text.isEmpty || _busy) return;
-    HapticFeedback.selectionClick();
-    final seq = ++_answerSeq;
-    setState(() {
-      _msgs.add(ArtMessage.user(text));
-      _in.clear();
-      _busy = true;
-      _mood = ArtMood.thinking;
-    });
-    _scrollDown();
-    final idx = _msgs.length;
-    setState(() => _msgs.add(ArtMessage(
-          text: '',
-          fromArt: true,
-          at: DateTime.now().millisecondsSinceEpoch,
-          pending: true,
-        )));
-    _scrollDown();
-    try {
-      final ans = await ArtClient.ask(text, account: _selectedAccount);
-      if (!mounted || seq != _answerSeq) return; // a cancelled answer must not land
-      setState(() {
-        _msgs[idx] = ArtMessage.art(ans);
-        _busy = false;
-      });
-      // The reaction is derived from the real result, never random.
-      if (ans.plan != null) {
-        _setMood(ArtMood.working);
-        _showPreview(ans);
-      } else if (ans.actionType != null) {
-        await _runAction(ans);
-      } else if (ans.intent == 'stop_job') {
-        await _stopOperation();
-      } else if (ans.intent == 'unknown') {
-        _setMood(ArtMood.concerned);
-      } else if (ans.confidence >= 0.8) {
-        _setMood(ArtMood.happy);
-      } else {
-        _setMood(ArtMood.speaking);
-      }
-    } catch (e) {
-      if (!mounted || seq != _answerSeq) return;
-      setState(() {
-        _msgs[idx] = ArtMessage(
-          text: '${A.t('error_generic')}: ${e.toString()}',
-          fromArt: true,
-          at: DateTime.now().millisecondsSinceEpoch,
-          failed: true,
-        );
-        _busy = false;
-        _mood = ArtMood.concerned;
-      });
-    }
-    _scrollDown();
-  }
-
-  /// Applies an action Art requested, through the controlled service layer.
-  Future<void> _runAction(ArtAnswer ans) async {
-    final action = ans.action!;
-    if (ans.requiresConfirmation && ans.confirmToken.isNotEmpty) {
-      final go = await _confirmAction(ans);
-      if (go != true) {
-        setState(() => _msgs.add(ArtMessage(text: A.t('reject'), fromArt: true, at: DateTime.now().millisecondsSinceEpoch)));
-        _setMood(ArtMood.idle);
+  void _startTyping(int index) {
+    _typer?.cancel();
+    _typingIndex = index;
+    _typingPos = 0;
+    _typer = Timer.periodic(const Duration(milliseconds: 18), (t) {
+      final full = _msgs[index].text;
+      if (_typingPos >= full.length) {
+        t.cancel();
+        setState(() {
+          _typingIndex = -1;
+          _typingPos = 0;
+        });
+        _scrollBottom();
         return;
       }
-      await ArtClient.confirm(ans.confirmToken); // one-time token, consumed by the core
-    }
-    final res = await ArtActionService.apply(action, context: context);
-    if (!mounted) return;
-    setState(() => _msgs.add(ArtMessage(
-          text: res.ok
-              ? '${A.t('action_applied')}: ${res.detail}'
-              : '${A.t('action_failed')}: ${res.detail}',
-          fromArt: true,
-          at: DateTime.now().millisecondsSinceEpoch,
-          failed: !res.ok,
-        )));
-    _setMood(res.ok ? ArtMood.happy : ArtMood.concerned);
-    _scrollDown();
-  }
-
-  Future<bool?> _confirmAction(ArtAnswer ans) {
-    return showArtSheet<bool>(
-      context: context,
-      builder: (ctx) => GlassCard(
-        radius: DS.rLg,
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(children: [
-              const ArtAvatar(size: 30, speaking: true),
-              const SizedBox(width: 10),
-              Expanded(child: Text(A.t('requires_confirm'), style: DS.h2)),
-            ]),
-            const SizedBox(height: 12),
-            Text(ans.reply, style: DS.caption),
-            const SizedBox(height: 6),
-            ArtPill('${ans.actionType} · ${ans.actionValue}', icon: Icons.bolt_rounded),
-            const SizedBox(height: 16),
-            Row(children: [
-              Expanded(child: ArtButton(label: A.t('reject'), ghost: true, onTap: () => Navigator.of(ctx).pop(false))),
-              const SizedBox(width: 10),
-              Expanded(child: ArtButton(label: A.t('confirm'), icon: Icons.check_rounded, onTap: () => Navigator.of(ctx).pop(true))),
-            ]),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Stops waiting for an answer; nothing is applied afterwards.
-  void _stopAnswer() {
-    HapticFeedback.mediumImpact();
-    setState(() {
-      _answerSeq++;
-      _busy = false;
-      _mood = ArtMood.idle;
-      if (_msgs.isNotEmpty && _msgs.last.pending) {
-        _msgs[_msgs.length - 1] = ArtMessage(
-          text: A.t('answer_stopped'),
-          fromArt: true,
-          at: DateTime.now().millisecondsSinceEpoch,
-        );
-      }
+      setState(() => _typingPos = math.min(full.length, _typingPos + 4));
+      if (_typingPos % 40 == 0) _scrollBottom();
     });
   }
 
-  /// Operation preview + explicit confirmation (never auto-executes).
-  Future<void> _showPreview(ArtAnswer ans) async {
-    final plan = ans.plan!;
-    final lang = L10n.lang;
-    final limits = await ArtClient.limits(lang: lang).catchError((_) => <Map<String, dynamic>>[]);
-    if (!mounted) return;
-    final mine = limits.where((l) => l['account'] == plan.account).toList();
-    final limitText = mine.isEmpty
-        ? A.t('no_limits')
-        : (mine.first['blocked'] == true
-            ? (mine.first['explanation'] ?? 'UNKNOWN').toString()
-            : A.t('no_limits'));
-
-    final go = await showArtSheet<bool>(
-      context: context,
-      builder: (ctx) => GlassCard(
-        radius: DS.rLg,
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(children: [
-              const ArtAvatar(size: 30, speaking: true),
-              const SizedBox(width: 10),
-              Expanded(child: Text(A.t('op_preview'), style: DS.h2)),
-              ArtPill(plan.account, icon: Icons.person_outline_rounded),
-            ]),
-            const SizedBox(height: 14),
-            _previewRow(A.t('msg_type'), plan.isVerify ? A.t('verify_msg') : A.t('main_msg')),
-            _previewRow(A.t('eligible'), '${plan.eligible}'),
-            _previewRow(A.t('filtered_out'), '${plan.sentCurrent + plan.sentOther}'),
-            _previewRow(A.t('already_done'), '${plan.sentCurrent}'),
-            _previewRow(A.t('unknown_state'), '${plan.unknown}'),
-            _previewRow(A.t('known_limits'), limitText, wrap: true),
-            _previewRow(A.t('possible_errors'),
-                plan.isVerify ? 'requires MAIN_SENT · no duplicate verify' : 'duplicate · restriction · session',
-                wrap: true),
-            const SizedBox(height: 6),
-            Text('${A.t('summary')}: ${ans.reply}', style: DS.caption),
-            const SizedBox(height: 16),
-            Row(children: [
-              Expanded(
-                child: ArtButton(
-                  label: A.t('reject'),
-                  ghost: true,
-                  onTap: () => Navigator.of(ctx).pop(false),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ArtButton(
-                  label: A.t('confirm'),
-                  icon: Icons.check_rounded,
-                  onTap: plan.eligible == 0 ? null : () => Navigator.of(ctx).pop(true),
-                ),
-              ),
-            ]),
-          ],
-        ),
-      ),
-    );
-
-    if (go != true) {
-      setState(() => _msgs.add(ArtMessage(
-            text: A.t('reject'),
-            fromArt: true,
-            at: DateTime.now().millisecondsSinceEpoch,
-          )));
-      return;
-    }
+  Future<void> _send(String raw) async {
+    final text = raw.trim();
+    if (text.isEmpty || _sending) return;
+    if (_sid.isEmpty) await _newSession();
+    _input.clear();
+    setState(() {
+      _msgs.add(_Msg(role: 'user', text: text));
+      _sending = true;
+      _status = A.t('chat_thinking');
+    });
+    await _persist('user', text);
+    _scrollBottom();
     try {
-      final res = await ArtClient.confirm(plan.confirmToken);
-      await ArtClient.auditAdd('campaign_confirmed', 'account=${plan.account} eligible=${plan.eligible}');
+      final ans = await ArtClient.ask(text, account: app.active);
       if (!mounted) return;
-      setState(() => _msgs.add(ArtMessage(
-            text: res['executed'] == true
-                ? '${A.t('summary')}: ${res['executed']}'
-                : '${A.t('summary')}: ${res['reason'] ?? res['executed'] ?? res}',
-            fromArt: true,
-            at: DateTime.now().millisecondsSinceEpoch,
-          )));
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _msgs.add(ArtMessage(
-            text: '${A.t('error_generic')}: $e',
-            fromArt: true,
-            at: DateTime.now().millisecondsSinceEpoch,
-            failed: true,
-          )));
-    }
-    _scrollDown();
-  }
-
-  Widget _previewRow(String label, String value, {bool wrap = false}) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(width: 132, child: Text(label, style: DS.caption)),
-            Expanded(
-              child: Text(
-                value,
-                maxLines: wrap ? 4 : 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: DS.fg),
-              ),
-            ),
-          ],
-        ),
-      );
-
-  Future<void> _stopOperation() async {
-    HapticFeedback.mediumImpact();
-    try {
-      final ans = await ArtClient.ask(
-        app.lang == 'fa' ? 'عملیات را متوقف کن' : (app.lang == 'ar' ? 'أوقف العملية' : 'stop the operation'),
-        account: _selectedAccount,
-      );
-      setState(() => _msgs.add(ArtMessage.art(ans)));
-      if (ans.isStopRequest && ans.confirmToken.isNotEmpty) {
-        await ArtClient.confirm(ans.confirmToken);
-        if (!mounted) return;
-        setState(() => _msgs.add(ArtMessage(
-              text: A.t('stopped'),
-              fromArt: true,
-              at: DateTime.now().millisecondsSinceEpoch,
-            )));
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _msgs.add(ArtMessage(
-            text: '${A.t('error_generic')}: $e',
-            fromArt: true,
-            at: DateTime.now().millisecondsSinceEpoch,
-            failed: true,
-          )));
-    }
-    _scrollDown();
-  }
-
-  /// The chat header menu: a real bubble anchored at the touch point.
-  Future<void> _openChatMenu(BuildContext anchorCtx, Offset at) async {
-    final v = await showArtBubble<String>(
-      context: anchorCtx,
-      anchor: at,
-      tag: 'chat-menu',
-      builder: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _menuItem(ctx, Icons.stop_rounded, A.t('stop_op'), 'stop'),
-          _menuItem(ctx, Icons.psychology_alt_outlined, A.t('memory'), 'memory'),
-          _menuItem(ctx, Icons.memory_rounded, A.t('model_status'), 'model'),
-          _menuItem(ctx, Icons.cleaning_services_outlined, A.t('clear_chat'), 'clear'),
-        ],
-      ),
-    );
-    if (!mounted || v == null) return;
-    if (v == 'clear') {
       setState(() {
-        _msgs.clear();
-        _hello();
-        _mood = ArtMood.idle;
+        _msgs.add(_Msg(
+          role: 'art',
+          text: ans.reply,
+          steps: ans.steps,
+          token: ans.confirmToken,
+          needsConfirm: ans.requiresConfirmation,
+        ));
+        _sending = false;
+        _status = '';
       });
-    } else if (v == 'memory') {
-      Navigator.of(context).push(ArtMotion.pageRoute(const ArtMemoryPage()));
-    } else if (v == 'model') {
-      Navigator.of(context).push(ArtMotion.pageRoute(const AIModelPage()));
-    } else if (v == 'stop') {
-      _stopOperation();
+      await _persist('art', ans.reply, {
+        'intent': ans.intent,
+        'tool': ans.tool,
+        'steps': ans.steps,
+      });
+      _startTyping(_msgs.length - 1);
+      _scrollBottom();
+    } on BridgeError catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _msgs.add(_Msg(role: 'art', text: e.message));
+        _sending = false;
+        _status = '';
+      });
+      _scrollBottom();
     }
   }
 
-  Widget _menuItem(BuildContext ctx, IconData icon, String label, String value) {
-    return InkWell(
-      onTap: () => Navigator.pop(ctx, value),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
-        child: Row(children: [
-          Icon(icon, size: 18, color: DS.fg2),
-          const SizedBox(width: 12),
-          Expanded(child: Text(label, style: DS.body)),
-        ]),
-      ),
-    );
+  /// A command that talks to a bridge method and shows the real result.
+  Future<void> _runDirect(String label, String method, Map<String, dynamic> args) async {
+    setState(() {
+      _msgs.add(_Msg(role: 'user', text: label));
+      _sending = true;
+      _status = A.t('chat_working');
+    });
+    _scrollBottom();
+    try {
+      final d = await Bridge.map(method, args);
+      final text = _summarize(method, d);
+      if (!mounted) return;
+      setState(() {
+        _msgs.add(_Msg(role: 'art', text: text));
+        _sending = false;
+        _status = '';
+      });
+      await _persist('art', text, {'tool': method});
+      _startTyping(_msgs.length - 1);
+    } on BridgeError catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _msgs.add(_Msg(role: 'art', text: e.message));
+        _sending = false;
+        _status = '';
+      });
+    }
+    _scrollBottom();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: DS.bg,
-      resizeToAvoidBottomInset: true,
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            _header(),
-            _accountStrip(),
-            Expanded(child: _list()),
-            _composer(),
-            SizedBox(height: MediaQuery.of(context).padding.bottom + 74),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Human name of the current Art state — derived from the real state machine.
-  String get _moodLabel => _moodLabelFor(_mood);
-
-  String _moodLabelFor(ArtMood m) {
-    switch (m) {
-      case ArtMood.idle:
-        return app.userName.isEmpty ? A.t('idle_ready') : '${A.t('idle_ready')} · ${A.safeName(app.userName)}';
-      case ArtMood.listening:
-        return A.t('listening');
-      case ArtMood.thinking:
-        return A.t('thinking');
-      case ArtMood.speaking:
-        return A.t('speaking');
-      case ArtMood.working:
-        return A.t('working');
-      case ArtMood.happy:
-        return A.t('done_ok');
-      case ArtMood.concerned:
-        return A.t('need_help');
+  /// Turns a bridge answer into a short, factual message. Every number here is
+  /// read from the result, never typed by hand.
+  String _summarize(String method, Map<String, dynamic> d) {
+    switch (method) {
+      case 'list_accounts':
+        final list = ((d['accounts'] as List?) ?? const []);
+        if (list.isEmpty) return A.t('chat_no_accounts');
+        final active = app.active;
+        final lines = list.map((a) {
+          final m = (a as Map).cast<String, dynamic>();
+          final id = (m['account'] ?? '').toString();
+          final connected = m['connected'] == true ? A.t('chat_connected') : A.t('chat_disconnected');
+          return '• $id — $connected${id == active ? ' · ${A.t('chat_active')}' : ''}';
+        }).join('\n');
+        return '${A.f('chat_accounts_found', ['${list.length}'])}\n$lines';
+      case 'delivery_refresh':
+        final main = ((d['main'] as Map?) ?? const {}).cast<String, dynamic>();
+        final verify = ((d['verify'] as Map?) ?? const {}).cast<String, dynamic>();
+        return A.f('chat_refresh_done', [
+          '${main['sent'] ?? 0}',
+          '${main['remaining'] ?? 0}',
+          '${verify['awaiting'] ?? 0}',
+          '${main['unknown'] ?? 0}',
+        ]);
+      case 'delivery_stats':
+        final main = ((d['main_block'] as Map?) ?? const {}).cast<String, dynamic>();
+        final verify = ((d['verify_block'] as Map?) ?? const {}).cast<String, dynamic>();
+        return A.f('chat_stats_line', [
+          '${main['sent'] ?? 0}',
+          '${main['remaining'] ?? 0}',
+          '${verify['sent'] ?? 0}',
+          '${verify['awaiting'] ?? 0}',
+        ]);
+      case 'engine_status':
+        final engine = (d['engine'] ?? '').toString();
+        final llm = ((d['llm'] as Map?) ?? const {}).cast<String, dynamic>();
+        final files = (llm['files'] as List?) ?? const [];
+        final modelName = files.isEmpty
+            ? A.t('chat_no_model')
+            : (((files.first as Map)['file'] ?? '').toString());
+        return A.f('chat_engine_line', [
+          engine.isEmpty ? 'nlu_core' : engine,
+          modelName.isEmpty ? A.t('chat_no_model') : modelName,
+          (llm['active'] == true ? A.t('chat_loaded') : A.t('chat_not_loaded')),
+        ]);
+      default:
+        return d.toString();
     }
   }
 
-  Widget _header() {
-    final online = app.connState == 'ok';
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 52, 10, 10),
-      decoration: BoxDecoration(
-        color: DS.bg,
-        border: Border(bottom: BorderSide(color: DS.line, width: 0.7)),
-      ),
-      child: Row(children: [
-        ArtPortrait(mood: _mood, size: 52),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(A.t('art'), style: DS.h2),
-              const SizedBox(height: 2),
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 220),
-                child: Text(
-                  _moodLabel,
-                  key: ValueKey('mood-${_mood.name}'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: DS.caption,
-                ),
-              ),
-            ],
-          ),
-        ),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            ArtPill(
-              online ? A.t('state_online') : A.t('state_offline_ok'),
-              icon: online ? Icons.wifi_rounded : Icons.wifi_off_rounded,
-              color: online ? DS.ok : DS.fg2,
-            ),
-            const SizedBox(height: 6),
-            // One bubble menu for the whole chat header (stage E3): anchored to
-            // the touch, de-duplicated, closes on outside tap and on Back.
-            Builder(builder: (btnCtx) => GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTapDown: (d) => _openChatMenu(btnCtx, d.globalPosition),
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: Icon(Icons.more_horiz_rounded, color: DS.fg2, size: 20),
-              ),
-            )),
-          ],
-        ),
-      ]),
-    );
-  }
-
-  Widget _list() {
-    return ListView.builder(
-      controller: _scroll,
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-      itemCount: _msgs.length,
-      itemBuilder: (context, i) {
-        final m = _msgs[i];
-        // Only the newest message animates: history never re-animates on scroll.
-        return ArtEnter(animate: i == _msgs.length - 1, child: _bubble(m));
-      },
-    );
-  }
-
-  Widget _bubble(ArtMessage m) {
-    final rtl = L10n.rtl;
-    final align = m.fromArt
-        ? (rtl ? Alignment.centerRight : Alignment.centerLeft)
-        : (rtl ? Alignment.centerLeft : Alignment.centerRight);
-    final maxW = MediaQuery.of(context).size.width * 0.82;
-    return Align(
-      alignment: align,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 5),
-        child: Column(
-          crossAxisAlignment: m.fromArt ? CrossAxisAlignment.start : CrossAxisAlignment.end,
-          children: [
-            if (m.fromArt)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 5, left: 2),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  const ArtAvatar(size: 20, ring: false),
-                  const SizedBox(width: 6),
-                  Text(A.t('art'), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: DS.fg2)),
-                ]),
-              ),
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: maxW),
-              child: Container(
-                padding: EdgeInsets.symmetric(horizontal: 14, vertical: m.pending ? 12 : 11),
-                decoration: BoxDecoration(
-                  color: m.fromArt
-                      ? (DS.light ? Colors.white : const Color(0xFF101014))
-                      : DS.fg,
-                  borderRadius: BorderRadius.only(
-                    topLeft: const Radius.circular(18),
-                    topRight: const Radius.circular(18),
-                    bottomLeft: Radius.circular(m.fromArt ? 5 : 18),
-                    bottomRight: Radius.circular(m.fromArt ? 18 : 5),
-                  ),
-                  border: Border.all(color: DS.line, width: 0.8),
-                  boxShadow: DS.softShadow,
-                ),
-                child: m.pending
-                    ? Row(mainAxisSize: MainAxisSize.min, children: [
-                        const TypingDots(),
-                        const SizedBox(width: 8),
-                        Flexible(child: Text(A.t('thinking'), style: DS.caption)),
-                      ])
-                    : Text(
-                        m.text.isEmpty ? '—' : m.text,
-                        style: TextStyle(
-                          fontSize: 14,
-                          height: 1.45,
-                          color: m.fromArt
-                              ? (m.failed ? DS.err : DS.fg)
-                              : (DS.light ? Colors.white : Colors.black),
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-              ),
-            ),
-            if (m.fromArt && m.steps.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Wrap(
-                  spacing: 5,
-                  runSpacing: 5,
-                  children: [
-                    for (var i = 0; i < m.steps.length; i++)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: DS.ok.withValues(alpha: 0.10),
-                          borderRadius: BorderRadius.circular(9),
-                          border: Border.all(color: DS.ok.withValues(alpha: 0.30), width: 0.6),
-                        ),
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          Icon(Icons.check_rounded, size: 10, color: DS.ok),
-                          const SizedBox(width: 4),
-                          ConstrainedBox(
-                            constraints: BoxConstraints(maxWidth: maxW * 0.8),
-                            child: Text(m.steps[i],
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 10, color: DS.ok, fontWeight: FontWeight.w600)),
-                          ),
-                        ]),
-                      ),
-                  ],
-                ),
-              ),
-            if (m.fromArt && m.reports.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: GestureDetector(
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    showArtSheet<void>(
-                      context: context,
-                      builder: (_) => _ReportsSheet(reports: m.reports),
-                    );
-                  },
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(Icons.hub_outlined, size: 13, color: DS.fg3),
-                    const SizedBox(width: 5),
-                    Text('${A.t('reports')} (${m.reports.length}) · ${A.t('details')}',
-                        style: TextStyle(fontSize: 11, color: DS.fg3, fontWeight: FontWeight.w600)),
-                  ]),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// In-chat account list: real accounts, real connection state, tap to scope.
-  Widget _accountStrip() {
-    final accounts = app.accounts;
-    if (accounts.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
-        child: Row(children: [
-          Icon(Icons.info_outline_rounded, size: 13, color: DS.fg3),
-          const SizedBox(width: 6),
-          Expanded(child: Text(A.t('no_accounts_yet'), style: TextStyle(fontSize: 11, color: DS.fg3))),
-        ]),
-      );
+  Future<void> _confirm(_Msg m) async {
+    try {
+      final r = await Bridge.map('ai_confirm', {'token': m.token});
+      if (!mounted) return;
+      setState(() {
+        _msgs.add(_Msg(role: 'art', text: (r['reply'] ?? A.t('chat_done')).toString()));
+      });
+      await _persist('art', (r['reply'] ?? A.t('chat_done')).toString());
+      _scrollBottom();
+    } on BridgeError catch (e) {
+      if (!mounted) return;
+      setState(() => _msgs.add(_Msg(role: 'art', text: e.message)));
     }
-    return SizedBox(
-      height: 40,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(14, 7, 14, 5),
-        itemCount: accounts.length + 1,
-        separatorBuilder: (_, __) => const SizedBox(width: 6),
-        itemBuilder: (_, i) {
-          if (i == 0) {
-            final on = _selectedAccount.isEmpty;
-            return _accountChip(A.t('all_accounts'), on, () => setState(() => _selectedAccount = ''), null);
-          }
-          final a = accounts[i - 1];
-          final name = (a['account'] ?? '').toString();
-          final label = ((a['name'] ?? '').toString().isEmpty ? name : a['name'].toString());
-          final connected = a['connected'] == true;
-          final on = name == _selectedAccount;
-          return _accountChip(label, on, () => setState(() => _selectedAccount = on ? '' : name),
-              connected ? DS.ok : DS.warn);
+  }
+
+  Future<void> _copy(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) showMsg(context, A.t('chat_copied'));
+  }
+
+  Future<void> _clearChat() async {
+    if (_sid.isEmpty) return;
+    try {
+      await Bridge.map('chat_clear', {'session_id': _sid});
+    } catch (_) {}
+    if (!mounted) return;
+    setState(_msgs.clear);
+  }
+
+  // --------------------------------------------------------------- + menu
+  Future<void> _openPlus(Offset at) async {
+    await showArtBubble<void>(
+      context: context,
+      tag: 'chat_plus',
+      anchor: at,
+      builder: (ctx) => _PlusMenu(
+        onAsk: (s) {
+          Navigator.of(ctx).pop();
+          _send(s);
+        },
+        onDirect: (label, method, args) {
+          Navigator.of(ctx).pop();
+          _runDirect(label, method, args);
+        },
+        onMemory: () {
+          Navigator.of(ctx).pop();
+          Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ArtMemoryPage()));
+        },
+        onFile: () {
+          Navigator.of(ctx).pop();
+          _pickFile();
         },
       ),
     );
   }
 
-  Widget _accountChip(String label, bool on, VoidCallback onTap, Color? dot) {
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        onTap();
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: on ? DS.fg : Colors.transparent,
-          borderRadius: BorderRadius.circular(15),
-          border: Border.all(color: on ? DS.fg : DS.line),
-        ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (dot != null) ...[
-            Container(width: 6, height: 6, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
-            const SizedBox(width: 5),
-          ],
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w700,
-              color: on ? (DS.light ? Colors.white : Colors.black) : DS.fg2,
-            ),
+  Future<void> _pickFile() async {
+    try {
+      final picked = await Bridge.map('file_pick', {'kind': 'auto'});
+      final path = (picked['path'] ?? '').toString();
+      if (path.isEmpty) return;
+      final imported = await Bridge.map('file_import', {'path': path});
+      final chars = (imported['chars'] ?? 0);
+      final preview = (imported['preview'] ?? '').toString();
+      if (!mounted) return;
+      setState(() {
+        _msgs.add(_Msg(role: 'user', text: A.f('chat_file_chosen', [(picked['name'] ?? path).toString()])));
+        _msgs.add(_Msg(
+          role: 'art',
+          text: '${A.f('chat_file_loaded', ['$chars'])}\n\n$preview',
+        ));
+      });
+      await _persist('art', A.f('chat_file_loaded', ['$chars']));
+      _scrollBottom();
+    } on BridgeError catch (e) {
+      if (!mounted) return;
+      setState(() => _msgs.add(_Msg(role: 'art', text: e.message)));
+    }
+  }
+
+  Future<void> _openHistory() async {
+    Map<String, dynamic> data = const {};
+    try {
+      data = await Bridge.map('chat_sessions');
+    } catch (_) {}
+    if (!mounted) return;
+    await showArtBubble<void>(
+      context: context,
+      tag: 'chat_history',
+      builder: (ctx) => GlassCard(
+        padding: const EdgeInsets.all(16),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(A.t('chat_history'), style: DS.h2),
+              const SizedBox(height: 10),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final s in (((data['sessions'] as List?) ?? const [])))
+                      Builder(builder: (_) {
+                        final m = (s as Map).cast<String, dynamic>();
+                        final id = (m['id'] ?? '').toString();
+                        final title = (m['title'] ?? '').toString();
+                        return ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.chat_bubble_outline_rounded,
+                              size: 18, color: id == _sid ? DS.ok : DS.fg3),
+                          title: Text(
+                            title.isEmpty ? A.t('chat_untitled') : title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: DS.fg, fontSize: 13.5),
+                          ),
+                          subtitle: Text('${m['messages'] ?? 0} ${A.t('chat_messages_unit')}', style: DS.caption),
+                          onTap: () async {
+                            Navigator.of(ctx).pop();
+                            setState(() => _sid = id);
+                            await _loadMessages();
+                          },
+                          onLongPress: () async {
+                            try {
+                              await Bridge.map('chat_delete', {'session_id': id});
+                            } catch (_) {}
+                            if (ctx.mounted) Navigator.of(ctx).pop();
+                            if (id == _sid) await _newSession();
+                            if (mounted) setState(() {});
+                          },
+                        );
+                      }),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ]),
+        ),
       ),
     );
   }
 
-  /// Composer: input + send. Account scoping lives in the pinned strip above.
-  Widget _composer() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (_sugg.isNotEmpty && !_busy)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: SizedBox(
-                height: 34,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: _sugg.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (_, i) {
-                    final sug = _sugg[i];
-                    return GestureDetector(
-                      onTap: () => _send(sug['text'] as String? ?? ''),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                        decoration: BoxDecoration(
-                          color: DS.charcoal,
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: DS.line, width: 0.8),
-                        ),
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          Icon(Icons.auto_awesome_rounded, size: 13, color: DS.accent),
-                          const SizedBox(width: 6),
-                          Text(sug['text'] as String? ?? '',
-                              style: TextStyle(color: DS.fg, fontSize: 12.5,
-                                  fontWeight: FontWeight.w600)),
-                        ]),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ),
-          Row(children: [
+  // ------------------------------------------------------------------- UI
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: DS.bg,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _header(),
             Expanded(
-              child: Container(
-                decoration: BoxDecoration(
-                  color: DS.light ? Colors.white : const Color(0xFF121216),
-                  borderRadius: BorderRadius.circular(22),
-                  border: Border.all(color: DS.line, width: 0.9),
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: TextField(
-                  controller: _in,
-                  focusNode: _focus,
-                  minLines: 1,
-                  maxLines: 4,
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: (_) => _send(),
-                  style: TextStyle(color: DS.fg, fontSize: 14.5),
-                  decoration: InputDecoration(
-                    border: InputBorder.none,
-                    hintText: A.t('ask_art'),
-                    hintStyle: TextStyle(color: DS.fg3, fontSize: 14),
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 13),
-                  ),
-                ),
-              ),
+              child: !_booted
+                  ? const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)))
+                  : _msgs.isEmpty
+                      ? _empty()
+                      : ListView.builder(
+                          controller: _scroll,
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                          itemCount: _msgs.length + (_sending ? 1 : 0),
+                          itemBuilder: (context, i) {
+                            if (i >= _msgs.length) return _thinking();
+                            return _bubble(i);
+                          },
+                        ),
             ),
-            const SizedBox(width: 8),
-            GestureDetector(
-              onTap: _busy ? null : () => _send(),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  color: _busy ? DS.charcoal : DS.fg,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  _busy ? Icons.hourglass_top_rounded : Icons.arrow_upward_rounded,
-                  size: 20,
-                  color: _busy ? DS.fg3 : (DS.light ? Colors.white : Colors.black),
-                ),
+            if (_sending && _status.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                child: Row(children: [
+                  const TypingDots(),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(_status, style: DS.caption, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                ]),
               ),
-            ),
+            _composer(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _header() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 10, 6),
+      child: Row(children: [
+        const ArtPortrait(mood: ArtMood.idle, size: 30),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(A.t('chat_title'), style: DS.h2),
+            Text(app.active.isEmpty ? A.t('chat_no_account') : app.active, style: DS.caption),
           ]),
-          if (_busy)
-            Padding(
-              padding: const EdgeInsets.only(top: 6, left: 4),
+        ),
+        IconButton(
+          tooltip: A.t('chat_history'),
+          icon: Icon(Icons.history_rounded, color: DS.fg2, size: 21),
+          onPressed: _openHistory,
+        ),
+        IconButton(
+          tooltip: A.t('chat_new'),
+          icon: Icon(Icons.add_comment_outlined, color: DS.fg2, size: 20),
+          onPressed: () async {
+            await _newSession();
+            if (mounted) setState(_msgs.clear);
+          },
+        ),
+        IconButton(
+          tooltip: A.t('chat_clear'),
+          icon: Icon(Icons.delete_sweep_outlined, color: DS.fg2, size: 21),
+          onPressed: _clearChat,
+        ),
+      ]),
+    );
+  }
+
+  Widget _empty() {
+    final starters = <String>[
+      'good_morning',
+      'what_can_you_do',
+      'check_main_text',
+      'check_verify_text',
+      'refresh_stats',
+      'list_accounts',
+    ];
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 30, 20, 20),
+      children: [
+        Center(child: Text(A.t('chat_empty_title'), style: DS.h1)),
+        const SizedBox(height: 6),
+        Center(child: Text(A.t('chat_empty_sub'), style: DS.caption, textAlign: TextAlign.center)),
+        const SizedBox(height: 22),
+        for (final key in starters)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: GlassCard(
+              radius: 16,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              onTap: () => _send(A.t('cmd_$key')),
               child: Row(children: [
-                SizedBox(
-                  width: 11,
-                  height: 11,
-                  child: CircularProgressIndicator(strokeWidth: 1.6, color: DS.fg3),
-                ),
-                const SizedBox(width: 7),
-                Text(A.t('working'), style: DS.caption),
-                const Spacer(),
-                GestureDetector(
-                  onTap: _stopAnswer,
-                  child: Text(A.t('cancel'), style: TextStyle(fontSize: 12, color: DS.err, fontWeight: FontWeight.w700)),
-                ),
+                Expanded(child: Text(A.t('cmd_$key'), style: TextStyle(color: DS.fg, fontSize: 13.5))),
+                Icon(Icons.north_east_rounded, size: 15, color: DS.fg3),
               ]),
             ),
+          ),
+      ],
+    );
+  }
+
+  Widget _thinking() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 8),
+      child: Row(children: [
+        const ArtPortrait(mood: ArtMood.thinking, size: 22),
+        const SizedBox(width: 8),
+        GlassCard(
+          radius: 16,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const TypingDots(),
+            const SizedBox(width: 8),
+            Text(A.t('chat_thinking'), style: DS.caption),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _bubble(int i) {
+    final m = _msgs[i];
+    final mine = m.role == 'user';
+    final full = m.text;
+    final shown = (i == _typingIndex) ? full.substring(0, math.min(_typingPos, full.length)) : full;
+    final body = _RichBody(text: shown);
+    return Padding(
+      padding: EdgeInsets.only(top: 6, bottom: 6, left: mine ? 46 : 0, right: mine ? 0 : 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: mine ? MainAxisAlignment.end : MainAxisAlignment.start,
+        children: [
+          if (!mine) ...[const ArtPortrait(mood: ArtMood.thinking, size: 22), const SizedBox(width: 8)],
+          Flexible(
+            child: GestureDetector(
+              onLongPress: () => _copy(full),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
+                decoration: BoxDecoration(
+                  color: mine ? DS.accent.withValues(alpha: DS.light ? 0.08 : 0.14) : DS.charcoal,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: DS.line, width: 0.7),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    body,
+                    if (!mine && m.steps.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      for (final s in m.steps)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Row(children: [
+                            Icon(Icons.check_circle_outline_rounded, size: 12, color: DS.fg3),
+                            const SizedBox(width: 6),
+                            Expanded(child: Text(s, style: DS.caption)),
+                          ]),
+                        ),
+                    ],
+                    if (m.needsConfirm && m.token.isNotEmpty && i == _msgs.length - 1) ...[
+                      const SizedBox(height: 10),
+                      ArtButton(label: A.t('confirm'), icon: Icons.check_rounded, onTap: () => _confirm(m)),
+                    ],
+                    if (!mine && i != _typingIndex) ...[
+                      const SizedBox(height: 6),
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: GestureDetector(
+                          onTap: () => _copy(full),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(Icons.copy_rounded, size: 13, color: DS.fg3),
+                            const SizedBox(width: 4),
+                            Text(A.t('chat_copy'), style: TextStyle(fontSize: 10.5, color: DS.fg3)),
+                          ]),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _composer() {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(12, 6, 12, 12 + MediaQuery.of(context).padding.bottom * 0.0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          _round(
+            icon: Icons.add_rounded,
+            onTap: () {
+              final box = context.findRenderObject() as RenderBox?;
+              final at = box == null ? null : box.localToGlobal(Offset.zero);
+              _openPlus(at ?? Offset.zero);
+            },
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 46, maxHeight: 132),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              decoration: BoxDecoration(
+                color: DS.charcoal,
+                borderRadius: BorderRadius.circular(23),
+                border: Border.all(color: DS.line, width: 0.8),
+              ),
+              child: TextField(
+                controller: _input,
+                focusNode: _focus,
+                minLines: 1,
+                maxLines: 5,
+                textInputAction: TextInputAction.send,
+                style: TextStyle(color: DS.fg, fontSize: 14.5),
+                decoration: InputDecoration(
+                  border: InputBorder.none,
+                  hintText: A.t('chat_hint'),
+                  hintStyle: DS.caption,
+                ),
+                onSubmitted: _send,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          _round(
+            icon: _sending ? Icons.hourglass_top_rounded : Icons.arrow_upward_rounded,
+            filled: true,
+            onTap: _sending ? null : () => _send(_input.text),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _round({required IconData icon, VoidCallback? onTap, bool filled = false}) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        width: 46,
+        height: 46,
+        decoration: BoxDecoration(
+          color: filled ? DS.accent : DS.charcoal,
+          shape: BoxShape.circle,
+          border: Border.all(color: DS.line, width: 0.8),
+        ),
+        child: Icon(icon, size: 20, color: filled ? (DS.light ? Colors.white : Colors.black) : DS.fg),
       ),
     );
   }
 }
 
-/// Bottom sheet listing the raw reports of the specialist agents.
-class _ReportsSheet extends StatelessWidget {
-  final List<ArtReport> reports;
-  const _ReportsSheet({required this.reports});
+/// Minimal block renderer: paragraphs, bullets, headings and code fences.
+/// Text stays selectable so the user can highlight any part of an answer.
+class _RichBody extends StatelessWidget {
+  final String text;
+  const _RichBody({required this.text});
 
   @override
   Widget build(BuildContext context) {
-    return GlassCard(
-      radius: DS.rLg,
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(children: [
-              Expanded(child: Text(A.t('reports'), style: DS.h2)),
-              IconButton(
-                icon: Icon(Icons.close_rounded, size: 18, color: DS.fg2),
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-            ]),
-            Flexible(
-              child: ListView.separated(
-                shrinkWrap: true,
-                itemCount: reports.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 10),
-                itemBuilder: (_, i) {
-                  final r = reports[i];
-                  return Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: DS.fg.withValues(alpha: DS.light ? 0.04 : 0.05),
-                      borderRadius: BorderRadius.circular(DS.rMd),
-                      border: Border.all(color: DS.line, width: 0.7),
-                    ),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Row(children: [
-                        ArtPill(r.agentLabel),
-                        const Spacer(),
-                        Text('${(r.confidence * 100).round()}% ${A.t('confidence')}',
-                            style: TextStyle(fontSize: 10.5, color: DS.fg3, fontWeight: FontWeight.w700)),
-                      ]),
-                      const SizedBox(height: 8),
-                      Text(r.task, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: DS.fg)),
-                      const SizedBox(height: 4),
-                      Text(_pretty(r.result), style: DS.caption),
-                      const SizedBox(height: 6),
-                      Text('request_id: ${r.requestId}', style: TextStyle(fontSize: 10, color: DS.fg3)),
-                      if (r.warnings.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Text('${A.t('warnings')}: ${r.warnings.join(' · ')}',
-                              style: TextStyle(fontSize: 11, color: DS.warn)),
-                        ),
-                      if (r.requiresConfirmation)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: ArtPill(A.t('requires_confirm'), color: DS.warn, icon: Icons.lock_clock),
-                        ),
-                    ]),
-                  );
-                },
+    final lines = text.split('\n');
+    final out = <Widget>[];
+    var code = false;
+    final buffer = <String>[];
+
+    void flushCode() {
+      if (buffer.isEmpty) return;
+      out.add(Container(
+        width: double.infinity,
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: DS.bg,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: DS.line, width: 0.6),
+        ),
+        child: SelectableText(
+          buffer.join('\n'),
+          style: TextStyle(fontFamily: 'monospace', fontSize: 12, height: 1.4, color: DS.fg),
+        ),
+      ));
+      buffer.clear();
+    }
+
+    for (final raw in lines) {
+      final line = raw.trimRight();
+      if (line.trimLeft().startsWith('```')) {
+        if (code) {
+          flushCode();
+          code = false;
+        } else {
+          code = true;
+        }
+        continue;
+      }
+      if (code) {
+        buffer.add(raw);
+        continue;
+      }
+      if (line.trim().isEmpty) {
+        out.add(const SizedBox(height: 8));
+        continue;
+      }
+      final t = line.trim();
+      if (t.startsWith('# ')) {
+        out.add(Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 4),
+          child: SelectableText(t.substring(2),
+              style: TextStyle(color: DS.fg, fontSize: 16, fontWeight: FontWeight.w800)),
+        ));
+        continue;
+      }
+      if (t.startsWith('- ') || t.startsWith('• ') || t.startsWith('* ')) {
+        out.add(Padding(
+          padding: const EdgeInsets.only(top: 2, bottom: 2),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('• ', style: TextStyle(color: DS.fg2, fontSize: 14, height: 1.45)),
+            Expanded(
+              child: SelectableText(t.substring(2),
+                  style: TextStyle(color: DS.fg, fontSize: 14, height: 1.45)),
+            ),
+          ]),
+        ));
+        continue;
+      }
+      out.add(SelectableText(line, style: TextStyle(color: DS.fg, fontSize: 14.2, height: 1.5)));
+    }
+    if (code) flushCode();
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: out);
+  }
+}
+
+class _Cmd {
+  final IconData icon;
+  final String label;
+  final String ask; // micro-command sent to the real AI
+  final String method; // or a direct bridge method
+  final Map<String, dynamic> args;
+  const _Cmd(this.icon, this.label, {this.ask = '', this.method = '', this.args = const {}});
+}
+
+/// The `+` bubble: every entry performs a real call. Items marked `ask` run a
+/// sentence through the local engine, which resolves it to a registered tool;
+/// items marked `method` call the bridge directly and print what came back.
+class _PlusMenu extends StatelessWidget {
+  final void Function(String) onAsk;
+  final void Function(String, String, Map<String, dynamic>) onDirect;
+  final VoidCallback onMemory;
+  final VoidCallback onFile;
+  const _PlusMenu({
+    required this.onAsk,
+    required this.onDirect,
+    required this.onMemory,
+    required this.onFile,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final accounts = <_Cmd>[
+      _Cmd(Icons.person_add_alt_1_rounded, A.t('cmd_add_account'), ask: A.t('cmd_add_account')),
+      _Cmd(Icons.list_alt_rounded, A.t('cmd_list_accounts'), method: 'list_accounts'),
+      _Cmd(Icons.check_circle_outline_rounded, A.t('cmd_active_account'), ask: A.t('cmd_active_account')),
+      _Cmd(Icons.badge_outlined, A.t('cmd_account_profile'), ask: A.t('cmd_account_profile')),
+      _Cmd(Icons.drive_file_rename_outline_rounded, A.t('cmd_rename'), ask: A.t('cmd_rename')),
+      _Cmd(Icons.description_outlined, A.t('cmd_bio'), ask: A.t('cmd_bio')),
+    ];
+    final delivery = <_Cmd>[
+      _Cmd(Icons.campaign_rounded, A.t('cmd_check_main'), ask: A.t('cmd_check_main')),
+      _Cmd(Icons.fact_check_outlined, A.t('cmd_check_verify'), ask: A.t('cmd_check_verify')),
+      _Cmd(Icons.timelapse_rounded, A.t('cmd_remaining'), method: 'delivery_stats', args: const {}),
+      _Cmd(Icons.auto_awesome_rounded, A.t('cmd_refresh_stats'), method: 'delivery_refresh', args: const {}),
+      _Cmd(Icons.play_circle_outline_rounded, A.t('cmd_prepare_send'), ask: A.t('cmd_prepare_send')),
+      _Cmd(Icons.report_gmailerrorred_rounded, A.t('cmd_report'), ask: A.t('cmd_report')),
+    ];
+    final ai = <_Cmd>[
+      _Cmd(Icons.memory_rounded, A.t('cmd_engine'), method: 'engine_status'),
+    ];
+
+    Widget group(String title, List<_Cmd> items) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
+            child: Text(title.toUpperCase(), style: DS.micro),
+          ),
+          for (final c in items)
+            InkWell(
+              onTap: () {
+                if (c.method.isNotEmpty) {
+                  onDirect(c.label, c.method, c.args);
+                } else {
+                  onAsk(c.ask);
+                }
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
+                child: Row(children: [
+                  Icon(c.icon, size: 17, color: DS.fg2),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(c.label,
+                        style: TextStyle(color: DS.fg, fontSize: 13.2), maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
+                  ),
+                ]),
               ),
             ),
-          ],
+        ],
+      );
+    }
+
+    return GlassCard(
+      padding: const EdgeInsets.all(14),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 470),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              group(A.t('menu_accounts'), accounts),
+              group(A.t('menu_delivery'), delivery),
+              group(A.t('menu_ai'), ai),
+              const ArtDivider(),
+              InkWell(
+                onTap: onFile,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+                  child: Row(children: [
+                    Icon(Icons.attach_file_rounded, size: 17, color: DS.fg2),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(A.t('cmd_pick_file'), style: TextStyle(color: DS.fg, fontSize: 13.2))),
+                  ]),
+                ),
+              ),
+              InkWell(
+                onTap: onMemory,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+                  child: Row(children: [
+                    Icon(Icons.psychology_alt_outlined, size: 17, color: DS.fg2),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(A.t('cmd_memory'), style: TextStyle(color: DS.fg, fontSize: 13.2))),
+                  ]),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
-  }
-
-  static String _pretty(dynamic v) {
-    if (v == null) return 'UNKNOWN';
-    if (v is Map) {
-      final parts = <String>[];
-      v.forEach((k, val) {
-        final s = val is Map || val is List ? (val is List ? '${val.length} items' : '{…}') : '$val';
-        parts.add('$k: $s');
-      });
-      return parts.take(8).join(' · ');
-    }
-    if (v is List) return '${v.length} items';
-    return v.toString();
   }
 }
 

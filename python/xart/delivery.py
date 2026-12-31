@@ -108,6 +108,26 @@ def init(db):
         CREATE INDEX IF NOT EXISTS idx_del_queue
             ON contact_deliveries(campaign_id, kind, state, reach);
 
+        CREATE TABLE IF NOT EXISTS chat_sessions (
+            id TEXT PRIMARY KEY,
+            title TEXT DEFAULT '',
+            account TEXT DEFAULT '',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS chat_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL,
+            role TEXT NOT NULL,              -- user | art
+            body TEXT NOT NULL,
+            meta_json TEXT DEFAULT '',
+            created_at INTEGER NOT NULL,
+            FOREIGN KEY (session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_chat_msgs
+            ON chat_messages(session_id, id);
+
         CREATE TABLE IF NOT EXISTS campaign_refreshes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             campaign_id INTEGER NOT NULL,
@@ -636,3 +656,80 @@ def create_campaign(db, account, name, main_body, verify_body="", kind="main"):
     if verify_body:
         ensure_text(db, camp["id"], "verify", verify_body)
     return camp
+
+
+# ------------------------------------------------------------ chat persistence
+def chat_new_session(db, title="", account="", sid=None):
+    """A conversation lives in the database, so closing the app is not a delete."""
+    import uuid
+
+    now = _now()
+    sid = sid or uuid.uuid4().hex
+    db.conn.execute(
+        "INSERT INTO chat_sessions (id, title, account, created_at, updated_at) VALUES (?,?,?,?,?)",
+        (sid, title[:120], account, now, now),
+    )
+    db.conn.commit()
+    return {"id": sid, "title": title[:120], "account": account, "created_at": now, "updated_at": now}
+
+
+def chat_sessions(db, limit=30):
+    rows = db.conn.execute(
+        "SELECT s.id, s.title, s.account, s.created_at, s.updated_at,"
+        " (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id=s.id) AS messages"
+        " FROM chat_sessions s ORDER BY s.updated_at DESC, s.rowid DESC LIMIT ?", (int(limit),)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def chat_append(db, session_id, role, body, meta=None):
+    if role not in ("user", "art"):
+        raise ValueError("invalid_role")
+    if not (session_id or "").strip():
+        raise ValueError("no_session")
+    now = _now()
+    exists = db.conn.execute("SELECT id FROM chat_sessions WHERE id=?", (session_id,)).fetchone()
+    if not exists:
+        raise ValueError("unknown_session")
+    cur = db.conn.execute(
+        "INSERT INTO chat_messages (session_id, role, body, meta_json, created_at) VALUES (?,?,?,?,?)",
+        (session_id, role, body, json.dumps(meta or {}, ensure_ascii=False), now),
+    )
+    db.conn.execute("UPDATE chat_sessions SET updated_at=? WHERE id=?", (now, session_id))
+    # The first user line becomes the title, so the history list is readable.
+    if role == "user":
+        db.conn.execute(
+            "UPDATE chat_sessions SET title=? WHERE id=? AND (title IS NULL OR title='')",
+            ((body or "").strip()[:60], session_id),
+        )
+    db.conn.commit()
+    return {"id": cur.lastrowid, "created_at": now}
+
+
+def chat_messages(db, session_id, limit=500):
+    rows = db.conn.execute(
+        "SELECT id, role, body, meta_json, created_at FROM chat_messages"
+        " WHERE session_id=? ORDER BY id LIMIT ?", (session_id, int(limit))).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["meta"] = json.loads(d.pop("meta_json") or "{}")
+        except Exception:
+            d["meta"] = {}
+            d.pop("meta_json", None)
+        out.append(d)
+    return out
+
+
+def chat_clear(db, session_id):
+    cur = db.conn.execute("DELETE FROM chat_messages WHERE session_id=?", (session_id,))
+    db.conn.execute("UPDATE chat_sessions SET updated_at=? WHERE id=?", (_now(), session_id))
+    db.conn.commit()
+    return {"deleted": cur.rowcount}
+
+
+def chat_delete(db, session_id):
+    db.conn.execute("DELETE FROM chat_messages WHERE session_id=?", (session_id,))
+    cur = db.conn.execute("DELETE FROM chat_sessions WHERE id=?", (session_id,))
+    db.conn.commit()
+    return {"deleted": cur.rowcount}
