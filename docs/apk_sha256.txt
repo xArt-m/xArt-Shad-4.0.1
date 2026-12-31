@@ -1,6 +1,11 @@
 file: app-release.apk
-sha256: 57bfc3903426adbc98f9636aa4b81f3b4822221d496b32baa38e597258401e0a
-bytes: 99294279
+sha256: 2fa25e702329647e04b6aa3f8ca637781294edc55b824bed7467fd2c58ed554b
+bytes: 99409223
 version: 5.0.2+502
-run_id: 52864378507
-commit: dcffc677fe9bf3df2eba8ebac32358174cf56078
+run_id: 52925495137
+commit: 9d6d17f
+source: GitHub asset digest (api /releases/tags/v5.0.2), verified after upload
+model: qwen2.5-0.5b-instruct-q4_k_m.gguf
+model_sha256: 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db
+model_bytes: 491400032
+note: the APK contains no GGUF; the model is a separate, hash-verified asset
