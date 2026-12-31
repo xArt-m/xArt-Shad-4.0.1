@@ -46,7 +46,7 @@ Head: the commit that carries this file.
 
 ```
 python3 -m unittest discover -s tests -p "test_*.py"
-Ran 736 tests in 48.6s
+Ran 746 tests in 51.9s
 OK
 ```
 
@@ -59,11 +59,12 @@ New suites in this round:
 * `tests/test_check_bridge.py` — 7
 * `tests/test_gguf_local.py` — 17
 * `tests/test_backup_guard.py` — 13
-* `tests/test_text_management.py` — 29 (the seven mandatory text proofs + detection rules)
+* `tests/test_text_management.py` — 39 (the seven mandatory text proofs, detection rules, first-text campaign, and the honest "why is remaining zero" diagnostics)
 * `tests/test_bridge_calls.py` — 2 (every Dart bridge call resolves to a Python handler)
 
 CI (GitHub Actions, `dart-check.yml` → jobs `analyze` + `python-tests`):
 
+* run `52962022645` on `51f7988` — **success** (`analyze` + `python-tests`)
 * run `52957483278` on `49c4e7d` — **success** (`analyze` + `python-tests`, includes `flutter analyze` and the widget tests)
 * earlier: `52944994976` on `3acf967` — success
 
@@ -173,3 +174,27 @@ claimed as verified. The APK pinned in `docs/apk_sha256.txt` was built from
 `189c57d` by run `52957686737` (`sha256 daf6d7e0…d030ee`, 99,999,471 B), so the
 screen is inside the installable build even though its on-device look was not
 seen here.
+
+---
+
+## 7. First-run usability fixes (after the user reported “0 باقی‌مانده”)
+
+What was wrong, and what is now real:
+
+* There was **no way to type the first text**: a campaign cannot exist without a
+  main body, and the old order was “create campaign → edit texts”, so the creation
+  silently used the sample text stored in the global settings store.
+  Now `text_save` with no `campaign_id` creates the campaign from the main text
+  the user wrote (`TestNoCampaignYet`), and the sending screen's «ساخت کمپین»
+  opens the text screen instead of using the sample text.
+* “Remaining” came from `pending+failed` **without the queue's own filters**, so it
+  could show a number the preview refused to run (or 0 while contacts existed but
+  were never materialised). `remaining` is now `len(queue(...))` — one source of
+  truth for the number, the preview and the button (`TestWhyZero`).
+* An empty queue now states its reason from the rows: no text, no contacts,
+  contacts not yet synced, all already reached, carried from an older version,
+  unreachable/restricted only, or verify before any main send
+  (`delivery.diagnose`, shown as «چرا باقی‌مانده صفر است؟»).
+* Contacts added after the campaign had no delivery rows. `m_delivery_sync` plus
+  the «سینک مخاطبان» button materialises them and reports how many people were
+  added (`test_contacts_added_later_are_named_and_sync_fixes_them`).
