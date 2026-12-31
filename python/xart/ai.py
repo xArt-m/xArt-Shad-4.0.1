@@ -98,6 +98,8 @@ _INTENTS = [
                       "prepare sending", "prepare send", "تحضير الإرسال"]),
     ("campaign_report", ["گزارش کمپین", "گزارش کامل", "campaign report", "تقرير الحملة"]),
     ("engine_status", ["وضعیت موتور", "وضعیت هوش", "engine status", "حالة المحرك"]),
+    ("account_check", ["بررسی کامل حساب", "بررسی کامل", "چک کامل حساب", "بررسی ۱۵ گامی", "بررسی پانزده گام",
+                       "full account check", "check the account fully", "فحص كامل الحساب"]),
     ("active_account", ["اکانت فعال", "حساب فعال", "اکانت فعلی", "active account", "الحساب النشط"]),
     ("campaign_stats", ["آمار", "امار", "گزارش", "stats", "report", "statistics", "إحصائ", "احصائ", "تقرير"]),
     ("prepare_verify", ["متن تأیید رو آماده", "متن تأیید آماده", "نص التأكيد", "آماده کن", "اماده کن", "prepare", "جهز", "جهّز", "حضّر", "حضر"]),
@@ -415,7 +417,7 @@ def _report(request_id, agent, task, result, confidence, warnings=None,
 
 
 _DELIVERY_INTENTS = {"refresh_stats", "delivery_remaining", "delivery_main_check",
-                     "prepare_send", "campaign_report"}
+                     "prepare_send", "campaign_report", "account_check"}
 
 
 class CampaignAgent:
@@ -544,7 +546,9 @@ class Art:
         account the answer says exactly that instead of inventing numbers.
         """
         fa = lang != "en"
-        if intent == "refresh_stats":
+        if intent == "account_check":
+            tool, args = "account_check", {"account": acc}
+        elif intent == "refresh_stats":
             tool, args = "refresh_campaign_stats", {"account": acc}
         elif intent == "delivery_remaining":
             tool, args = "get_delivery_queue", {"account": acc, "kind": "main", "limit": 20}
@@ -578,6 +582,24 @@ class Art:
                     main.get("sent", 0), main.get("remaining", 0), main.get("confirmed", 0),
                     main.get("unknown", 0), ver.get("sent", 0), ver.get("awaiting", 0),
                     data.get("needs_review", 0)))
+        elif tool == "account_check":
+            st = data.get("stats") or {}
+            reply = (("بررسی ۱۵ گامی انجام شد و گزارش ذخیره شد. کل %s، تحویل اصلی %s، باقی‌مانده %s، "
+                      "تأییدشده %s، ناموفق %s، نامشخص %s، غیرقابل‌دسترس %s. "
+                      "سابقه سرویس بررسی نشد." if "server_history" in (data.get("needs_check") or []) else
+                      "بررسی ۱۵ گامی با سابقه سرویس انجام شد. کل %s، تحویل اصلی %s، باقی‌مانده %s، "
+                      "تأییدشده %s، ناموفق %s، نامشخص %s، غیرقابل‌دسترس %s.") % (
+                st.get("total", 0), st.get("main_delivered", 0), st.get("main_remaining", 0),
+                st.get("confirmed", 0), st.get("failed", 0), st.get("unknown", 0),
+                st.get("unreachable", 0))) if fa else (
+                ("The fifteen-step check finished and the report was saved. Total %s, main delivered %s, "
+                 "remaining %s, confirmed %s, failed %s, unknown %s, unreachable %s. "
+                 "Service history was not checked." if "server_history" in (data.get("needs_check") or []) else
+                 "The fifteen-step check ran with the service history. Total %s, main delivered %s, "
+                 "remaining %s, confirmed %s, failed %s, unknown %s, unreachable %s.") % (
+                    st.get("total", 0), st.get("main_delivered", 0), st.get("main_remaining", 0),
+                    st.get("confirmed", 0), st.get("failed", 0), st.get("unknown", 0),
+                    st.get("unreachable", 0)))
         elif tool == "get_delivery_queue":
             n = data.get("count", 0)
             reply = (("در صف اجرای بعدی %s نفر هستند و بقیه وارد نمی‌شوند." % n) if fa

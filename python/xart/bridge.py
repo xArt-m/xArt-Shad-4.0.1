@@ -2404,6 +2404,122 @@ def m_delivery_list(a):
     return {"campaigns": out}
 
 
+_HISTORY_METHODS = ("get_history", "get_chat_history", "get_messages", "load_history")
+
+
+def _history_support(client):
+    for name in _HISTORY_METHODS:
+        if callable(getattr(client, name, None)):
+            return name
+    return ""
+
+
+async def _fetch_history(acc, guids, limit=40):
+    """Read the service history of the given contacts, if the client can.
+
+    Returns (history, support). When the installed client has no history API the
+    answer is ("", "unsupported") — the caller must not pretend it checked.
+    """
+    client = await _get_client(acc)
+    name = _history_support(client)
+    if not name:
+        return {}, "unsupported"
+    fn = getattr(client, name)
+    history = {}
+    for guid in guids:
+        try:
+            res = fn(guid)
+            if asyncio.iscoroutine(res):
+                res = await res
+        except Exception:
+            continue
+        msgs = res
+        if isinstance(res, dict):
+            for key in ("messages", "history", "chats", "items"):
+                if isinstance(res.get(key), list):
+                    msgs = res[key]
+                    break
+        if not isinstance(msgs, list):
+            continue
+        clean_msgs = []
+        for m in msgs[-limit:]:
+            if not isinstance(m, dict):
+                continue
+            clean_msgs.append({
+                "id": str(m.get("id") or m.get("message_id") or m.get("msg_id") or ""),
+                "text": str(m.get("text") or m.get("body") or m.get("content") or ""),
+                "out": bool(m.get("out", m.get("is_me", m.get("is_sender", True)))),
+                "reply_to": str(m.get("reply_to") or m.get("reply_to_message_id") or ""),
+            })
+        if clean_msgs:
+            history[guid] = clean_msgs
+    return history, name
+
+
+def m_account_check(a):
+    """Run the fifteen-step check for one account and save the report (mandate §13).
+
+    When the client offers a history API the check reads it; when it does not, the
+    report says `server_history: unsupported` instead of guessing.
+    """
+    from . import check as check_engine
+    acc = _check_acc(a.get("account") or "")
+    db = _get_db()
+    check_engine.init(db)
+    cid = int(a.get("campaign_id") or 0) or None
+    if cid is None:
+        row = db.conn.execute(
+            "SELECT id FROM campaigns WHERE account=? ORDER BY id DESC LIMIT 1", (acc,)
+        ).fetchone()
+        cid = row["id"] if row else None
+    history, support = {}, "not_requested"
+    if a.get("fetch_history", True) and cid and _has_session(acc):
+        guids = [r["guid"] for r in db.conn.execute(
+            "SELECT guid FROM contacts WHERE account=?", (acc,)).fetchall()]
+        try:
+            history, support = run_async(_fetch_history(acc, guids), 120)
+        except Exception as e:
+            history, support = {}, "error: " + friendly_error(e)
+    report = check_engine.run(db, acc, cid, history=history or None,
+                              source="service" if history else "local_db")
+    report["history_support"] = support
+    if not history:
+        report.setdefault("needs_check", [])
+        if "server_history" not in report["needs_check"]:
+            report["needs_check"].append("server_history")
+    db.add_audit("account_check", "steps=%d delivered=%s" % (
+        len(report["steps"]), report["stats"]["main_delivered"]), account=acc)
+    return report
+
+
+def m_account_check_last(a):
+    from . import check as check_engine
+    acc = _check_acc(a.get("account") or "")
+    rep = check_engine.last_report(_get_db(), acc)
+    return {"account": acc, "report": rep}
+
+
+def m_account_check_contacts(a):
+    """The names behind one group of a saved report — used by the report screen."""
+    from . import check as check_engine
+    acc = _check_acc(a.get("account") or "")
+    group = str(a.get("group") or "")
+    rep = check_engine.last_report(_get_db(), acc)
+    if not rep:
+        return {"account": acc, "group": group, "items": [], "total": 0, "reason": "no_report"}
+    guids = set((rep.get("groups") or {}).get(group) or [])
+    db = _get_db()
+    items = []
+    for r in db.conn.execute(
+        "SELECT guid, display_name, phone FROM contacts WHERE account=? ORDER BY display_name",
+        (acc,)).fetchall():
+        if r["guid"] in guids:
+            items.append({"guid": r["guid"], "name": r["display_name"] or "",
+                          "phone": r["phone"] or ""})
+    return {"account": acc, "group": group, "total": len(items), "items": items,
+            "report_at": rep.get("created_at")}
+
+
 def m_delivery_stats(a):
     delivery, db = _delivery()
     c, db = _camp(a)

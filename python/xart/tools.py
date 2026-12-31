@@ -364,6 +364,27 @@ def build_registry(db, store, brains, accounts_provider, operation_status=None,
         return {"campaign_id": camp["id"], "kind": kind, "count": len(rows),
                 "guids": [r["guid"] for r in rows]}
 
+    def account_check(a):
+        """The fifteen-step per-account check, computed from the real tables."""
+        from . import check as check_engine
+        acc = str(a.get("account") or "").strip()
+        if not acc:
+            raise ToolError("NO_ACCOUNT", "حساب مشخص نیست.")
+        cid = a.get("campaign_id")
+        rep = check_engine.run(db, acc, int(cid) if cid else None)
+        db.add_audit("account_check", "tool steps=%d" % len(rep["steps"]), account=acc)
+        return {
+            "account": acc,
+            "campaign_id": rep["campaign_id"],
+            "steps": rep["steps"],
+            "stats": rep["stats"],
+            "needs_check": rep["needs_check"],
+            "texts": rep["texts"],
+        }
+
+    reg.register("account_check", account_check, permission="read",
+                 description="بررسی کامل یک حساب در ۱۵ گام با گزارش ذخیره‌شده")
+
     reg.register("get_delivery_queue", delivery_queue,
                  description="افراد واجد شرایط اجرای بعدی (بقیه هرگز وارد نمی‌شوند)")
 

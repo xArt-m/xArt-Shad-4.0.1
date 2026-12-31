@@ -131,3 +131,30 @@ class Conversational(Base):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestAccountCheckCommand(Base):
+    """«بررسی کامل حساب» must run the fifteen-step check, not describe it."""
+
+    def test_full_check_runs_the_tool_and_reports_real_numbers(self):
+        self.send(18)
+        r = self.ask("بررسی کامل حساب")
+        self.assertEqual(r["intent"], "account_check")
+        data = r["data"]["tool_data"]
+        self.assertEqual(data["stats"]["main_delivered"], 18)
+        self.assertEqual(data["stats"]["main_remaining"], 12)
+        self.assertIn("۱۸".replace("۱۸", "18"), r["reply"])
+
+    def test_the_tool_data_carries_all_fifteen_steps(self):
+        r = self.ask("full account check")
+        steps = r["data"]["tool_data"]["steps"]
+        self.assertEqual([x["n"] for x in steps], list(range(1, 16)))
+
+    def test_without_a_server_history_the_reply_says_so(self):
+        r = self.ask("بررسی کامل حساب")
+        self.assertIn("server_history", r["data"]["tool_data"]["needs_check"])
+        self.assertIn("سابقه سرویس", r["reply"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
