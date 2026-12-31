@@ -45,6 +45,9 @@ class _TextManagePageState extends State<TextManagePage> {
   final Map<String, bool> _busy = {'main': false, 'verify': false};
   bool _loading = true;
   String _error = '';
+  Map<String, dynamic> _status = <String, dynamic>{};
+  bool _statusBusy = false;
+  String _statusError = '';
 
   @override
   void initState() {
@@ -103,11 +106,40 @@ class _TextManagePageState extends State<TextManagePage> {
           _editors[k]!.text = (block['body'] ?? '').toString();
         }
       }
+      await _refreshStatus(showErrors: false);
     } on BridgeError catch (e) {
       if (!mounted) return;
       setState(() {
         _loading = false;
         _error = e.message;
+      });
+    }
+  }
+
+  /// The mandatory button: real re-read of the delivery rows, no message sent.
+  Future<void> _refreshStatus({bool showErrors = true}) async {
+    final cid = _num(_campaign['id']);
+    if (cid == 0) {
+      if (mounted) setState(() => _status = <String, dynamic>{});
+      return;
+    }
+    setState(() {
+      _statusBusy = true;
+      if (showErrors) _statusError = '';
+    });
+    try {
+      final d = await Bridge.map('status_refresh', {'campaign_id': cid, 'source': 'status_button'});
+      if (!mounted) return;
+      setState(() {
+        _status = d;
+        _statusBusy = false;
+        _statusError = '';
+      });
+    } on BridgeError catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _statusBusy = false;
+        _statusError = e.message;
       });
     }
   }
@@ -345,6 +377,8 @@ class _TextManagePageState extends State<TextManagePage> {
                           ),
                         if (_campaigns.length > 1) _campaignPicker(),
                         if (_campaigns.length > 1) const SizedBox(height: DS.gap),
+                        if (_campaigns.isNotEmpty) _statusCard(),
+                        if (_campaigns.isNotEmpty) const SizedBox(height: DS.gap),
                         for (final kind in const ['main', 'verify']) ...[
                           _card(kind),
                           const SizedBox(height: DS.gap),
@@ -356,6 +390,83 @@ class _TextManagePageState extends State<TextManagePage> {
         ),
       ),
     );
+  }
+
+  Widget _statusCard() {
+    final main = _map(_status['main']);
+    final verify = _map(_status['verify']);
+    final checked = _num(_status['checked_at']);
+    return GlassCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text(A.t('tm_status_title'), style: DS.h2)),
+          ArtPill(
+            checked > 0 ? A.f('st_checked', [_stamp(checked)]) : A.t('st_never'),
+            color: checked > 0 ? DS.ok : DS.fg3,
+            icon: checked > 0 ? Icons.check_circle_outline_rounded : Icons.schedule_rounded,
+          ),
+        ]),
+        const SizedBox(height: 4),
+        Text(A.t('tm_status_note'), style: DS.caption),
+        const SizedBox(height: 12),
+        ArtButton(
+          label: A.t('tm_status_btn'),
+          icon: Icons.refresh_rounded,
+          busy: _statusBusy,
+          onTap: _statusBusy ? null : () => _refreshStatus(),
+        ),
+        if (_statusError.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(_statusError, style: TextStyle(fontSize: 12.5, color: DS.err)),
+          ),
+        if (_status.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          _statusBlock(A.t('st_main'), main, verifyBlock: false),
+          const SizedBox(height: 12),
+          _statusBlock(A.t('st_verify'), verify, verifyBlock: true),
+          if (_num(_status['needs_review']) > 0 || _num(_status['recovered']) > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Wrap(spacing: 10, runSpacing: 6, children: [
+                if (_num(_status['needs_review']) > 0)
+                  ArtPill(A.f('st_needs_review', [_num(_status['needs_review'])]),
+                      color: DS.warn, icon: Icons.fact_check_outlined),
+                if (_num(_status['recovered']) > 0)
+                  ArtPill(A.f('st_recovered', [_num(_status['recovered'])]),
+                      color: DS.warn, icon: Icons.restart_alt_rounded),
+              ]),
+            ),
+        ],
+      ]),
+    );
+  }
+
+  Widget _statusBlock(String title, Map<String, dynamic> block, {required bool verifyBlock}) {
+    Widget line(String label, int value, {Color? color}) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(children: [
+            Expanded(child: Text(label, style: DS.caption)),
+            Text('$value',
+                style: TextStyle(
+                    fontSize: 15, fontWeight: FontWeight.w800, color: color ?? DS.fg)),
+          ]),
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(title, style: DS.micro),
+      const SizedBox(height: 4),
+      line(A.t('st_sent'), _num(block['sent']), color: DS.ok),
+      line(A.t('st_not_sent'), _num(block['not_sent']), color: DS.warn),
+      if (verifyBlock) ...[
+        line(A.t('st_awaiting'), _num(block['awaiting'])),
+        line(A.t('st_not_allowed'), _num(block['not_allowed'])),
+        const SizedBox(height: 4),
+        Text(A.t('st_verify_blocked'), style: DS.caption),
+      ],
+      line(A.t('st_unknown'), _num(block['unknown']),
+          color: _num(block['unknown']) > 0 ? DS.err : DS.fg3),
+    ]);
   }
 
   Widget _campaignPicker() {

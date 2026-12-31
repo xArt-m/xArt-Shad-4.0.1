@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../ai/ai_chat_page.dart';
 import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart' show AppThemes, GlassCfg, buildTheme;
@@ -11,6 +10,7 @@ import '../localization/art_strings.dart';
 import '../pages/accounts.dart';
 import '../pages/contacts.dart';
 import '../pages/messaging.dart';
+import '../pages/text_manage.dart';
 import '../pages/reports.dart';
 import '../settings/art_settings_page.dart';
 import '../widgets/common.dart';
@@ -18,7 +18,8 @@ import '../widgets/insights.dart';
 import '../widgets/island.dart';
 
 /// iOS Liquid Glass shell: pure black OLED canvas, compact Dynamic Island,
-/// and a thin floating dock with a dedicated **AI** tab for Art.
+/// and a thin floating dock with the four real sections (home, accounts,
+/// contacts, sending) plus settings. No AI surface lives here any more.
 class ObsidianShell extends StatefulWidget {
   const ObsidianShell({super.key});
   @override
@@ -36,10 +37,7 @@ class _ObsidianShellState extends State<ObsidianShell> {
 
   void _openSettings() {
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => ArtSettingsPage(onOpenAi: () {
-        Navigator.of(context).pop();
-        _go(4);
-      }),
+      builder: (_) => const ArtSettingsPage(),
     ));
   }
 
@@ -63,7 +61,7 @@ class _ObsidianShellState extends State<ObsidianShell> {
             _console(const MessagingPage()),
           ]),
         ),
-        // HyperIsland: real status center (connection, active job, limits, AI)
+        // Island: real status center (connection, active job, official limits)
         SafeArea(
           bottom: false,
           child: Align(
@@ -74,8 +72,7 @@ class _ObsidianShellState extends State<ObsidianShell> {
             ),
           ),
         ),
-        if (_tab != 4)
-          Positioned(
+        Positioned(
             top: MediaQuery.of(context).padding.top + 8,
             right: 16,
             child: _settingsButton(),
@@ -96,7 +93,6 @@ class _ObsidianShellState extends State<ObsidianShell> {
             _navIcon(1, Icons.person_outline_rounded, Icons.person_rounded, A.t('accounts')),
             _navIcon(2, Icons.group_outlined, Icons.group_rounded, A.t('contacts')),
             _navIcon(3, Icons.send_outlined, Icons.send_rounded, A.t('messages')),
-            _aiTab(),
           ]),
         ),
       ),
@@ -153,43 +149,6 @@ class _ObsidianShellState extends State<ObsidianShell> {
     );
   }
 
-  /// The AI tab is visually distinct: Art's own avatar, never a generic icon.
-  void _openAi() {
-    HapticFeedback.selectionClick();
-    Navigator.of(context).push(ArtMotion.pageRoute(const ArtChatPage(), name: 'art'));
-  }
-
-  Widget _aiTab() {
-    const active = false;
-    return Expanded(
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _openAi,
-        child: Center(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            AnimatedScale(
-              duration: const Duration(milliseconds: 240),
-              curve: Curves.easeOutBack,
-              scale: active ? 1.10 : 1.0,
-              child: ArtAvatar(size: 24, speaking: active),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              A.t('ai'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 8.5,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.4,
-                color: active ? DS.fg : DS.fg3,
-              ),
-            ),
-          ]),
-        ),
-      ),
-    );
-  }
 }
 
 class _ObsidianHome extends StatelessWidget {
@@ -218,35 +177,37 @@ class _ObsidianHome extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                   decoration: BoxDecoration(color: DS.fg.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(6)),
-                  child: Text(name.isEmpty ? 'AI' : name,
+                  child: Text(name.isEmpty ? 'xArt' : name,
                       style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: DS.fg2)),
                 ),
                 const Spacer(),
               ]),
               const SizedBox(height: 22),
-              // Art greets the user on the home screen: one small bubble.
-              GestureDetector(
-                onTap: () => onGo(4),
+              // The two campaign texts, one tap away — the same glass card, no AI.
+              Builder(builder: (ctx) => GestureDetector(
+                onTap: () => Navigator.of(ctx).push(MaterialPageRoute(
+                  builder: (_) => TextManagePage(account: app.active),
+                )),
                 child: GlassCard(
                   padding: const EdgeInsets.all(14),
                   child: Row(children: [
-                    const ArtAvatar(size: 38, speaking: true),
+                    Icon(Icons.text_fields_rounded, size: 22, color: DS.fg),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text(
-                          name.isEmpty ? A.t('art') : A.f('welcome_home', [name]),
+                          name.isEmpty ? A.t('tm_title') : A.f('welcome_home', [name]),
                           style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: DS.fg),
                           maxLines: 2,
                         ),
                         const SizedBox(height: 2),
-                        Text(A.t('ask_hint'), style: DS.caption, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        Text(A.t('tm_subtitle'), style: DS.caption, maxLines: 1, overflow: TextOverflow.ellipsis),
                       ]),
                     ),
                     Icon(Icons.arrow_forward_ios_rounded, size: 13, color: DS.fg3),
                   ]),
                 ),
-              ),
+              )),
               const SizedBox(height: 22),
               Text(A.t('contacts').toUpperCase(), style: DS.micro),
               const SizedBox(height: 4),

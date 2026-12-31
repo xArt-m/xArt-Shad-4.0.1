@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
-import '../ai/art_client.dart';
+import '../core/service_client.dart';
 import '../design_system/ds.dart';
 import 'common.dart';
 
@@ -19,7 +19,7 @@ class IslandBar extends StatefulWidget {
 }
 
 class _IslandBarState extends State<IslandBar> {
-  // Modes: 0 = conn, 1 = acc, 2 = send, 3 = AI / official limits
+  // Modes: 0 = conn, 1 = acc, 2 = send, 3 = official limits
   int _mode = 0;
   List<Map<String, dynamic>>? _limits;
   bool _limitsLoading = false;
@@ -161,7 +161,7 @@ class _IslandBarState extends State<IslandBar> {
   Future<void> _loadLimits() async {
     if (mounted) setState(() => _limitsLoading = true);
     try {
-      final l = await ArtClient.limits(lang: L10n.lang);
+      final l = await ServiceClient.limits(lang: L10n.lang);
       if (mounted) setState(() => _limits = l);
     } catch (_) {
       if (mounted) setState(() => _limits = null);
@@ -215,11 +215,11 @@ class _IslandBarState extends State<IslandBar> {
         key: const ValueKey('c-ai'),
         padding: const EdgeInsets.symmetric(horizontal: 10),
         child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          const ArtAvatar(size: 16, ring: false, speaking: true),
+          Icon(Icons.shield_outlined, size: 15, color: blocked > 0 ? C.warn : C.ok),
           const SizedBox(width: 6),
           Flexible(
             child: Text(
-              blocked > 0 ? 'Shad limit · $blocked' : 'Art · AI',
+              blocked > 0 ? 'Shad limit · $blocked' : 'limits OK',
               style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Colors.white),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -312,10 +312,10 @@ class _IslandBarState extends State<IslandBar> {
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
           Row(children: [
-            const ArtAvatar(size: 20, speaking: true),
+            Icon(Icons.shield_outlined, size: 18, color: C.ok),
             const SizedBox(width: 8),
             Expanded(
-              child: Text('Art · offline AI core',
+              child: Text('Official limits',
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Colors.white)),
             ),
             if (_limitsLoading)
@@ -327,7 +327,7 @@ class _IslandBarState extends State<IslandBar> {
           const SizedBox(height: 8),
           Text(
             blocked.isEmpty
-                ? 'No active official limit. Art never bypasses a service limit.'
+                ? 'No active official limit. A service limit is never bypassed.'
                 : blocked.first['explanation'].toString(),
             style: const TextStyle(color: C.text2, fontSize: 11, height: 1.35),
             maxLines: 3,

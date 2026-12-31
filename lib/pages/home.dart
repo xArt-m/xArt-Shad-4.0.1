@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../ai/ai_chat_page.dart';
 import '../core/state.dart';
 import '../design_system/ds.dart';
 import '../localization/art_strings.dart';
 import '../widgets/hyper_island.dart';
 import 'reports.dart';
+import 'text_manage.dart';
 
 /// The start screen: a real-state command surface.
 ///
@@ -38,14 +38,6 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  void _openArt({String prompt = ''}) {
-    HapticFeedback.selectionClick();
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => ArtChatPage(initialPrompt: prompt),
-      fullscreenDialog: true,
-    ));
-  }
-
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -68,7 +60,7 @@ class _HomePageState extends State<HomePage> {
             children: [
               _hero(name, a, running),
               const SizedBox(height: 12),
-              HyperIsland(onOpenArt: () => _openArt(), onOpenAccounts: () => widget.onGo(1)),
+              HyperIsland(onOpenAccounts: () => widget.onGo(1)),
               const SizedBox(height: 12),
               if (app.bootError.isNotEmpty) _errorBox(app.bootError),
               Row(children: [
@@ -110,7 +102,9 @@ class _HomePageState extends State<HomePage> {
                             border: Border.all(color: on ? DS.fg : DS.line),
                           ),
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            ArtAvatar(size: 22, ring: false),
+                            Icon(Icons.person_rounded,
+                                size: 16,
+                                color: on ? (DS.light ? Colors.white : Colors.black) : DS.fg2),
                             const SizedBox(width: 7),
                             Text(label,
                                 style: TextStyle(
@@ -219,9 +213,14 @@ class _HomePageState extends State<HomePage> {
         Row(children: [
           Expanded(
             child: ArtButton(
-              label: running ? A.t('running_op') : A.t('open_art'),
-              icon: running ? Icons.bolt_rounded : Icons.auto_awesome_rounded,
-              onTap: () => _openArt(),
+              label: running ? A.t('running_op') : A.t('tm_title'),
+              icon: running ? Icons.bolt_rounded : Icons.text_fields_rounded,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => TextManagePage(account: app.active),
+                ));
+              },
             ),
           ),
           const SizedBox(width: 8),

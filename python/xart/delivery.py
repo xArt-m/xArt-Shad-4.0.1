@@ -807,6 +807,90 @@ def refresh(db, campaign_id, source="ai", now=None):
     return report
 
 
+def status_report(db, campaign_id, now=None, source="status_button"):
+    """The honest answer behind «به‌روزرسانی وضعیت ارسال».
+
+    It re-reads the real rows (nothing is sent): interrupted operations become
+    ``unknown``, contacts added after the campaign are materialised, every state
+    is re-derived, and one report row is stored with its timestamp. The result is
+    deliberately small — the numbers the user asked for — while the full detail
+    stays in the tables and in `campaign_refreshes`.
+    """
+    now = _now() if now is None else int(now)
+    camp = db.conn.execute("SELECT * FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
+    if not camp:
+        raise ValueError("unknown_campaign")
+    recovered = recover(db, now=now)
+    synced = sync(db, campaign_id, now=now)
+    full = refresh(db, campaign_id, source=source, now=now)
+
+    main_text = text_for(db, campaign_id, "main")
+    ver_text = text_for(db, campaign_id, "verify")
+
+    def counts(text, kind):
+        if not text:
+            return {}
+        rows = db.conn.execute(
+            "SELECT state, COUNT(*) c FROM contact_deliveries WHERE campaign_id=? AND kind=?"
+            " AND text_id=? GROUP BY state", (campaign_id, kind, text["id"])).fetchall()
+        return {r["state"]: r["c"] for r in rows}
+
+    m = counts(main_text, "main")
+    v = counts(ver_text, "verify")
+    main_sent = m.get("sent", 0) + m.get("confirmed", 0)
+    main_open = m.get("pending", 0) + m.get("failed", 0)
+    main_unknown = m.get("unknown", 0)
+    verify_sent = v.get("sent", 0) + v.get("confirmed", 0)
+    # A confirmation is only owed to somebody whose main message is proven.
+    awaiting = 0
+    not_allowed = 0
+    if ver_text and main_text:
+        awaiting = db.conn.execute(
+            "SELECT COUNT(*) c FROM contact_deliveries v JOIN contact_deliveries m"
+            " ON m.campaign_id=v.campaign_id AND m.guid=v.guid AND m.kind='main' AND m.text_id=?"
+            " WHERE v.campaign_id=? AND v.kind='verify' AND v.text_id=?"
+            " AND m.state IN ('sent','confirmed') AND v.state IN ('pending','failed')",
+            (main_text["id"], campaign_id, ver_text["id"])).fetchone()["c"]
+        not_allowed = db.conn.execute(
+            "SELECT COUNT(*) c FROM contact_deliveries v JOIN contact_deliveries m"
+            " ON m.campaign_id=v.campaign_id AND m.guid=v.guid AND m.kind='main' AND m.text_id=?"
+            " WHERE v.campaign_id=? AND v.kind='verify' AND v.text_id=?"
+            " AND m.state NOT IN ('sent','confirmed')",
+            (main_text["id"], campaign_id, ver_text["id"])).fetchone()["c"]
+    # Engine/database contradictions are never guessed away: they become review items.
+    mismatches = db.conn.execute(
+        "SELECT COUNT(*) c FROM contact_deliveries v JOIN contact_deliveries m"
+        " ON m.campaign_id=v.campaign_id AND m.guid=v.guid AND m.kind='main'"
+        " WHERE v.campaign_id=? AND v.kind='verify' AND v.state IN ('sent','confirmed')"
+        " AND m.state NOT IN ('sent','confirmed')", (campaign_id,)).fetchone()["c"]
+    out = {
+        "campaign_id": campaign_id,
+        "checked_at": now,
+        "report_id": full.get("report_id"),
+        "recovered": len(recovered),
+        "synced_rows": synced.get("rows", 0),
+        "main": {
+            "sent": main_sent,
+            "not_sent": main_open,
+            "unknown": main_unknown,
+            "failed": m.get("failed", 0),
+            "total": sum(m.values()),
+            "text_version": (_version_number(db, campaign_id, "main", main_text["id"]) if main_text else 0),
+        },
+        "verify": {
+            "sent": verify_sent,
+            "awaiting": awaiting,
+            "not_allowed": not_allowed,
+            "unknown": v.get("unknown", 0),
+            "total": sum(v.values()),
+            "text_version": (_version_number(db, campaign_id, "verify", ver_text["id"]) if ver_text else 0),
+        },
+        "needs_review": len(review_list(db, campaign_id)) + mismatches,
+        "mismatches": mismatches,
+    }
+    return out
+
+
 def diagnose(db, campaign_id, kind):
     """Why is "remaining" zero? Answer from the rows, never from a guess.
 

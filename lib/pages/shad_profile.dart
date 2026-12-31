@@ -451,5 +451,5 @@ class _Preview {
   _Preview(this.acc, this.field, this.before, this.after, this.change, this.reason);
 }
 
-/// Route helper so the AI space and the `+` menu open the same screen.
+/// Route helper so the `+` menu and the settings entry open the same screen.
 Route<void> shadProfileRoute() => ArtMotion.pageRoute(const ShadProfilePage(), name: 'shad_profile');

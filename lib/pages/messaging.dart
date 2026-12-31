@@ -15,7 +15,7 @@ import 'smart_history.dart';
 ///
 /// It shows exactly two states — **main** and **confirmation** — and every number
 /// on this screen comes from the per-contact delivery table in the database
-/// (`delivery_stats`), never from a counter kept for display. The AI button runs
+/// (`delivery_stats`), never from a counter kept for display. The status button runs
 /// `delivery_refresh`, which re-reads contacts and history and stores the report
 /// it returns; the sheet then shows that same report.
 class MessagingPage extends StatefulWidget {
@@ -111,22 +111,66 @@ class _MessagingPageState extends State<MessagingPage> {
     }
   }
 
-  /// The button the mandate asked for: it really re-reads the database.
-  Future<void> _refreshWithAi() async {
+  /// «به‌روزرسانی وضعیت ارسال»: re-reads the real records and never sends.
+  Future<void> _refreshStatus() async {
     if (_campaignId == 0) return;
     setState(() => _refreshing = true);
     try {
-      final r = await Bridge.map('delivery_refresh', {'campaign_id': _campaignId, 'source': 'ai'});
+      final r = await Bridge.map('status_refresh', {'campaign_id': _campaignId, 'source': 'status_button'});
       if (!mounted) return;
       setState(() => _refreshing = false);
       await _loadStats();
       if (!mounted) return;
-      await _showReport(r);
+      await _showStatus(r);
     } on BridgeError catch (e) {
       if (!mounted) return;
       setState(() => _refreshing = false);
       showMsg(context, e.message, error: true);
     }
+  }
+
+  Future<void> _showStatus(Map<String, dynamic> r) async {
+    final main = _map(r['main']);
+    final verify = _map(r['verify']);
+    await showArtBubble<void>(
+      context: context,
+      tag: 'status_report',
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(A.t('tm_status_title'), style: DS.h2),
+          const SizedBox(height: 10),
+          _statusLines(A.t('st_main'), main, false),
+          const SizedBox(height: 12),
+          _statusLines(A.t('st_verify'), verify, true),
+          const SizedBox(height: 12),
+          ArtButton(label: A.t('done_ok'), onTap: () => Navigator.of(ctx).pop()),
+        ],
+      ),
+    );
+  }
+
+  Widget _statusLines(String title, Map<String, dynamic> b, bool verifyBlock) {
+    Widget line(String label, Object? v, {Color? color}) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(children: [
+            Expanded(child: Text(label, style: DS.caption)),
+            Text('${(v as num?)?.toInt() ?? 0}',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: color ?? DS.fg)),
+          ]),
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(title, style: DS.micro),
+      const SizedBox(height: 2),
+      line(A.t('st_sent'), b['sent'], color: DS.ok),
+      line(A.t('st_not_sent'), b['not_sent'], color: DS.warn),
+      if (verifyBlock) ...[
+        line(A.t('st_awaiting'), b['awaiting']),
+        line(A.t('st_not_allowed'), b['not_allowed']),
+      ],
+      line(A.t('st_unknown'), b['unknown'], color: DS.err),
+    ]);
   }
 
   Future<void> _showReport(Map<String, dynamic> r) async {
@@ -409,10 +453,10 @@ class _MessagingPageState extends State<MessagingPage> {
               ),
               const SizedBox(height: DS.gap),
               ArtButton(
-                label: A.t('del_refresh_ai'),
-                icon: Icons.auto_awesome_rounded,
+                label: A.t('tm_status_btn'),
+                icon: Icons.refresh_rounded,
                 busy: _refreshing,
-                onTap: _campaignId == 0 ? null : _refreshWithAi,
+                onTap: _campaignId == 0 ? null : _refreshStatus,
               ),
               const SizedBox(height: 10),
               Row(children: [

@@ -1,27 +1,25 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import '../ai/art_client.dart';
+import '../core/bridge.dart';
 import '../core/state.dart';
 import '../design_system/ds.dart';
 import '../localization/art_strings.dart';
 
 /// HyperIsland — the live status centre.
 ///
-/// Every chip is bound to real state: the local engine (offline + LLM truth),
-/// the active account and its connection, the running operation with its real
-/// counters, and the last real error. Nothing here is decorative: if a value is
-/// unknown it says so instead of showing a fabricated one.
+/// Every chip is bound to real state: the active account, its connection, the
+/// running operation with its real counters, the official limits and the last
+/// real error. Nothing here is decorative: if a value is unknown it says so.
 class HyperIsland extends StatefulWidget {
-  final VoidCallback onOpenArt;
   final VoidCallback onOpenAccounts;
-  const HyperIsland({super.key, required this.onOpenArt, required this.onOpenAccounts});
+  const HyperIsland({super.key, required this.onOpenAccounts});
 
   @override
   State<HyperIsland> createState() => _HyperIslandState();
 }
 
 class _HyperIslandState extends State<HyperIsland> {
-  Map<String, dynamic>? _engine;
+  Map<String, dynamic>? _info;
   String _engineError = '';
   bool _expanded = false;
   Timer? _poll;
@@ -30,8 +28,8 @@ class _HyperIslandState extends State<HyperIsland> {
   @override
   void initState() {
     super.initState();
-    _loadEngine();
-    _poll = Timer.periodic(const Duration(seconds: 12), (_) => _loadEngine());
+    _loadInfo();
+    _poll = Timer.periodic(const Duration(seconds: 12), (_) => _loadInfo());
   }
 
   @override
@@ -40,14 +38,14 @@ class _HyperIslandState extends State<HyperIsland> {
     super.dispose();
   }
 
-  Future<void> _loadEngine() async {
+  Future<void> _loadInfo() async {
     if (_loading) return;
     _loading = true;
     try {
-      final s = await ArtClient.engineStatus();
+      final s = await Bridge.map('limits_status', {'lang': L10n.lang});
       if (!mounted) return;
       setState(() {
-        _engine = s;
+        _info = s;
         _engineError = '';
       });
     } catch (e) {
@@ -63,8 +61,6 @@ class _HyperIslandState extends State<HyperIsland> {
     return ListenableBuilder(
       listenable: app,
       builder: (context, _) {
-        final llm = (_engine?['llm'] as Map?)?.cast<String, dynamic>();
-        final llmActive = llm?['active'] == true;
         final job = app.job;
         final running = job != null && (job['status'] == 'running' || job['status'] == 'stopping');
         final err = app.bootError.isNotEmpty ? app.bootError : (job?['last_error'] ?? '').toString();
@@ -76,13 +72,13 @@ class _HyperIslandState extends State<HyperIsland> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(children: [
-                _dot(_engineError.isNotEmpty ? DS.err : (llmActive ? DS.ok : DS.fg2)),
+                _dot(_engineError.isNotEmpty ? DS.err : (app.connState == 'ok' ? DS.ok : DS.fg2)),
                 const SizedBox(width: 7),
                 Expanded(
                   child: Text(
                     _engineError.isNotEmpty
                         ? A.t('last_error')
-                        : (llmActive ? A.t('engine_llm') : A.t('engine_ready')),
+                        : (app.connState == 'ok' ? A.t('state_online') : A.t('state_offline_ok')),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -102,7 +98,7 @@ class _HyperIslandState extends State<HyperIsland> {
                 GestureDetector(
                   onTap: () {
                     setState(() => _expanded = !_expanded);
-                    if (_expanded) _loadEngine();
+                    if (_expanded) _loadInfo();
                   },
                   behavior: HitTestBehavior.opaque,
                   child: Icon(
@@ -129,15 +125,17 @@ class _HyperIslandState extends State<HyperIsland> {
                   ),
                   const SizedBox(width: 6),
                   ArtPill(
-                    llmActive ? A.t('model_loaded') : A.t('model_absent'),
-                    icon: Icons.memory_rounded,
-                    color: llmActive ? DS.ok : DS.warn,
+                    (_info?['blocked'] ?? 0) is int && ((_info?['blocked'] ?? 0) as int) > 0
+                        ? '${_info!['blocked']} ${A.t('limit_status')}'
+                        : A.t('known_limits'),
+                    icon: Icons.shield_outlined,
+                    color: DS.fg2,
                   ),
                 ]),
               ),
               if (_expanded) ...[
                 const SizedBox(height: 10),
-                _details(llm, running, err),
+                _details(running, err),
               ],
             ],
           ),
@@ -146,31 +144,26 @@ class _HyperIslandState extends State<HyperIsland> {
     );
   }
 
-  Widget _details(Map<String, dynamic>? llm, bool running, String err) {
-    final mem = (_engine?['memory'] as Map?)?.cast<String, dynamic>();
-    final kb = (_engine?['knowledge_base'] as Map?)?.cast<String, dynamic>();
+  Widget _details(bool running, String err) {
+    final rows = ((_info?['accounts'] as List?) ?? const [])
+        .map((e) => (e as Map).cast<String, dynamic>())
+        .toList();
+    final blocked = rows.where((r) => r['blocked'] == true).toList();
     final job = app.job;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _row(Icons.hub_outlined, A.t('local_engine'),
-            _engine?['engine']?.toString() ?? (_engineError.isEmpty ? '—' : _engineError)),
-        _row(Icons.memory_rounded, A.t('model_llm'),
-            llm == null ? '—' : '${llm['file'] ?? '—'} · ${llm['present'] == true ? A.t('model_loaded') : A.t('model_absent')}'),
-        _row(Icons.menu_book_rounded, 'KB',
-            kb == null ? '—' : 'v${kb['version']} · ${kb['entries']}'),
-        _row(Icons.psychology_alt_outlined, A.t('memory'),
-            mem == null ? '—' : '${mem['short_turns']} · ${mem['long_facts']}'),
+        _row(Icons.shield_outlined, A.t('limit_status'),
+            rows.isEmpty ? '—' : '${rows.length - blocked.length}/${rows.length} ${A.t('known_limits')}'),
+        if (blocked.isNotEmpty)
+          _row(Icons.warning_amber_rounded, blocked.first['account']?.toString() ?? '',
+              blocked.first['explanation']?.toString() ?? A.t('needs_check'), color: DS.warn),
         if (running)
           _row(Icons.play_circle_outline_rounded, A.t('running_op'),
               '${job?['ok'] ?? 0} ✓ · ${job?['fail'] ?? 0} ✕ · ${job?['left'] ?? 0}'),
         if (err.isNotEmpty) _row(Icons.error_outline_rounded, A.t('last_error'), err, color: DS.err),
         const SizedBox(height: 8),
-        Row(children: [
-          Expanded(child: ArtButton(label: A.t('open_art'), icon: Icons.auto_awesome_rounded, onTap: widget.onOpenArt)),
-          const SizedBox(width: 8),
-          Expanded(child: ArtButton(label: A.t('accounts'), icon: Icons.person_outline_rounded, ghost: true, onTap: widget.onOpenAccounts)),
-        ]),
+        ArtButton(label: A.t('accounts'), icon: Icons.person_outline_rounded, ghost: true, onTap: widget.onOpenAccounts),
       ],
     );
   }

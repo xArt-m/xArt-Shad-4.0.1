@@ -2894,6 +2894,19 @@ def m_delivery_contacts(a):
                        "last_checked": r["last_checked"]} for r in rows]}
 
 
+def m_status_refresh(a):
+    """«به‌روزرسانی وضعیت ارسال» — re-read the real rows; never sends anything."""
+    delivery, db = _delivery()
+    c, db = _camp(a)
+    rep = delivery.status_report(db, c["id"], source=str(a.get("source") or "status_button"))
+    db.add_audit("status_refreshed",
+                 "campaign=%s main_sent=%s verify_sent=%s unknown=%s needs_review=%s" % (
+                     c["id"], rep["main"]["sent"], rep["verify"]["sent"],
+                     rep["main"]["unknown"] + rep["verify"]["unknown"], rep["needs_review"]),
+                 account=c.get("account") or "")
+    return rep
+
+
 def m_delivery_sync(a):
     """Import the account's current contacts into the campaign's rows.
 
@@ -3090,9 +3103,20 @@ def _classify_reply(text):
 
 
 # ------------------------------------------------------------------ dispatcher
+# The AI layer was removed from the app (executive order §1). These prefixes are
+# refused here as well, so nothing in the installed app can reach a chat, model
+# or "Art" endpoint even through a stray bridge call. The delivery engine,
+# accounts, contacts and stored data are untouched.
+_AI_METHOD_PREFIXES = ("ai_", "art_", "engine_", "llm_", "model_")
+
+
 def call(method, args_json="{}"):
     try:
         a = json.loads(args_json or "{}")
+        if any(str(method).startswith(p) for p in _AI_METHOD_PREFIXES):
+            return json.dumps({"ok": False, "code": "AI_REMOVED",
+                               "error": "این قابلیت هوش مصنوعی از برنامه حذف شده است."},
+                              ensure_ascii=False)
         fn = globals().get("m_" + method)
         if fn is None or not callable(fn):
             return json.dumps({"ok": False, "error": "متد ناشناخته: " + method, "code": "NO_METHOD"})
