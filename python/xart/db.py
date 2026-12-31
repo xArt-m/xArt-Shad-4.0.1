@@ -96,6 +96,7 @@ class ShadDB:
             """
             PRAGMA journal_mode=WAL;
             PRAGMA foreign_keys=ON;
+            PRAGMA busy_timeout=5000;
 
             CREATE TABLE IF NOT EXISTS contacts (
                 account TEXT NOT NULL,

@@ -23,6 +23,7 @@ Design rules (they are tested in tests/test_delivery_engine.py):
 
 import json
 import re
+import threading
 import time
 
 DELIVERY_STATES = (
@@ -504,9 +505,22 @@ def sync(db, campaign_id, kind=None, body=None, now=None):
 
 
 # ------------------------------------------------------------------- claiming
+_CLAIM_LOCK = threading.RLock()
+
+
 def claim(db, campaign_id, kind, guid, operation_id="", now=None):
     """Atomically take ownership of one delivery. Returns (True, row) only when
-    this caller may transmit. Everything else returns (False, row, reason)."""
+    this caller may transmit. Everything else returns (False, row, reason).
+
+    The work is serialised by a process lock *and* guarded by the conditional
+    UPDATE, so a double tap, two screens or two threads can never both transmit
+    the same contact: exactly one caller sees a changed row.
+    """
+    with _CLAIM_LOCK:
+        return _claim_locked(db, campaign_id, kind, guid, operation_id, now)
+
+
+def _claim_locked(db, campaign_id, kind, guid, operation_id="", now=None):
     now = _now() if now is None else int(now)
     text = text_for(db, campaign_id, kind)
     if not text:
