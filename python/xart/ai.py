@@ -104,8 +104,10 @@ _INTENTS = [
     ("prepare_campaign", ["کمپین جدید", "کمپین", "campaign", "حملة", "حمله", "حملة جديدة"]),
     ("set_name", ["اسم من", "نام من", "my name", "اسمي", "اسمى"]),
     # --- app control (executed through the Dart service layer)
-    ("theme_dark", ["تاریک کن", "تیره کن", "دارک", "dark mode", "make it dark", "وضع داكن", "داكن"]),
-    ("theme_light", ["روشن کن", "تم روشن", "لایت", "light mode", "make it light", "فاتح", "وضع فاتح"]),
+    ("theme_dark", ["تاریک کن", "تیره کن", "دارک", "dark mode", "make it dark", "وضع داكن", "داكن",
+                    "شب شه", "شب بشه", "حالت شب", "تم شب", "dark", "night mode"]),
+    ("theme_light", ["روشن کن", "تم روشن", "لایت", "light mode", "make it light", "فاتح", "وضع فاتح",
+                     "روز شه", "روز بشه", "حالت روز", "تم روز", "light"]),
     ("lang_fa", ["فارسی کن", "زبان فارسی", "switch to persian", "farsi", "بالفارسية"]),
     ("lang_ar", ["عربی کن", "زبان عربی", "switch to arabic", "بالعربية"]),
     ("lang_en", ["انگلیسی کن", "زبان انگلیسی", "به انگلیسی", "switch to english", "بالإنجليزية"]),

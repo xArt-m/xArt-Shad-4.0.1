@@ -92,7 +92,11 @@ class Avatar extends StatelessWidget {
       width: size,
       height: size,
       alignment: Alignment.center,
-      decoration: BoxDecoration(shape: BoxShape.circle, gradient: const LinearGradient(colors: [C.blue, C.purple])),
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: const Color(0xFF14161A),
+        border: Border.all(color: const Color(0xFF2A2D33), width: 0.8),
+      ),
       child: Text(initials, style: TextStyle(fontSize: size * 0.42, fontWeight: FontWeight.w800, color: Colors.white)),
     );
     if (data.isEmpty) return fallback;

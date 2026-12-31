@@ -197,6 +197,9 @@ async def _me(client):
         "username": g(u, "username", ""),
         "phone": fmt_phone(g(u, "phone", "")),
         "bio": g(u, "bio", ""),
+        "avatar": str(g(u, "avatar_thumbnail", "") or ""),
+        "verified": bool(g(u, "is_verified", False)),
+        "deleted": bool(g(u, "is_deleted", False)),
     }
 
 
@@ -1857,6 +1860,135 @@ def m_ai_account_update(a):
         raise
     _get_db().add_audit("account_profile_update", "%s %s -> %s" % (field, acc, "ok" if out.get("applied") else out.get("reason")), account=acc)
     return out
+
+
+_PROFILE_FIELDS = ("first_name", "last_name", "bio")
+_PROFILE_CALLS = ("update_profile", "set_profile", "edit_profile")
+
+
+def _profile_write(acc, field, text):
+    """Write one profile field through whatever the installed client supports.
+
+    The client library is the authority: if it exposes no profile writer, the
+    answer is "unsupported_by_client" — never a fabricated success.
+    """
+    async def go():
+        client = await _get_client(acc)
+        for name in _PROFILE_CALLS:
+            fn = getattr(client, name, None)
+            if not callable(fn):
+                continue
+            try:
+                res = fn(**{field: text})
+            except TypeError:
+                try:
+                    res = fn({field: text})
+                except Exception as e:
+                    return {"ok": False, "reason": "client_error: " + friendly_error(e), "via": name}
+            except Exception as e:
+                return {"ok": False, "reason": "client_error: " + friendly_error(e), "via": name}
+            if asyncio.iscoroutine(res):
+                res = await res
+            ok = True
+            if isinstance(res, dict):
+                ok = res.get("ok", True) is not False and res.get("status") != "error"
+            return {"ok": bool(ok), "reason": "" if ok else "rejected_by_client", "via": name}
+        return {"ok": False, "reason": "unsupported_by_client", "via": ""}
+
+    try:
+        return run_async(go())
+    except RuntimeError as e:
+        if "NO_SESSION" in str(e):
+            return {"ok": False, "reason": "no_session", "via": ""}
+        raise
+
+
+def m_shad_profile(a):
+    """Read one account's real profile from the Shad service."""
+    acc = _check_acc(a.get("account") or "")
+    if not _has_session(acc):
+        return {"account": acc, "ok": False, "reason": "no_session", "profile": None}
+
+    async def go():
+        client = await _get_client(acc)
+        return await _me(client)
+
+    try:
+        prof = run_async(go())
+    except Exception as e:
+        return {"account": acc, "ok": False, "reason": friendly_error(e), "profile": None}
+    _get_db().add_audit("shad_profile_read", "profile read", account=acc)
+    return {"account": acc, "ok": True, "reason": "", "profile": prof}
+
+
+def m_shad_profile_update(a):
+    """Preview or apply a profile change to one or many accounts.
+
+    dry_run defaults to True: the current value is read from the server and the
+    caller sees exactly what would be written. Applying requires confirm=True.
+    Every account gets its own result; one failure never rewrites the others.
+    """
+    field = str(a.get("field") or "")
+    if field not in _PROFILE_FIELDS:
+        raise ValueError("فیلد نامعتبر است.")
+    text = str(a.get("text") or "").strip()
+    accounts = a.get("accounts")
+    if isinstance(accounts, str):
+        accounts = [accounts]
+    if not isinstance(accounts, list) or not accounts:
+        raise ValueError("حسابی انتخاب نشده است.")
+    accounts = [_check_acc(str(x)) for x in accounts]
+    if field != "bio" and not text:
+        raise ValueError("مقدار خالی مجاز نیست.")
+    if len(text) > 120:
+        raise ValueError("مقدار بیش از حد بلند است (۱۲۰ نویسه).")
+    dry = bool(a.get("dry_run", True))
+    if not dry and not a.get("confirm"):
+        return {"applied": False, "reason": "confirmation_required", "field": field, "results": []}
+
+    results = []
+    for acc in accounts:
+        if not _has_session(acc):
+            results.append({"account": acc, "ok": False, "reason": "no_session", "before": None})
+            continue
+        before = m_shad_profile({"account": acc})
+        current = (before.get("profile") or {}).get(field) if before.get("ok") else None
+        if dry:
+            results.append({
+                "account": acc,
+                "ok": bool(before.get("ok")),
+                "reason": "" if before.get("ok") else before.get("reason", ""),
+                "before": current,
+                "after": text,
+                "would_change": current != text,
+            })
+            continue
+        w = _profile_write(acc, field, text)
+        after = m_shad_profile({"account": acc}) if w.get("ok") else before
+        real = (after.get("profile") or {}).get(field) if after.get("ok") else None
+        results.append({
+            "account": acc,
+            "ok": bool(w.get("ok")) and real == text,
+            "reason": "" if w.get("ok") and real == text else (w.get("reason") or "not_verified"),
+            "via": w.get("via", ""),
+            "before": current,
+            "after": real,
+        })
+        _get_db().add_audit(
+            "shad_profile_update",
+            "%s -> %s (%s)" % (field, "ok" if results[-1]["ok"] else results[-1]["reason"], acc),
+            account=acc,
+        )
+    done = [r for r in results if r.get("ok")]
+    return {
+        "applied": (not dry) and bool(done),
+        "dry_run": dry,
+        "field": field,
+        "text": text,
+        "results": results,
+        "changed": len([r for r in done if r.get("before") != r.get("after")]) if not dry else len([r for r in results if r.get("would_change")]),
+        "failed": len([r for r in results if not r.get("ok")]),
+    }
 
 
 def m_ai_tools(a):

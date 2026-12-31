@@ -12,6 +12,7 @@ import '../localization/art_strings.dart';
 import '../pages/accounts.dart';
 import '../pages/contacts.dart';
 import '../pages/settings.dart';
+import '../pages/shad_profile.dart';
 import '../settings/art_settings_page.dart';
 import '../widgets/common.dart';
 import 'art_client.dart';
@@ -393,7 +394,7 @@ class _ArtChatPageState extends State<ArtChatPage> {
                     style: TextButton.styleFrom(
                       foregroundColor: DS.fg2,
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                      alignment: Alignment.centerLeft,
+                      alignment: AlignmentDirectional.centerStart,
                     ),
                     icon: const Icon(Icons.add_comment_outlined, size: 17),
                     label: Text(A.t('chat_new'), maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -409,7 +410,7 @@ class _ArtChatPageState extends State<ArtChatPage> {
                     style: TextButton.styleFrom(
                       foregroundColor: DS.fg2,
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                      alignment: Alignment.centerLeft,
+                      alignment: AlignmentDirectional.centerStart,
                     ),
                     icon: const Icon(Icons.delete_sweep_outlined, size: 17),
                     label: Text(A.t('chat_clear'), maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -580,7 +581,7 @@ class _ArtChatPageState extends State<ArtChatPage> {
     final shown = (i == _typingIndex) ? full.substring(0, math.min(_typingPos, full.length)) : full;
     final body = _RichBody(text: shown);
     return Padding(
-      padding: EdgeInsets.only(top: 6, bottom: 6, left: mine ? 46 : 0, right: mine ? 0 : 12),
+      padding: EdgeInsetsDirectional.only(top: 6, bottom: 6, start: mine ? 46 : 0, end: mine ? 0 : 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: mine ? MainAxisAlignment.end : MainAxisAlignment.start,
@@ -842,6 +843,7 @@ class _PlusMenu extends StatelessWidget {
     final app = <_Cmd>[
       _Cmd(Icons.people_alt_outlined, A.t('cmd_accounts_page'), page: const AccountsPage()),
       _Cmd(Icons.contact_page_outlined, A.t('cmd_contacts_page'), page: const ContactsPage()),
+      _Cmd(Icons.badge_outlined, A.t('cmd_profile_page'), page: const ShadProfilePage()),
       _Cmd(Icons.settings_outlined, A.t('cmd_settings_page'), page: const SettingsPage()),
     ];
 

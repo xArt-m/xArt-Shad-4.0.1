@@ -94,6 +94,9 @@ class TestJobBlockedByLimit(unittest.TestCase):
         bridge._state["ready"] = False
         bridge._state["db"] = None
         bridge._state["art"] = None
+        # A previous suite may have left a running job behind; this suite needs a
+        # clean slot to prove that a restricted account cannot start one.
+        bridge._job = None
         bridge.init(os.path.join(self.tmp.name, "h"), os.path.join(self.tmp.name, "d"))
 
     def tearDown(self):
