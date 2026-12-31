@@ -2216,11 +2216,25 @@ def m_llm_install(a):
     src = str(a.get("path") or "")
     if not src:
         raise ValueError("مسیر فایل مدل لازم است.")
-    if not os.path.isfile(src):
+    if not os.path.exists(src):
         raise ValueError("فایل پیدا نشد: %s" % src)
+    if not os.path.isfile(src):
+        raise ValueError("این مسیر یک فایل نیست.")
+    if not os.access(src, os.R_OK):
+        raise ValueError("اجازهٔ خواندن این فایل داده نشده است؛ دسترسی را بده و دوباره انتخاب کن.")
     art = _get_art()
-    rep = art.model.install(src, candidate_id=a.get("candidate_id") or None,
-                            expected_sha256=str(a.get("sha256") or ""))
+    try:
+        rep = art.model.install(src, candidate_id=a.get("candidate_id") or None,
+                                expected_sha256=str(a.get("sha256") or ""))
+    except Exception as e:
+        msg = str(e)
+        if "invalid_gguf" in msg:
+            raise ValueError("فایل GGUF کامل یا معتبر نیست (%s)." % msg.split(":")[-1].strip())
+        if "file_not_found" in msg:
+            raise ValueError("فایل پیدا نشد.")
+        if "sha256_mismatch" in msg:
+            raise ValueError("هش فایل با مقدار مورد انتظار یکی نیست؛ نصب انجام نشد.")
+        raise
     db = _get_db()
     db.add_audit("llm_model_installed", "%s bytes=%s sha256=%s" %
                  (rep["installed"], rep["bytes"], rep["sha256"][:16]))

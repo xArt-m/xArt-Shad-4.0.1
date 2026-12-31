@@ -65,18 +65,55 @@ class ModelError(Exception):
 
 
 def gguf_meta(path):
-    """Read just enough of the GGUF header to prove it is a GGUF file."""
+    """Read enough of the GGUF header to prove the file is complete and usable.
+
+    A file that starts with the magic but stops before the version/counters is a
+    truncated download, not a model: it must be refused here so an interrupted
+    transfer never becomes installable.
+    """
+    import os
     try:
+        size = os.path.getsize(path)
         with open(path, "rb") as f:
-            magic = f.read(4)
-            if magic != GGUF_MAGIC:
-                return {"valid": False, "reason": "not_gguf"}
-            version = struct.unpack("<I", f.read(4))[0]
-            return {"valid": True, "version": version}
+            head = f.read(24)
+    except PermissionError:
+        return {"valid": False, "reason": "permission_denied"}
     except FileNotFoundError:
         return {"valid": False, "reason": "missing"}
     except Exception as e:
         return {"valid": False, "reason": "read_error: %s" % e}
+    if size <= 0:
+        return {"valid": False, "reason": "empty"}
+    if len(head) < 4:
+        return {"valid": False, "reason": "truncated_header"}
+    if head[:4] != GGUF_MAGIC:
+        return {"valid": False, "reason": "not_gguf"}
+    if len(head) < 8:
+        return {"valid": False, "reason": "truncated_header"}
+    version = struct.unpack("<I", head[4:8])[0]
+    if version not in (2, 3):
+        return {"valid": False, "reason": "unsupported_version"}
+    if len(head) < 24:
+        return {"valid": False, "reason": "truncated_header"}
+    tensor_count, kv_count = struct.unpack("<QQ", head[8:24])
+    if tensor_count <= 0 or tensor_count > 200000:
+        return {"valid": False, "reason": "bad_tensor_count"}
+    if kv_count > 400000:
+        return {"valid": False, "reason": "bad_kv_count"}
+    return {"valid": True, "version": version, "tensor_count": tensor_count,
+            "kv_count": kv_count, "bytes": size}
+
+
+def available_mem_bytes():
+    """MemAvailable from /proc/meminfo, or 0 when the device does not say."""
+    try:
+        with open("/proc/meminfo", "r") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except Exception:
+        pass
+    return 0
 
 
 def sha256_file(path, chunk=1024 * 1024):
@@ -297,6 +334,15 @@ class ModelManager:
         if target is None:
             return {"ok": False, "error": "model_not_found", "file": name}
         cand = self._candidate_for(target["file"])
+        if self._loaded and self._loaded.get("file") != target["file"]:
+            # Two models at once only when the device can actually hold them.
+            need = int(target["bytes"] * 1.15)
+            free = available_mem_bytes()
+            if free and need > free:
+                return {"ok": False, "error": "insufficient_memory",
+                        "need_bytes": need, "available_bytes": free,
+                        "loaded": self._loaded.get("file")}
+            self.unload()
         ctx = int(n_ctx or cand.get("ctx") or 2048)
         threads = int(n_threads or max(2, min(4, (os.cpu_count() or 4) - 1)))
         rep = self.runtime.load(target["path"], ctx, threads, n_gpu_layers)
