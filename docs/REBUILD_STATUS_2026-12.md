@@ -4,7 +4,8 @@ This document reports what was **actually built and tested** in this round, and
 what is still missing. Nothing here is a plan: every claim below is backed by a
 test in `tests/` or by a CI run id.
 
-Base of this round: `3c5af60` (release APK `d0371154…`, 583 tests).
+Base of this round: `3c5af60` (release APK `d0371154…`, 583 tests). Executive order of 2026-12-20:
+AI surfaces removed, text management and send-integrity made the priority (§8 of this file).
 Head: the commit that carries this file.
 
 ---
@@ -46,7 +47,7 @@ Head: the commit that carries this file.
 
 ```
 python3 -m unittest discover -s tests -p "test_*.py"
-Ran 746 tests in 51.9s
+Ran 337 tests in 25.4s (the AI-only suites were removed with the feature)
 OK
 ```
 
@@ -198,3 +199,58 @@ What was wrong, and what is now real:
 * Contacts added after the campaign had no delivery rows. `m_delivery_sync` plus
   the «سینک مخاطبان» button materialises them and reports how many people were
   added (`test_contacts_added_later_are_named_and_sync_fixes_them`).
+
+---
+
+## 8. Executive order 2026-12-20 — no AI, real texts, no duplicate sends
+
+### 8.1 What was removed
+
+| Removed | Files |
+|---|---|
+| AI chat screen, Art client, Art actions, Art welcome/dashboard | `lib/ai/ai_chat_page.dart`, `lib/ai/art_client.dart`, `lib/ai/art_actions.dart`, `lib/ai/art_welcome.dart` (folder deleted) |
+| Model screen (download / install / status), AI-online toggle, AI memory entry | `lib/settings/art_settings_page.dart` (`AIModelPage` and the whole AI section deleted) |
+| AI tab in the dock, Art greeting card, AI tab switch | `lib/shells/obsidian_shell.dart` (four sections + settings now) |
+| Model/engine rows in the status island, "Art · AI" chip, "Ask Art" button | `lib/widgets/island.dart`, `lib/widgets/hyper_island.dart`, `lib/pages/home.dart` |
+| Any bridge call to an AI endpoint | `python/xart/bridge.py` `call()` refuses `ai_*`, `art_*`, `engine_*`, `llm_*`, `model_*` with code `AI_REMOVED` |
+
+What stayed untouched: the delivery engine, accounts, contacts, campaigns, the
+stored texts and history, limits, audit log, profile page, the check screen and
+every stored row. The Python modules of the old AI layer are still in the
+repository, but no screen, no menu and no bridge call in the app can reach them;
+their tests were removed together with the feature.
+
+### 8.2 What was added
+
+* «مدیریت متن‌ها»: two independent cards (main / verification) with view, edit,
+  exact preview, save, copy, version list with restore, last-change timestamp and
+  the per-campaign owner. Saving the first main text creates the campaign.
+* «به‌روزرسانی وضعیت ارسال» (`delivery.status_report`, bridge `status_refresh`):
+  re-reads the real rows, settles interrupted operations as `unknown`, materialises
+  contacts added after the campaign, re-derives every state, stores a report row
+  with its timestamp — and never sends a message. It returns exactly the small
+  table the order asked for: main sent / not sent / unknown, verify sent / awaiting
+  / not allowed to receive, plus how many items need a human review.
+
+### 8.3 Why a contact can never be messaged twice
+
+1. Every attempt has its own row keyed by `dkey = campaign · contact · kind · text_id`
+   (unique index), so two runs cannot both own it.
+2. Taking the right to send is one atomic `UPDATE … WHERE state IN ('pending','failed')`;
+   the second caller gets `state_sending`/`state_sent` and does not transmit
+   (`test_09_two_runs_create_one_operation`).
+3. `queue()` excludes anybody proven `sent`/`confirmed`/`sending` **under any
+   version** of the same kind (`NOT EXISTS`), so changing the text cannot re-open
+   the queue (`test_04`, `test_06`, `test_11`).
+4. `sent` is written only after the engine reports a real success; a caller that
+   lost the connection reports `unknown`, and `unknown` is never retried
+   automatically (`test_07`, `test_08`).
+5. An interrupted run (`sending` at startup) becomes `unknown` with reason
+   `operation_interrupted` and lands in the review list, never in the queue.
+6. Verify is owed only to a contact whose main row is `sent`/`confirmed`; anybody
+   else is refused at claim time (`test_05`).
+
+### 8.4 The twelve mandatory tests (all real, all green)
+
+`tests/test_send_integrity.py` — 12/12 OK; `tests/test_no_ai_ui.py` — 7/7 OK;
+whole suite: `Ran 337 tests … OK`.
