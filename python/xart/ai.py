@@ -87,6 +87,18 @@ _INTENTS = [
     ("main_stats", ["متن اصلی", "متن اصلي", "main message", "main text", "الرسالة الرئيسية", "الرئيسية",
                     "وضعیت ارسال", "ارسال ها", "ارسالهای امروز", "ارسال های امروز",
                     "delivery status", "sent today", "حالة الإرسال"]),
+    ("refresh_stats", ["بروزرسانی آمار", "به‌روزرسانی آمار", "بروزرسانی وضعیت", "به روز رسانی امار",
+                       "آپدیت آمار", "update stats", "refresh stats", "تحديث الإحصاءات", "تحديث الإحصاء"]),
+    ("delivery_remaining", ["باقی‌مانده", "باقی مانده", "باقی مونده", "باقیمانده", "چه کسانی باقی",
+                            "remaining contacts", "who is remaining", "who is left", "who remains",
+                            "remaining", "المتبقي", "من تبقّى", "من تبقى"]),
+    ("delivery_main_check", ["بررسی وضعیت اصلی", "بررسی اصلی", "اصلی رو بررسی", "وضعیت اصلی",
+                             "check the main", "main status", "فحص الرئيسية"]),
+    ("prepare_send", ["آماده‌سازی ارسال", "اماده سازی ارسال", "ارسال رو آماده", "آماده کن ارسال",
+                      "prepare sending", "prepare send", "تحضير الإرسال"]),
+    ("campaign_report", ["گزارش کمپین", "گزارش کامل", "campaign report", "تقرير الحملة"]),
+    ("engine_status", ["وضعیت موتور", "وضعیت هوش", "engine status", "حالة المحرك"]),
+    ("active_account", ["اکانت فعال", "حساب فعال", "اکانت فعلی", "active account", "الحساب النشط"]),
     ("campaign_stats", ["آمار", "امار", "گزارش", "stats", "report", "statistics", "إحصائ", "احصائ", "تقرير"]),
     ("prepare_verify", ["متن تأیید رو آماده", "متن تأیید آماده", "نص التأكيد", "آماده کن", "اماده کن", "prepare", "جهز", "جهّز", "حضّر", "حضر"]),
     ("prepare_campaign", ["کمپین جدید", "کمپین", "campaign", "حملة", "حمله", "حملة جديدة"]),
@@ -400,6 +412,10 @@ def _report(request_id, agent, task, result, confidence, warnings=None,
             "requires_confirmation": requires_confirmation}
 
 
+_DELIVERY_INTENTS = {"refresh_stats", "delivery_remaining", "delivery_main_check",
+                     "prepare_send", "campaign_report"}
+
+
 class CampaignAgent:
     """Assistant 01 — Campaign Intelligence, backed by the Sentinel brain."""
 
@@ -517,6 +533,86 @@ _SENSITIVE_ACTIONS = {"set_account_name", "set_account_bio", "set_active_account
 
 class Art:
     """Central orchestrator: routes intents, synthesizes, gates sensitive ops."""
+
+
+    def _delivery_command(self, intent, acc, lang, conf, request_id):
+        """Run one campaign command through the tool registry and report the result.
+
+        The reply is built only from what the tool returned. With no campaign or no
+        account the answer says exactly that instead of inventing numbers.
+        """
+        fa = lang != "en"
+        if intent == "refresh_stats":
+            tool, args = "refresh_campaign_stats", {"account": acc}
+        elif intent == "delivery_remaining":
+            tool, args = "get_delivery_queue", {"account": acc, "kind": "main", "limit": 20}
+        elif intent == "delivery_main_check":
+            tool, args = "get_campaign_report", {"account": acc}
+        elif intent == "prepare_send":
+            tool, args = "prepare_campaign_send", {"account": acc, "kind": "main"}
+        else:
+            tool, args = "get_campaign_report", {"account": acc}
+        try:
+            res = self.tools.call(tool, args, acc)
+        except ToolError as e:
+            msg = e.message
+            if e.code == "NO_CAMPAIGN":
+                msg = ("برای این حساب هنوز کمپینی ثبت نشده است؛ اول متن اصلی و متن تأیید را ذخیره کن."
+                       if fa else "No campaign exists for this account yet; save the main and confirmation texts first.")
+            return self._art_payload(request_id, lang, intent, conf, msg,
+                                     data={"tool": tool, "ok": False, "error": e.code},
+                                     tool=tool)
+        data = res.get("data") or {}
+        if tool == "refresh_campaign_stats":
+            main = data.get("main") or {}
+            ver = data.get("verify") or {}
+            reply = (("بازخوانی انجام شد. اصلی: %s ارسال موفق، %s باقی‌مانده، %s تأییدشده، %s نامشخص. "
+                      "تأیید: %s ارسال‌شده، %s در انتظار. %s مورد نیاز به تصمیم دارد.") % (
+                main.get("sent", 0), main.get("remaining", 0), main.get("confirmed", 0),
+                main.get("unknown", 0), ver.get("sent", 0), ver.get("awaiting", 0),
+                data.get("needs_review", 0))) if fa else (
+                ("Refreshed. Main: %s delivered, %s remaining, %s confirmed, %s unknown. "
+                 "Confirmation: %s sent, %s awaiting. %s need a decision.") % (
+                    main.get("sent", 0), main.get("remaining", 0), main.get("confirmed", 0),
+                    main.get("unknown", 0), ver.get("sent", 0), ver.get("awaiting", 0),
+                    data.get("needs_review", 0)))
+        elif tool == "get_delivery_queue":
+            n = data.get("count", 0)
+            reply = (("در صف اجرای بعدی %s نفر هستند و بقیه وارد نمی‌شوند." % n) if fa
+                     else ("%s people are in the next queue; nobody else is included." % n))
+        elif tool == "prepare_campaign_send":
+            if data.get("blocked"):
+                reply = (("آماده‌سازی ممکن نیست: محدودیت رسمی فعال است (%s)." % data.get("reason", ""))
+                         if fa else ("Cannot prepare: an official limit is active (%s)." % data.get("reason", "")))
+            else:
+                reply = (("آماده شد: %s نفر واجد شرایط از %s بدهی. برای شروع باید تأیید کنی." % (
+                    data.get("count", 0), data.get("owed", 0))) if fa else
+                    ("Prepared: %s eligible of %s owed. Confirm to start." % (
+                        data.get("count", 0), data.get("owed", 0))))
+        else:
+            main = data.get("main") or {}
+            ver = data.get("verify") or {}
+            reply = (("گزارش کمپین: اصلی %s موفق، %s باقی‌مانده، %s ناموفق، %s نامشخص، %s فاقد امکان ارسال. "
+                      "تأیید: %s ارسال، %s در انتظار. تکراری: %s.") % (
+                main.get("sent", 0), main.get("remaining", 0), main.get("failed", 0),
+                main.get("unknown", 0), main.get("unreachable", 0), ver.get("sent", 0),
+                ver.get("awaiting", 0), data.get("duplicates", 0))) if fa else (
+                ("Campaign report: main %s delivered, %s remaining, %s failed, %s unknown, %s unreachable. "
+                 "Confirmation: %s sent, %s awaiting. Duplicates: %s.") % (
+                    main.get("sent", 0), main.get("remaining", 0), main.get("failed", 0),
+                    main.get("unknown", 0), main.get("unreachable", 0), ver.get("sent", 0),
+                    ver.get("awaiting", 0), data.get("duplicates", 0)))
+        if acc:
+            self.memory.remember_tool(tool, data, acc)
+        token = ""
+        if data.get("requires_confirmation"):
+            token = "art-" + uuid.uuid4().hex[:8]
+            self._pending[token] = {"action": data.get("plan"), "intent": intent}
+        return self._art_payload(request_id, lang, intent, conf, reply,
+                                 data={"tool_data": data, "tool": tool,
+                                       "executed": tool == "refresh_campaign_stats"},
+                                 requires=bool(data.get("requires_confirmation")),
+                                 token=token, tool=tool)
 
     def __init__(self, db, store, accounts_provider, errors_provider,
                  db_health_provider=None, executor=None, lang="en",
@@ -973,6 +1069,13 @@ class Art:
             self.memory.add_turn("assistant", out.get("reply", ""))
             return out
 
+        # ---- delivery commands: executed through the registered tools and
+        # answered with the numbers that came back (never from a counter).
+        if intent in _DELIVERY_INTENTS:
+            out = self._delivery_command(intent, acc, lang, conf, request_id)
+            self.memory.add_turn("assistant", out.get("reply", ""))
+            return out
+
         # ---- neural layer: the local model plans when the fast path is unsure
         neural = None
         if self._should_use_llm(intent, conf):
@@ -1178,6 +1281,24 @@ class Art:
             return base % (extra.get("account", ""), d.get("total_contacts", 0),
                            d.get("main_sent", 0), d.get("verify_sent", 0), d.get("failed_messages", 0))
         if intent in ("campaign_stats", "main_stats", "verify_stats"):
+            dl = (extra.get("dashboard") or {}).get("delivery") or {}
+            camps = (extra.get("dashboard") or {}).get("campaigns") or []
+            if camps:
+                # The per-contact delivery table is the authority: report its
+                # numbers, and say which state the question was about.
+                main = camps[0].get("main") or {}
+                ver = camps[0].get("verify") or {}
+                if intent == "verify_stats":
+                    return {"fa": "تأیید: ارسال‌شده %s، در انتظار تأیید %s، تأییدشده %s، نامشخص %s.",
+                            "en": "Confirmation: sent %s, awaiting %s, confirmed %s, unknown %s.",
+                            "ar": "التأكيد: أُرسل %s، بانتظار %s، مؤكد %s، غير معروف %s."}[lang] % (
+                        ver.get("sent", 0), ver.get("awaiting", 0), ver.get("confirmed", 0),
+                        ver.get("unknown", 0))
+                return {"fa": "اصلی: ارسال موفق %s، باقی‌مانده %s، تأییدشده %s، ناموفق %s، نامشخص %s، فاقد امکان ارسال %s.",
+                        "en": "Main: delivered %s, remaining %s, confirmed %s, failed %s, unknown %s, unreachable %s.",
+                        "ar": "الرئيسية: أُرسلت %s، متبقٍ %s، مؤكد %s، فاشلة %s، غير معروف %s، لا يمكن الوصول %s."}[lang] % (
+                    main.get("sent", 0), main.get("remaining", 0), main.get("confirmed", 0),
+                    main.get("failed", 0), main.get("unknown", 0), main.get("unreachable", 0))
             ms = extra.get("message_stats") or {}
             base = {"fa": "آمار پیام: ارسال‌شده این حساب %s، حساب‌های دیگر %s، ناموفق %s، نامشخص %s، واجد شرایط %s (در %sms).",
                     "en": "Message stats: sent here %s, other accounts %s, failed %s, unknown %s, eligible %s (%sms).",
